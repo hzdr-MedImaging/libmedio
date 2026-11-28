@@ -1,14 +1,14 @@
-# HDF5 support (design draft)
+# HDF5 support
 
-**Status: draft for discussion. libmedio reads and writes images of this layout
-if it is built with the HDF5 library (`CHDF5File`, see
-[Reading and writing](#reading-and-writing)). The layout may still change until
-the first release of libmedio with HDF5 support.**
+**Status: version 1.0 of the layout. libmedio reads and writes it if it is built
+with the HDF5 library (`CHDF5File`, see [Reading and writing](#reading-and-writing)).
+Files of version 1.0 stay readable: later versions follow the rules of
+[Versions](#versions).**
 
-This document describes how libmedio is going to store PET images in HDF5
-files, why it defines a layout of its own for that, and the phases of the
-implementation (see [Phases](#phases)). Points that still have to be decided
-or checked are collected in [Open points](#open-points).
+This document specifies how libmedio stores PET images in HDF5 files (the
+layout `MEDIO-IMAGE`), why it defines a layout of its own for that, and how
+the layout was implemented and checked (see [Phases](#phases) and
+[Verification](#verification)).
 
 ## Why a layout of its own
 
@@ -56,7 +56,7 @@ Example of a dynamic study with three frames (`h5py` notation; `@` marks an
 attribute):
 
 ```text
-/                                    @Format = "MEDIO-IMAGE", @FormatVersion = "0.1", @Creator
+/                                    @Format = "MEDIO-IMAGE", @FormatVersion = "1.0", @Creator
 /image/data                          float32 [3][47][128][128], chunked, shuffle + deflate
                                      @Units = "BQML", @units = "Bq/mL"
 /image/affine                        float64 [3][4], @units = "mm"
@@ -79,10 +79,24 @@ source provides the value.
 | Attribute | Type | Level | Content |
 | --- | --- | --- | --- |
 | `Format` | string | required | `MEDIO-IMAGE`, identifies the layout |
-| `FormatVersion` | string | required | `<major>.<minor>` of this specification. A new minor version only adds optional objects; readers refuse files with an unknown major version |
+| `FormatVersion` | string | required | `<major>.<minor>` of this specification, `1.0` for this document; see [Versions](#versions) |
 | `Creator` | string | recommended | program and version that wrote the file |
 
 Objects that are not described here may be present; readers ignore them.
+
+### Versions
+
+- The **minor** version is increased when optional objects are added (e.g. a
+  further dataset of `/image/volumes`). A reader of version 1.0 reads every
+  file of version 1.x and ignores what it does not know; a writer never
+  changes the meaning, type or unit of an existing object within a major
+  version.
+- The **major** version is increased when a file could be misread by an older
+  reader (an object is removed, or its meaning, type, unit or dimensions
+  change). Readers refuse files with another major version.
+- Files with the version `0.1` were written by development versions of
+  libmedio before the layout was fixed. They are not files of this layout and
+  are refused; convert them with the version of libmedio that wrote them.
 
 ### `/image/data`: the voxels
 
@@ -100,19 +114,59 @@ Objects that are not described here may be present; readers ignore them.
   (libmedio writes a dataset that grows by the volumes written).
 - Storage: chunked, with the filters shuffle and deflate. A chunk holds whole
   planes of one volume and never spans volumes; the number of planes per
-  chunk is chosen so that a chunk has at most 1 MiB of raw data (at least one
-  plane). A reader with the default chunk cache of the HDF5 library can then
+  chunk is chosen so that a chunk has at most 1 MiB of raw data. A plane of
+  more than 1 MiB (more than 512 × 512 float32 voxels) is one chunk: planes
+  are never split. A reader with the default chunk cache of the HDF5 library can then
   read plane by plane and volume by volume without decompressing more than it
   needs.
 
 | Attribute | Type | Level | Content |
 | --- | --- | --- | --- |
-| `Units` | string | recommended | DICOM Units (0054,1001), e.g. `BQML`, `CNTS`, `GML`; the same value as the attribute `Units` of `/header` |
-| `units` | string | recommended | the same unit in UCUM notation, e.g. `Bq/mL`, for tools that do not know the DICOM terms; `1` for values without unit |
+| `Units` | string | recommended | a term of the table below: a defined term of DICOM Units (0054,1001), e.g. `BQML`, `CNTS`, `GML`; the same value as the attribute `Units` of `/header` |
+| `units` | string | recommended | the same unit in UCUM notation, e.g. `Bq/mL`, for tools that do not know the DICOM terms |
 
 Both attributes are present or both are absent. Without them the unit of the
 values is unknown, as in files of formats or programs that do not store it
-(e.g. NIfTI files of other tools); a reader must not assume one.
+(e.g. NIfTI files of other tools); a reader must not assume one. If both are
+present, `Units` is the valid one.
+
+The terms of `Units` and their `units`:
+
+| `Units` | `units` (UCUM) | Meaning |
+| --- | --- | --- |
+| `CNTS` | `{counts}` | counts |
+| `NONE` | `1` | unitless |
+| `CM2` | `cm2` | centimeter² |
+| `CM2ML` | `cm2/mL` | centimeter²/milliliter |
+| `PCNT` | `%` | percent |
+| `CPS` | `{counts}/s` | counts/second |
+| `BQML` | `Bq/mL` | Becquerels/milliliter |
+| `MGMINML` | `mg/min/mL` | milligram/minute/milliliter |
+| `UMOLMINML` | `umol/min/mL` | micromole/minute/milliliter |
+| `MLMING` | `mL/min/g` | milliliter/minute/gram |
+| `MLG` | `mL/g` | milliliter/gram |
+| `1CM` | `/cm` | 1/centimeter |
+| `UMOLML` | `umol/mL` | micromole/milliliter |
+| `PROPCNTS` | `{propcounts}` | proportional to counts |
+| `PROPCPS` | `{propcounts}/s` | proportional to counts/second |
+| `MLMINML` | `mL/min/mL` | milliliter/minute/milliliter |
+| `MLML` | `mL/mL` | milliliter/milliliter |
+| `GML` | `g/mL` | grams/milliliter (standardised uptake values) |
+| `STDDEV` | `{stddev}` | standard deviations |
+| `KBQCC` | `kBq/mL` | kilobecquerels/milliliter; no term of DICOM, written by libmedio for files that store this unit (ECAT7) |
+
+- The terms, their meanings and their UCUM codes are those of DICOM PS3.3,
+  section C.8.9.1.1.3 (the terms of CID 84 "PET Unit"), with two differences:
+  the litre is written `L` (`Bq/mL`), as BIDS and the other formats of libmedio
+  write it, where DICOM writes `l` (`Bq/ml`); UCUM defines both symbols, and a
+  reader that compares the strings has to accept both. For `STDDEV` DICOM
+  gives no UCUM code; `{stddev}` is an annotation of this layout.
+- As in DICOM, `GML` does not say which kind of standardised uptake value the
+  values are (body weight, lean body mass, body surface area, ...): DICOM
+  stores that as SUV Type (0054,1006) and assumes body weight if it is absent.
+  Version 1.0 of the layout has no typed attribute for it.
+- A writer that has a unit which is none of these terms writes neither `Units`
+  nor `units` with the data; libmedio keeps such a term in `/header` only.
 
 ### `/image/affine`: the geometry
 
@@ -140,14 +194,29 @@ first dimension of `data`. Quantities carry the attribute `units` (UCUM).
 | `Bed` | int32 | | optional | bed position, starting with 0; absent: one bed position |
 | `FrameTimesStart` | float64 | s | required | start of the acquisition of the volume relative to `AcquisitionDateTime` (BIDS) |
 | `FrameDuration` | float64 | s | required | duration of the acquisition of the volume (BIDS). The DICOM attribute `ActualFrameDuration` (ms) is this value × 1000 and not stored separately |
-| `FrameReferenceTime` | float64 | ms | recommended | DICOM (0054,1300): the time, relative to the start of the series, at which the activity equals the average activity of the frame |
-| `DecayFactor` | float64 | 1 | recommended | DICOM (0054,1321): the factor the values of the volume were multiplied with for the decay correction |
-| `DeadTimeFactor` | float64 | 1 | optional | DICOM (0054,1324) |
-| `TriggerTime` | float64 | ms | optional | DICOM (0018,1060), gated studies |
-| `TablePosition` | float64 | mm | optional | position of the patient table the scanner reported for the volume, as DICOM Table Position (0018,9327): the bed position of ECAT7 (main header, cm × 10), `start horizontal bed position (mm)` of Interfile. Reference point and sign are those of the scanner |
+| `FrameReferenceTime` | float64 | ms | recommended | DICOM Frame Reference Time (0054,1300): the time the values of the volume occurred, as offset from the reference time of the series; see below |
+| `DecayFactor` | float64 | 1 | recommended | DICOM Decay Factor (0054,1321): the decay factor that was used to scale the volume, i.e. the factor its values were multiplied with for the decay correction; 1 without decay correction |
+| `DeadTimeFactor` | float64 | 1 | optional | DICOM Dead Time Factor (0054,1324): the average dead time correction factor that was applied to the volume; 1 without dead time correction |
+| `TriggerTime` | float64 | ms | optional | DICOM Trigger Time (0018,1060): the time from the start of the trigger to the beginning of the data acquisition of the volume (gated studies) |
+| `TablePosition` | float64 | mm | optional | longitudinal position of the patient table the scanner reported for the volume: the bed position of ECAT7 (main header, cm × 10), `start horizontal bed position (mm)` of Interfile; see below |
 | `affine` | float64 `[volume][3][4]` | mm | optional | see above |
 
-`TablePosition` keeps the value of the scanner for display and for the
+`FrameReferenceTime` has the meaning of the DICOM attribute: it depends on
+the implementation that wrote it (the middle of the frame, the time of the
+average activity of a decaying radionuclide, or an estimate from count
+rates) and is not necessarily tied to a real-world event. DICOM counts it
+from the reference time of the series (Series Date and Series Time); this
+layout has one time origin, `AcquisitionDateTime`, so a writer that converts
+DICOM data whose series time is not the start of the acquisition has to
+shift the value accordingly. libmedio stores the value its source gives and
+never derives it.
+
+`TablePosition` is named after DICOM Table Position (0018,9327), which is
+also a longitudinal position in mm relative to a reference point of the
+implementation. DICOM additionally fixes the sign (positions are more
+negative as the table moves into the gantry); the formats libmedio converts
+do not, so **reference point and sign are those of the source** and may
+differ from DICOM. It keeps the value of the scanner for display and for the
 conversion back into the source format. **The position of the voxels is
 given by the affine alone**; a reader must not add the table position to it.
 libmedio derives the affine from the bed position when it reads a file (ECAT7:
@@ -174,8 +243,21 @@ value representation (VR):
 | SQ (code sequence) | sub group with the string attributes `CodeValue`, `CodingSchemeDesignator`, `CodingSchemeVersion`, `CodeMeaning` | `RadionuclideCodeSequence`, `RadiopharmaceuticalCodeSequence` |
 
 - The units are those of DICOM and are not repeated in the file (HDF5
-  attributes cannot have attributes); they are listed by
-  `CMedIOHeaderDictionary` and will be listed in this document for every key.
+  attributes cannot have attributes); `CMedIOHeaderDictionary` lists them
+  for every key. In particular, as in the PET modules of DICOM:
+  `RadionuclideTotalDose` is the administered activity in Bq at the start of
+  the administration, `RadionuclideHalfLife` the half life in s and
+  `RadionuclidePositronFraction` the fraction of decays by positron emission
+  that were used for the corrections of the image.
+- `DecayCorrection` has the defined terms of DICOM (0054,1102): `NONE` (no
+  decay correction), `START` (corrected to the start of the acquisition) and
+  `ADMIN` (corrected to the administration of the radiopharmaceutical).
+- `CorrectedImage` has the defined terms of DICOM (0028,0051), one value per
+  correction applied: `DECY` (decay), `ATTN` (attenuation), `SCAT` (scatter),
+  `DTIM` (dead time), `MOTN` (gantry motion), `PMOT` (patient motion), `CLN`
+  (count loss normalization), `RAN` (randoms), `RADL` (non-uniform radial
+  sampling), `DCAL` (sensitivity calibrated with a dose calibrator) and `NORM`
+  (detector normalization).
 - An attribute that is not known is absent. There are no placeholder values.
 - The attributes of the single frames are not in `/header` but in the
   datasets of `/image/volumes`.
@@ -206,9 +288,13 @@ the JSON are taken from there. The dataset is optional.
 - `AcquisitionDateTime` is the start of the acquisition and the origin of
   `FrameTimesStart`.
 - `RadiopharmaceuticalStartDateTime` is the start of the administration.
-- `DecayCorrectionDateTime` is the time the values are decay corrected to,
-  written explicitly even if it equals one of the other two (as
-  `DecayCorrection` = `START` or `ADMIN` says). The time the decay correction
+- `DecayCorrectionDateTime` is the date and time all volumes are decay
+  corrected to (DICOM Decay Correction DateTime (0018,9701) of the Enhanced
+  PET image), written explicitly even if it equals one of the other two (as
+  `DecayCorrection` = `START` or `ADMIN` says). In classic DICOM PET images
+  `START` refers to the Acquisition Time of the image, which may differ
+  between the frames of a dynamic series although all of them are corrected to
+  the same time; the explicit time removes that ambiguity. The time the decay correction
   refers to is the most common source of wrong SUVs when PET data is
   converted, so a reader must not have to guess it.
 - Relative times of other vocabularies (`InjectionStart`, `ScanStart`,
@@ -255,7 +341,7 @@ with h5py.File("image.h5", "r") as f:
 libmedio reads the layout as follows (`CHDF5File`, `src/hdf5/`):
 
 - A file is opened if its root attribute `Format` is `MEDIO-IMAGE` and the
-  major version of `FormatVersion` is 0. A file that violates the layout is
+  major version of `FormatVersion` is 1. A file that violates the layout is
   refused, with the reason in `CHDF5File::openError()`; objects that are not
   part of the layout are ignored.
 - The format independent interface (`frameNumbers()`, `readVolume()`,
@@ -292,9 +378,8 @@ and writes it like this:
   attributes are in `/header/json`. A value every volume has (`DecayFactor`,
   `DeadTimeFactor`, `FrameReferenceTime`, `TriggerTime`, `TablePosition`) is a
   dataset of `/image/volumes`.
-- `Units` and `units` are written for the terms libmedio knows in UCUM
-  notation (`BQML`, `KBQCC`, `CNTS`, `CPS`, `NONE`, `CM2`, `PCNT`, `GML`); other
-  terms are only in `/header`.
+- `Units` and `units` are written for the terms of the table of
+  [`/image/data`](#imagedata-the-voxels); other terms are only in `/header`.
 - The file is written under a temporary name in its directory and gets its
   name when it is closed with its main header and at least one volume. Until
   then, and if writing fails, there is no file of that name, and an existing
@@ -345,10 +430,11 @@ and writes it like this:
 
 | Phase | Content | Check |
 | --- | --- | --- |
-| 1 (done) | this specification; a prototype in Python (`testsuite/hdf5/tools/medio2hdf5.py`, `pmedio` + `h5py`) that writes the test datasets in this layout and a checker for it (`check_hdf5.py`, `h5py` only) | review of the example files, reading them with MATLAB/Octave and R |
+| 1 (done) | the draft of this specification; a prototype in Python (`testsuite/hdf5/tools/medio2hdf5.py`, `pmedio` + `h5py`) that writes the test datasets in this layout and a checker for it (`check_hdf5.py`, `h5py` only) | review of the example files, reading them with MATLAB/Octave and R |
 | 2 (done) | attribute dictionary: `DecayCorrectionDateTime` and `FrameReferenceTime` for all formats | attribute tests, several time zones |
 | 3 (done) | build option `MEDIO_WITH_HDF5`, format `CMedIOData::HDF5` and class `CHDF5File` as stub, identification by the signature | CI with and without HDF5, R package |
 | 4 (done) | reading and writing (C++, Python and R) and the conversion from and into all writable formats, on the command line with [`medioConvert`](medioConvert.md) (`ecat2hdf5`, `hdf52nifti`, ...) | fixtures of `testsuite/hdf5/data` with the values `h5py` reads (`generate_fixtures.py`), files of the prototype compared with `h5py`; `testConversions` with HDF5 as target, files written by libmedio checked with `check_hdf5.py` and read with `h5py` |
+| 4d (done) | version 1.0 of the layout: definitions compared with the DICOM standard and UCUM, unit table, open points decided | see [Verification](#verification) |
 | 5 | optional: reading and writing the ITK layout; MINC 2 with libminc as further optional dependency | comparison with SimpleITK and the MINC tools |
 
 ## Decisions
@@ -368,51 +454,63 @@ and writes it like this:
 | Matrix index | frame, gate and bed position; no column for the fifth part of the ECAT matrix index (data), which images do not use |
 | Number of volumes | not fixed in advance: the dataset grows by the volumes written |
 | Further layouts | ITK and MINC 2 in phase 5 |
+| Unit notation | the UCUM codes of DICOM with the litre written `L` (`Bq/mL`), as in the other formats of libmedio |
+| Version | 1.0; development files of version 0.1 are refused |
 
-## Open points
+## Verification
 
-Checked for this draft:
+Checked for version 1.0:
 
-- All DICOM keywords named here exist in the DICOM data dictionary of pydicom
-  with the tag and VR given (the source `generate_dictionary.py` uses for the
-  attribute dictionary), among them `DecayCorrectionDateTime` (0018,9701, DT),
-  `FrameReferenceTime` (0054,1300, DS) and `TriggerTime` (0018,1060, DS).
-- An example file of this layout written with `h5py` is read identically by
-  `h5py` and by pyfive, a reader that does not use the HDF5 library. With the
-  lowest format bound it has a version 0 superblock.
-- The user block sizes (powers of two from 512) are documented with
-  `H5Pset_userblock()` in the HDF5 sources.
-
-Found with the prototype (`testsuite/hdf5/tools/`):
-
-- The test datasets of all formats can be written in this layout and pass the
-  checker. Several of them have no unit (Philips, NIfTI and STIR files), which
-  is why the unit is not required.
-- libmedio reports `KBQCC` as `Units` for some files, which is no defined term
-  of DICOM Units.
-- None of the test datasets provides `DecayCorrection`, `CorrectedImage` or
-  the code of the radionuclide. `DecayCorrectionDateTime` is given by the
+- **DICOM data dictionary**: all DICOM keywords named here exist in the DICOM
+  data dictionary of pydicom with the tag and VR given (the source
+  `generate_dictionary.py` uses for the attribute dictionary), among them
+  `DecayCorrectionDateTime` (0018,9701, DT), `FrameReferenceTime` (0054,1300,
+  DS) and `TriggerTime` (0018,1060, DS).
+- **DICOM standard**: the definitions, units and defined terms were compared
+  with the text of DICOM PS3.3 (edition 2026e): the PET Series module
+  (C.8.9.1: `Units` with its terms and UCUM codes in C.8.9.1.1.3,
+  `CorrectedImage`, `DecayCorrection` in C.8.9.1.1.5), the PET Isotope module
+  (C.8.9.2: `RadionuclideTotalDose`, `RadionuclideHalfLife`,
+  `RadionuclidePositronFraction`, `RadiopharmaceuticalStartDateTime`), the PET
+  Image module (C.8.9.4: `FrameReferenceTime` in C.8.9.4.1.5,
+  `ActualFrameDuration`, `TriggerTime`, `DecayFactor`, `DeadTimeFactor`), the
+  Enhanced PET Image module (C.8.22.6: `DecayCorrectionDateTime`) and the
+  table dynamics macros (C.8.15.3.5, C.8.22.5.4: Table Position). The
+  comparison changed the draft in three places: `FrameReferenceTime` is
+  described as DICOM defines it (not as the time of the average activity,
+  which is only one of its implementations), `TablePosition` no longer claims
+  the sign convention of DICOM, and the SUV kind is no longer part of the
+  unit of `GML`.
+- **UCUM**: the codes of the unit table are valid in the case sensitive
+  variant of UCUM (ucum.org), which defines the litre as `l` and as `L`.
+- **Other readers**: an example file of this layout written with `h5py` is
+  read identically by `h5py` and by pyfive, a reader that does not use the
+  HDF5 library. With the lowest format bound it has a version 0 superblock.
+- **User block**: the user block sizes (powers of two from 512) are
+  documented with `H5Pset_userblock()` in the HDF5 sources.
+- **Test datasets**: the test datasets of all formats can be written in this
+  layout and pass the checker (`testsuite/hdf5/tools/check_hdf5.py`). Several
+  of them have no unit (Philips, NIfTI and STIR files), which is why the unit
+  is not required. None of them provides `DecayCorrection`, `CorrectedImage`
+  or the code of the radionuclide; `DecayCorrectionDateTime` is given by the
   Siemens Interfile datasets only, `FrameReferenceTime` by none of them
   (sidecars of dcm2niix have it).
-- The bed position is not among the attributes of a file (it is part of the
-  geometry), so the prototype cannot write `TablePosition`.
 
-Still to be checked or decided:
+Decided for version 1.0:
 
-- The definitions of `DecayCorrectionDateTime`, `FrameReferenceTime`,
-  `TablePosition` and `DecayFactor` and the defined terms of `Units`, `DecayCorrection` and
-  `CorrectedImage` have to be compared with the text of the DICOM standard
-  (PS3.3 C.8.9 and C.8.22); the data dictionary only confirms names, tags and
-  types.
-- The UCUM notation of the SUV variants of `Units` (`GML`, `CM2ML`, ...).
-- Chunks of images with planes larger than 1 MiB (more than 512 × 512 voxels):
-  one plane per chunk, or planes split into several chunks.
-- Whether the frame attributes get further datasets (e.g. the scatter
-  fraction or the reconstruction parameters of a frame) in the first version.
-- The behaviour of MATLAB, R and Java with variable-length UTF-8 string
-  attributes (phase 1).
-- Opening a file with `QFile` and the HDF5 library at the same time on
-  Windows (phase 3); if that is not possible, the open state needs a virtual
-  method in `CMedIOData`.
-- File names with characters outside of ASCII on Windows with HDF5 libraries
-  older than 2.0.
+- Planes larger than 1 MiB are one chunk each; planes are never split.
+- The frame attributes are the datasets of `/image/volumes` listed above.
+  Further values of single frames (e.g. the scatter fraction) stay in the
+  JSON object; datasets for them can be added by a minor version.
+- The SUV kind (DICOM SUV Type) has no typed attribute; it can be added by a
+  minor version together with the key of the attribute dictionary.
+
+Not verified (none of them changes the layout):
+
+- Reading the variable-length UTF-8 string attributes with MATLAB, R
+  (`rhdf5`, `hdf5r`) and Java; the files were read with `h5py`, pyfive and the
+  HDF5 C library.
+- Windows: opening a file with `QFile` and the HDF5 library at the same time,
+  and file names with characters outside of ASCII with HDF5 libraries older
+  than 2.0. If the first is not possible there, the open state needs a
+  virtual method in `CMedIOData`.

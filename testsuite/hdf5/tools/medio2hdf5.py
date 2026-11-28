@@ -36,20 +36,33 @@ import numpy as np
 import pmedio
 
 FORMAT = "MEDIO-IMAGE"
-FORMAT_VERSION = "0.1"
+FORMAT_VERSION = "1.0"
 MAX_CHUNK_BYTES = 1 << 20
 STRING = h5py.string_dtype("utf-8")
 
-# DICOM Units (and the further terms of libmedio) in UCUM notation
+# the defined terms of DICOM Units (0054,1001) in UCUM notation (DICOM PS3.3 C.8.9.1.1.3, with
+# the symbol L of the litre), STDDEV, for which DICOM gives none, and KBQCC of libmedio
 UCUM = {
-    "BQML": "Bq/mL",
-    "KBQCC": "kBq/mL",
     "CNTS": "{counts}",
-    "CPS": "{counts}/s",
     "NONE": "1",
     "CM2": "cm2",
+    "CM2ML": "cm2/mL",
     "PCNT": "%",
-    "GML": "g/mL{SUVbw}",
+    "CPS": "{counts}/s",
+    "BQML": "Bq/mL",
+    "MGMINML": "mg/min/mL",
+    "UMOLMINML": "umol/min/mL",
+    "MLMING": "mL/min/g",
+    "MLG": "mL/g",
+    "1CM": "/cm",
+    "UMOLML": "umol/mL",
+    "PROPCNTS": "{propcounts}",
+    "PROPCPS": "{propcounts}/s",
+    "MLMINML": "mL/min/mL",
+    "MLML": "mL/mL",
+    "GML": "g/mL",
+    "STDDEV": "{stddev}",
+    "KBQCC": "kBq/mL",
 }
 
 # frame attributes of libmedio stored as datasets of /image/volumes

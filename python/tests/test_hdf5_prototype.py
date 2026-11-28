@@ -289,6 +289,63 @@ def test_save_and_create_hdf5(tmp_path, check_hdf5):
     assert pmedio.load(other).format == pmedio.Format.HDF5
 
 
+# the defined terms of DICOM Units (0054,1001) with the UCUM codes DICOM PS3.3 C.8.9.1.1.3
+# (edition 2026e) gives for them, here with the symbol L of the litre as the layout writes
+# it (DICOM: l); STDDEV has no code in DICOM, KBQCC is a term of libmedio
+DICOM_UNITS = {
+    "CNTS": "{counts}", "NONE": "1", "CM2": "cm2", "CM2ML": "cm2/mL", "PCNT": "%", "CPS": "{counts}/s",
+    "BQML": "Bq/mL", "MGMINML": "mg/min/mL", "UMOLMINML": "umol/min/mL", "MLMING": "mL/min/g",
+    "MLG": "mL/g", "1CM": "/cm", "UMOLML": "umol/mL", "PROPCNTS": "{propcounts}",
+    "PROPCPS": "{propcounts}/s", "MLMINML": "mL/min/mL", "MLML": "mL/mL", "GML": "g/mL",
+}
+
+
+@pytest.mark.parametrize("term, ucum", sorted({**DICOM_UNITS, "STDDEV": "{stddev}", "KBQCC": "kBq/mL"}.items()))
+def test_units_of_the_layout(tmp_path, check_hdf5, medio2hdf5, term, ucum):
+    """libmedio writes every term of Units with its UCUM notation, and reads it back."""
+    assert medio2hdf5.UCUM[term] == ucum and check_hdf5.UCUM[term] == ucum
+    if not hdf5_support(tmp_path):
+        pytest.skip("libmedio was built without HDF5 support")
+    path = tmp_path / "units.h5"
+    image = pmedio.Image(np.ones((4, 3, 2, 1), dtype=np.float32), attributes={"Units": term})
+    image.save(path)
+    result = check_hdf5.check(path)
+    assert result.errors == [] and not [w for w in result.warnings if "nit" in w]
+    with h5py.File(path, "r") as f:
+        assert f.attrs["FormatVersion"] == "1.0"
+        assert f["image/data"].attrs["Units"] == term
+        assert f["image/data"].attrs["units"] == ucum
+        assert f["header"].attrs["Units"] == term
+    assert pmedio.load(path).attributes["Units"] == term
+
+
+def test_other_units(tmp_path, check_hdf5):
+    """A unit that is no term of the layout is kept with the header only; the checker
+    names units that do not belong to their term."""
+    assert set(check_hdf5.UCUM) == set(DICOM_UNITS) | {"STDDEV", "KBQCC"}
+    if not hdf5_support(tmp_path):
+        pytest.skip("libmedio was built without HDF5 support")
+    path = tmp_path / "other.h5"
+    pmedio.Image(np.ones((4, 3, 2, 1), dtype=np.float32), attributes={"Units": "FURLONGS"}).save(path)
+    with h5py.File(path, "r") as f:
+        assert "Units" not in f["image/data"].attrs and "units" not in f["image/data"].attrs
+        assert f["header"].attrs["Units"] == "FURLONGS"
+    assert check_hdf5.check(path).errors == []
+    assert pmedio.load(path).attributes["Units"] == "FURLONGS"
+
+    text = h5py.string_dtype("utf-8")
+    for units, warned in (("Bq/ml", False), ("Bq/mL", False), ("kBq/mL", True)):
+        valid_file(path)
+        with h5py.File(path, "r+") as f:
+            f["image/data"].attrs.modify("units", np.array(units, dtype=text))
+        result = check_hdf5.check(path)
+        assert result.errors == []
+        assert bool([w for w in result.warnings if "is not the unit of Units" in w]) == warned
+    with h5py.File(path, "r+") as f:
+        f["image/data"].attrs.modify("Units", np.array("FURLONGS", dtype=text))
+    assert [w for w in check_hdf5.check(path).warnings if "none of the terms" in w]
+
+
 # an HDF5 file gets its name when it is closed: if that fails, close() says so
 @needs_data
 def test_failed_completion_is_reported(tmp_path):
@@ -371,7 +428,7 @@ def valid_file(path):
     text = h5py.string_dtype("utf-8")
     with h5py.File(path, "w") as f:
         f.attrs.create("Format", "MEDIO-IMAGE", dtype=text)
-        f.attrs.create("FormatVersion", "0.1", dtype=text)
+        f.attrs.create("FormatVersion", "1.0", dtype=text)
         f.attrs.create("Creator", "test", dtype=text)
         data = f.create_dataset("image/data", data=np.zeros((2, 3, 4, 5), dtype="<f4"), chunks=(1, 3, 4, 5),
                                 shuffle=True, compression="gzip")
@@ -399,7 +456,11 @@ def no_format(f):
 
 
 def other_major_version(f):
-    f.attrs.modify("FormatVersion", "1.0")
+    f.attrs.modify("FormatVersion", "2.0")
+
+
+def draft_version(f):
+    f.attrs.modify("FormatVersion", "0.1")
 
 
 def integer_data(f):
@@ -471,7 +532,7 @@ def json_is_no_object(f):
     f["header"].create_dataset("json", data="[1, 2", dtype=h5py.string_dtype("utf-8"))
 
 
-INVALID = [no_format, other_major_version, integer_data, three_dimensions, not_chunked, chunk_of_two_volumes,
+INVALID = [no_format, other_major_version, draft_version, integer_data, three_dimensions, not_chunked, chunk_of_two_volumes,
            other_filter, one_unit_only, no_affine, singular_affine, no_frame_duration, one_frame_time,
            frame_times_in_ms, same_frame_twice, weight_as_text, date_without_separators,
            code_sequence_as_attribute, json_is_no_object]

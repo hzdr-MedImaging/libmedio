@@ -65,7 +65,7 @@ class CHDF5MainHeader : public CMedIOHeader
     bool convertFrom(const CMedIOHeader* header1, const CMedIOHeader* header2 = NULL);
     CMedIOHeader* clone() const;
 
-    //! @brief version of the layout of the file, e.g. "0.1"
+    //! @brief version of the layout of the file, e.g. "1.0"
     QString formatVersion() const;
     void setFormatVersion(const QString& version);
 
