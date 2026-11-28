@@ -233,6 +233,15 @@ bool CECATDirectory::load(void)
     D("DirHead.Prev        : %d", dList.head.Prev);
     D("DirHead.ItemToFollow: %d", dList.head.ItemsToFollow);
 
+    // a directory block holds ECAT_DIRITEM_NUM items: more are no ECAT directory
+    // (e.g. a file of another format that is checked for ECAT6, which has no magic number)
+    if(dList.head.ItemsToFollow > ECAT_DIRITEM_NUM)
+    {
+      E("invalid directory block: %u items", dList.head.ItemsToFollow);
+      result = false;
+      break;
+    }
+
     // now we know how many item will follow in the Directory, so we
     // can populate our Directory here.
     quint32 iItemsInserted = 0;

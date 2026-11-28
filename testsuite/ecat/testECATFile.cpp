@@ -24,6 +24,7 @@
 #include <CECATSubHeader.h>
 #include <CECAT7MainHeader.h>
 #include <CECAT7SubHeaderImage.h>
+#include <CMedIODataFactory.h>
 #include <CMedIOVolume.h>
 
 #include <QtTest/QtTest>
@@ -73,6 +74,7 @@ class TestECATFile : public QObject
     void initTestCase() { QVERIFY(m_tmp.isValid()); }
     void readMatrix();
     void truncatedFile();
+    void invalidDirectory();
     void fullTextFields();
 };
 
@@ -127,6 +129,40 @@ void TestECATFile::truncatedFile()
   CMedIOVolume volume;
   QVERIFY(file.readVolume(volume, 1) == false);
   file.close();
+}
+
+// a directory block holds 31 items: a block that claims more (a damaged file, or a file
+// of another format checked for ECAT6, which has no magic number) is no ECAT directory
+// and must not be read beyond the block
+void TestECATFile::invalidDirectory()
+{
+  const QString path = m_tmp.filePath("directory.v");
+  QVERIFY(writeEcat(path));
+  QVERIFY(CECATFile::isOfType(path));
+
+  foreach(quint32 items, QList<quint32>() << 32u << 1000u << 0xffffffffu)
+  {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadWrite));
+    // the number of items of the first directory block (block 2), big endian
+    QVERIFY(file.seek(512 + 12));
+    const char count[4] = { char(items >> 24), char(items >> 16), char(items >> 8), char(items) };
+    QCOMPARE(file.write(count, 4), qint64(4));
+    // all items of the block are used (the first one is the matrix written): matrix
+    // ID, first and last block, status
+    for(int i = 1; i < 31; i++)
+    {
+      const char item[16] = { 1, 1, 0, char(1 + i), 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 1 };
+      QVERIFY(file.seek(512 + 16 + i * 16));
+      QCOMPARE(file.write(item, 16), qint64(16));
+    }
+    file.close();
+
+    CECATFile ecat(path);
+    QVERIFY2(ecat.open(QIODevice::ReadOnly) == false, qPrintable(QString::number(items)));
+    QVERIFY2(CECATFile::isOfType(path) == false, qPrintable(QString::number(items)));
+    QCOMPARE(CMedIODataFactory::identify(path), CMedIOData::Unknown);
+  }
 }
 
 // ECAT7 text fields filled up to their size have no terminating zero (e.g.
