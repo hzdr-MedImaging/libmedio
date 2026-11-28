@@ -55,10 +55,10 @@ const Format Formats[] = {
 };
 const int FormatCount = sizeof(Formats) / sizeof(Formats[0]);
 
-// a program of the build tree by its name without version
+// a program of the build tree by its name without version (and without .exe)
 QString tool(const QString& name)
 {
-  return QString(MEDIO_TOOL_DIR) + "/" + name + "-" + MEDIO_TOOL_VERSION;
+  return QString(MEDIO_TOOL_DIR) + "/" + name + "-" + MEDIO_TOOL_VERSION + MEDIO_TOOL_SUFFIX;
 }
 
 struct Result

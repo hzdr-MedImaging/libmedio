@@ -40,7 +40,8 @@ target_include_directories(testMedioConvert PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 target_compile_definitions(testMedioConvert PRIVATE __MEDIO_PRIVATE__
                                                     MEDIO_TEST_DATA_DIR="${MEDIO_TEST_DATA_DIR}"
                                                     MEDIO_TOOL_DIR="$<TARGET_FILE_DIR:medioConvert>"
-                                                    MEDIO_TOOL_VERSION="${PROJECT_VERSION}")
+                                                    MEDIO_TOOL_VERSION="${PROJECT_VERSION}"
+                                                    MEDIO_TOOL_SUFFIX="${CMAKE_EXECUTABLE_SUFFIX}")
 target_link_libraries(testMedioConvert Qt5::Core
                                        Qt5::Test
                                        ZLIB::ZLIB

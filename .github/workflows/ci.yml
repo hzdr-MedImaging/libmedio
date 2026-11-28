@@ -40,7 +40,7 @@ env:
   # librtdebug (https://github.com/hzdr-MedImaging/librtdebug) release used for the builds
   RTDEBUG_VERSION: 3.0.0
   # with libhdf5-dev the builds have HDF5 support (MEDIO_WITH_HDF5=AUTO); the job
-  # "without HDF5" and the macOS job build without it
+  # "without HDF5" and the macOS job build without it, the Windows job with it
   APT_PACKAGES: cmake g++ clang qtbase5-dev zlib1g-dev pkg-config tzdata libhdf5-dev
 
 jobs:
@@ -144,6 +144,65 @@ jobs:
 
       - name: Build
         run: cmake --build build -j"$(sysctl -n hw.ncpu)"
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  #-------------------------------------------------------------------------------------------
+  # build and run the test suite on Windows with MSYS2 (UCRT64: MinGW-w64 GCC, Qt5, zlib and
+  # HDF5 of MSYS2). The Windows releases are cross-compiled with MXE, which uses the same
+  # compiler family; here the tests run on Windows itself
+  build-test-windows:
+    name: build & test (Windows, MSYS2)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      # the test data has to be checked out byte by byte (no conversion of line endings)
+      - name: Keep the line endings of the repository
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git
+          pacboy: >-
+            gcc:p
+            cmake:p
+            ninja:p
+            pkgconf:p
+            qt5-base:p
+            zlib:p
+            hdf5:p
+
+      - name: Set up environment
+        run: |
+          # search and install prefix of librtdebug and libmedio (with forward slashes)
+          echo "PETLIB=$(cygpath -m "$RUNNER_TEMP")/petlib" >> "$GITHUB_ENV"
+          echo "WORK=$(cygpath -m "$RUNNER_TEMP")" >> "$GITHUB_ENV"
+
+      - name: Build librtdebug ${{ env.RTDEBUG_VERSION }}
+        run: |
+          mkdir -p "$PETLIB"
+          git clone --depth 1 --branch "$RTDEBUG_VERSION" https://github.com/hzdr-MedImaging/librtdebug.git "$WORK/librtdebug"
+          cmake -S "$WORK/librtdebug" -B "$WORK/librtdebug-build" -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release -DPREFIX_PATH="$PETLIB"
+          cmake --build "$WORK/librtdebug-build"
+          cmake --install "$WORK/librtdebug-build"
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPREFIX_PATH="$PETLIB" \
+                -DMEDIO_WITH_HDF5=ON
+
+      - name: Build
+        run: cmake --build build
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
