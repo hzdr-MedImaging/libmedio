@@ -76,12 +76,21 @@ static QString fixture(const QString& name)
   return QString(MEDIO_HDF5_FIXTURE_DIR) + "/" + name;
 }
 
+// the files of the layout of libmedio (data/) and the images of ITK (data/itk/, named
+// "itk/<file>"), each directory with its expected.json
 static QJsonObject expectedFiles()
 {
-  QFile file(fixture("expected.json"));
-  if(file.open(QIODevice::ReadOnly) == false)
-    return QJsonObject();
-  return QJsonDocument::fromJson(file.readAll()).object().value("files").toObject();
+  QJsonObject all;
+  foreach(const QString& directory, QStringList() << "" << "itk/")
+  {
+    QFile file(fixture(directory + "expected.json"));
+    if(file.open(QIODevice::ReadOnly) == false)
+      return QJsonObject();
+    const QJsonObject files = QJsonDocument::fromJson(file.readAll()).object().value("files").toObject();
+    for(QJsonObject::const_iterator it = files.begin(); it != files.end(); ++it)
+      all[directory + it.key()] = it.value();
+  }
+  return all;
 }
 
 // the values of a matrix as double
@@ -341,12 +350,14 @@ void TestHDF5File::fixtures()
     QVERIFY(opened == false && file.isOpen() == false);
     QVERIFY2(file.openError().contains(expected.value("reason").toString()), qPrintable(file.openError()));
     QCOMPARE(file.numVolumes(), 0);
+    QCOMPARE(file.layout(), CHDF5File::NoLayout);
     return;
   }
 
   QVERIFY2(opened, qPrintable(file.openError()));
   QVERIFY(file.isOpen());
   QCOMPARE(file.openError(), QString());
+  QCOMPARE(file.layout(), expected.value("layout").toString() == "itk" ? CHDF5File::ITKImage : CHDF5File::MedioImage);
 
   const QJsonArray volumes = expected.value("volumes").toArray();
   const QJsonArray dimensions = expected.value("dimensions").toArray();

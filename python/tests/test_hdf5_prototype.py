@@ -409,7 +409,7 @@ def test_other_hdf5_files_are_refused(tmp_path):
         pytest.skip("libmedio was built without HDF5 support")
     path = tmp_path / "other.h5"
     with h5py.File(path, "w") as f:
-        f.create_dataset("ITKImage/0/VoxelData", data=np.zeros((2, 3, 4), dtype="<f4"))
+        f.create_dataset("entry/data/data", data=np.zeros((2, 3, 4), dtype="<f4"))
     with pytest.raises(ValueError, match="is an HDF5 file.*another layout"):
         pmedio.open(path)
     with pytest.raises(ValueError, match="is an HDF5 file"):
@@ -417,6 +417,79 @@ def test_other_hdf5_files_are_refused(tmp_path):
 
 
 @needs_data
+def test_images_written_by_itk(tmp_path):
+    """libmedio reads the HDF5 files ITK writes (itk::HDF5ImageIO): the values and the
+    position of every voxel are those ITK itself gives for the file."""
+    sitk = pytest.importorskip("SimpleITK")
+    if not hdf5_support(tmp_path):
+        pytest.skip("libmedio was built without HDF5 support")
+
+    def affine_of(image):
+        """3 x 4 affine of the first three axes from the positions ITK gives"""
+        n = image.GetDimension()
+        zero = np.array(image.TransformIndexToPhysicalPoint((0,) * n))[:3]
+        steps = []
+        for axis in range(3):
+            index = [0] * n
+            index[axis] = 1
+            steps.append(np.array(image.TransformIndexToPhysicalPoint(tuple(index)))[:3] - zero)
+        return np.column_stack(steps + [zero])
+
+    rng = np.random.default_rng(7)
+    cases = {
+        "float.h5": (rng.random((5, 4, 3)).astype(np.float32) * 1000, np.float32),          # [z][y][x]
+        "short.h5": (rng.integers(-3000, 3000, (5, 4, 3)).astype(np.int16), np.float32),
+        "ushort.h5": (rng.integers(0, 60000, (5, 4, 3)).astype(np.uint16), np.float32),
+        "int.h5": (rng.integers(-2**31, 2**31 - 1, (5, 4, 3)).astype(np.int32), np.float64),
+        "double.h5": (rng.random((5, 4, 3)) * 1e6, np.float64),
+        "dynamic.h5": (rng.random((6, 5, 4, 3)).astype(np.float32), np.float32),            # [t][z][y][x]
+    }
+    for name, (array, dtype) in cases.items():
+        image = sitk.GetImageFromArray(array, isVector=False)
+        n = image.GetDimension()
+        image.SetOrigin((-30.5, 12.25, 100.0) + ((20.0,) if n == 4 else ()))
+        image.SetSpacing((2.0, 2.5, 3.25) + ((45.0,) if n == 4 else ()))
+        # oblique axes, the third towards feet
+        direction = np.eye(n)
+        direction[:3, :3] = [[0.8, -0.6, 0.0], [0.6, 0.8, 0.0], [0.0, 0.0, -1.0]]
+        image.SetDirection(direction.ravel().tolist())
+        image.SetMetaData("PatientName", "Doe^Jane")
+        image.SetMetaData("PatientWeight", "72.5")
+        path = tmp_path / name
+        sitk.WriteImage(image, str(path), useCompression=(name != "float.h5"))
+
+        read = sitk.ReadImage(str(path))
+        expected = sitk.GetArrayFromImage(read)
+        expected = expected[np.newaxis] if n == 3 else expected
+        loaded = pmedio.load(path)
+        assert loaded.format == pmedio.Format.HDF5
+        assert loaded.data.dtype == dtype
+        np.testing.assert_array_equal(loaded.data, expected.transpose(3, 2, 1, 0).astype(dtype))
+        np.testing.assert_allclose(loaded.affine, affine_of(read), rtol=1e-12, atol=1e-9)
+        assert loaded.attributes["PatientName"] == "Doe^Jane"
+        assert loaded.attributes["PatientWeight"] == 72.5
+        if n == 4:
+            # origin and spacing of the fourth axis: start of the first frame and duration (s)
+            assert loaded.frame_start == [20.0 + 45.0 * k for k in range(6)]
+            assert loaded.frame_duration == [45.0] * 6
+        else:
+            assert loaded.frame_start == [0.0] and loaded.frame_duration == [0.0]
+
+        # converted into the layout of libmedio: the same values at the same positions
+        loaded.save(tmp_path / (name + ".medio.h5"))
+        converted = pmedio.load(tmp_path / (name + ".medio.h5"))
+        np.testing.assert_array_equal(converted.data, loaded.data)
+        np.testing.assert_allclose(converted.affine, loaded.affine, rtol=1e-12, atol=1e-9)
+        assert converted.frame_start == loaded.frame_start and converted.frame_duration == loaded.frame_duration
+        assert converted.attributes["PatientWeight"] == 72.5
+
+    # images with several components per voxel are refused
+    vector = sitk.GetImageFromArray(np.zeros((2, 3, 4, 3), dtype=np.float32), isVector=True)
+    sitk.WriteImage(vector, str(tmp_path / "vector.h5"))
+    with pytest.raises(ValueError, match="several components per voxel"):
+        pmedio.open(tmp_path / "vector.h5")
+
+
 def test_no_file_is_left_behind(tmp_path, medio2hdf5):
     with pytest.raises(Exception):
         medio2hdf5.convert(DATA_DIR / "datasets.json", tmp_path / "image.h5")

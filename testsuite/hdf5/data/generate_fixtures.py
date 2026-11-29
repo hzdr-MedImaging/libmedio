@@ -136,7 +136,8 @@ def beds(f):
 
 
 def other_layout(f):
-    f.create_dataset("ITKImage/0/VoxelData", data=values(1, "<f4")[0])
+    """an image of another layout (the groups of a NeXus file; images of ITK are read, see itk/)"""
+    f.create_dataset("entry/data/data", data=values(1, "<f4")[0])
 
 
 def no_format(f):

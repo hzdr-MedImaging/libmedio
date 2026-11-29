@@ -30,8 +30,9 @@ PET images:
 The image side of PET uses DICOM, NIfTI with BIDS sidecars, Interfile and
 ECAT. libmedio therefore defines a small, versioned layout and borrows the
 names and units of the metadata from DICOM and BIDS instead of inventing
-them. MINC 2 and the ITK layout are planned as additional formats for the
-exchange with other tools (phase 5).
+them. For the exchange with other tools libmedio also reads the HDF5 files of
+ITK (see [Images of ITK](#images-of-itk)); writing them and MINC 2 are planned
+(phase 5).
 
 ## Design principles
 
@@ -341,7 +342,8 @@ with h5py.File("image.h5", "r") as f:
 libmedio reads the layout as follows (`CHDF5File`, `src/hdf5/`):
 
 - A file is opened if its root attribute `Format` is `MEDIO-IMAGE` and the
-  major version of `FormatVersion` is 1. A file that violates the layout is
+  major version of `FormatVersion` is 1, or if it is an image of ITK (see
+  [Images of ITK](#images-of-itk)). A file that violates the layout is
   refused, with the reason in `CHDF5File::openError()`; objects that are not
   part of the layout are ignored.
 - The format independent interface (`frameNumbers()`, `readVolume()`,
@@ -387,16 +389,68 @@ and writes it like this:
 - The `QFile` of a file opened for writing is not opened (that would create or
   truncate the file of that name); only its open state is set.
 
+## Images of ITK
+
+ITK (`itk::HDF5ImageIO`, also SimpleITK and the programs built on them) stores
+an image in the group `/ITKImage/0`. libmedio reads these files with the same
+class and format (`CHDF5File`, `CMedIOData::HDF5`); `CHDF5File::layout()` tells
+which layout an open file has. Writing them is phase 5b.
+
+```text
+/ITKVersion, /HDFVersion             string [1]
+/ITKImage/0/Dimension                uint64 [N]: size of the axes x, y, z[, t]
+/ITKImage/0/Origin                   float64 [N]: position of voxel (0, 0, 0[, 0])
+/ITKImage/0/Spacing                  float64 [N]: distance of the voxels along every axis
+/ITKImage/0/Directions               float64 [N][N]: row a is the direction of axis a
+/ITKImage/0/VoxelType                string [1], e.g. "FLOAT"
+/ITKImage/0/VoxelData                [t][z][y][x], the dimensions in reversed order
+/ITKImage/0/MetaData/<key>           one dataset per entry of the metadata of the image
+```
+
+- **Dimensions**: images with three dimensions are one volume, images with
+  four dimensions the frames 1..n. Images with two dimensions and images with
+  several components per voxel (`VoxelData` has one dimension more than the
+  image) are refused.
+- **Values**: ITK stores the values of the image as they are, in any integer
+  or floating point type, without scale factors and without a unit. libmedio
+  returns them as float32 (integers of up to 16 bits, float32) or as float64
+  (wider integers, float64, which holds integers of 32 bits exactly).
+- **Geometry**: voxel (i, j, k) is at `Origin + i × Spacing[0] × Directions[0]
+  + j × Spacing[1] × Directions[1] + k × Spacing[2] × Directions[2]`. ITK uses
+  LPS coordinates in mm like libmedio, so this is the affine of the volume as
+  it is; oblique axes are kept. The fourth axis has to be independent of the
+  axes in space.
+- **Frame times**: ITK has none. The origin and the spacing of the fourth
+  axis are taken as the start of the first frame and the duration of every
+  frame in seconds, as `toffset` and `pixdim[4]` of a NIfTI file without a
+  unit of time; without a positive step all times are 0.
+- **Attributes**: every entry of `MetaData` is an attribute of the main
+  header: strings, numbers and arrays of them. Many programs can only store
+  text there, so a number of the attribute dictionary given as text is taken
+  as number (`PatientWeight` = `"72.5"`); a value that does not fit its key is
+  left out. `Units` gives the unit of the values if it is a term of the
+  [unit table](#imagedata-the-voxels).
+- **Attributes of libmedio**: the entry `MEDIO_JSON` is a JSON object with the
+  complete attributes of libmedio as in `/header/json`, the frame attributes
+  (`Frames`) and the frame times of all frames in seconds (`FrameTimesStart`,
+  `FrameDuration`, as in the JSON metadata of NIfTI files), which replace the
+  times of the fourth axis if they are given for every frame. Entries of
+  their own are the valid ones if both give a value, as these are the values
+  other programs show and change. Other programs ignore the entry.
+- ITK declares its strings with the character set ASCII, whatever bytes they
+  hold, and cannot read strings declared as UTF-8; libmedio reads both and
+  takes the bytes as UTF-8.
+
 ## Identification
 
 1. An HDF5 file starts with the signature `\x89HDF\r\n\x1a\n`, at offset 0 or,
    after a user block, at offset 512, 1024, 2048, ... This is checked without
    the HDF5 library, so that a build without HDF5 support can still report
    "HDF5 file, but this build has no HDF5 support".
-2. The root attribute `Format` identifies the layout. Other HDF5 files are
-   reported as HDF5 files of an unknown layout, until phase 5 adds the
-   layouts of other programs (group `/ITKImage`: ITK, group `/minc-2.0`:
-   MINC 2).
+2. The root attribute `Format` identifies the layout. A file without it that
+   has the group `/ITKImage/0` is an image of ITK. Other HDF5 files are
+   reported as HDF5 files of an unknown layout (group `/minc-2.0`: MINC 2,
+   phase 5).
 
 ## Implementation
 
@@ -435,7 +489,8 @@ and writes it like this:
 | 3 (done) | build option `MEDIO_WITH_HDF5`, format `CMedIOData::HDF5` and class `CHDF5File` as stub, identification by the signature | CI with and without HDF5, R package |
 | 4 (done) | reading and writing (C++, Python and R) and the conversion from and into all writable formats, on the command line with [`medioConvert`](medioConvert.md) (`ecat2hdf5`, `hdf52nifti`, ...) | fixtures of `testsuite/hdf5/data` with the values `h5py` reads (`generate_fixtures.py`), files of the prototype compared with `h5py`; `testConversions` with HDF5 as target, files written by libmedio checked with `check_hdf5.py` and read with `h5py` |
 | 4d (done) | version 1.0 of the layout: definitions compared with the DICOM standard and UCUM, unit table, open points decided | see [Verification](#verification) |
-| 5 | optional: reading and writing the ITK layout; MINC 2 with libminc as further optional dependency | comparison with SimpleITK and the MINC tools |
+| 5a (done) | reading the images of ITK (`/ITKImage/0`) | fixtures written as ITK writes them, with the values and positions SimpleITK reads from them (`testsuite/hdf5/data/itk`); files written by SimpleITK read with pmedio |
+| 5b | writing the images of ITK (option `layout`); MINC 2 with libminc as further optional dependency | comparison with SimpleITK and the MINC tools |
 
 ## Decisions
 
@@ -453,7 +508,9 @@ and writes it like this:
 | Bed position | optional dataset `TablePosition` per volume; the affine alone defines the geometry |
 | Matrix index | frame, gate and bed position; no column for the fifth part of the ECAT matrix index (data), which images do not use |
 | Number of volumes | not fixed in advance: the dataset grows by the volumes written |
-| Further layouts | ITK and MINC 2 in phase 5 |
+| Further layouts | ITK and MINC 2 in phase 5; written on request only (option `layout`), the default stays MEDIO-IMAGE |
+| Metadata in ITK files | the attributes of the dictionary as entries of `MetaData`, and the complete attributes as JSON in the entry `MEDIO_JSON` |
+| Dynamic images in ITK files | images with four dimensions |
 | Unit notation | the UCUM codes of DICOM with the litre written `L` (`Bq/mL`), as in the other formats of libmedio |
 | Version | 1.0; development files of version 0.1 are refused |
 
