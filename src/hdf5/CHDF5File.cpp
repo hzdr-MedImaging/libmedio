@@ -62,8 +62,8 @@ const qint64 firstUserBlockSize = 512;
 
 // the layout read and written (docs/hdf5.md)
 const char* const layoutName = "MEDIO-IMAGE";
-const int layoutMajorVersion = 0;
-const char* const layoutVersion = "0.1";
+const int layoutMajorVersion = 1;
+const char* const layoutVersion = "1.0";
 
 #ifdef MEDIO_HAVE_HDF5
 
@@ -77,12 +77,18 @@ const FrameDataset frameDatasets[] = { { "FrameReferenceTime", "ms" }, { "DecayF
                                        { "TriggerTime", "ms" }, { "TablePosition", "mm" } };
 const int frameDatasetCount = sizeof(frameDatasets) / sizeof(frameDatasets[0]);
 
-// DICOM Units (and the further terms of libmedio) in UCUM notation, NULL for other terms
+// the defined terms of DICOM Units (0054,1001) in UCUM notation as DICOM PS3.3 C.8.9.1.1.3
+// gives them (with the symbol L of the litre, as the other formats of libmedio write it),
+// STDDEV, for which DICOM gives none, and KBQCC of libmedio; NULL for other terms
+// (docs/hdf5.md)
 const char* ucumOfUnits(const QString& units)
 {
-  static const char* const table[][2] = { { "BQML", "Bq/mL" }, { "KBQCC", "kBq/mL" }, { "CNTS", "{counts}" },
-                                          { "CPS", "{counts}/s" }, { "NONE", "1" }, { "CM2", "cm2" },
-                                          { "PCNT", "%" }, { "GML", "g/mL{SUVbw}" } };
+  static const char* const table[][2] = {
+    { "CNTS", "{counts}" }, { "NONE", "1" }, { "CM2", "cm2" }, { "CM2ML", "cm2/mL" }, { "PCNT", "%" },
+    { "CPS", "{counts}/s" }, { "BQML", "Bq/mL" }, { "MGMINML", "mg/min/mL" }, { "UMOLMINML", "umol/min/mL" },
+    { "MLMING", "mL/min/g" }, { "MLG", "mL/g" }, { "1CM", "/cm" }, { "UMOLML", "umol/mL" },
+    { "PROPCNTS", "{propcounts}" }, { "PROPCPS", "{propcounts}/s" }, { "MLMINML", "mL/min/mL" },
+    { "MLML", "mL/mL" }, { "GML", "g/mL" }, { "STDDEV", "{stddev}" }, { "KBQCC", "kBq/mL" } };
   for(unsigned i = 0; i < sizeof(table) / sizeof(table[0]); i++)
   {
     if(units == QLatin1String(table[i][0]))

@@ -537,7 +537,7 @@ void TestHDF5File::headers()
   QVERIFY(mainHeader.load());
   QCOMPARE(mainHeader.numVolumes(), 4);
   QCOMPARE(mainHeader.numFrames(), 2);
-  QCOMPARE(mainHeader.formatVersion(), QString("0.1"));
+  QCOMPARE(mainHeader.formatVersion(), QString("1.0"));
   QCOMPARE(mainHeader.attribute("SeriesNumber").toDouble(), 4.0);
   QVERIFY(mainHeader.medIOData() == &file);
   QVERIFY(mainHeader.save() == false);
@@ -732,7 +732,7 @@ void TestHDF5File::writeNewFile()
   CHDF5MainHeader* mainHeader = NULL;
   QVERIFY(file.readMainHeader(mainHeader) && mainHeader != NULL);
   QScopedPointer<CHDF5MainHeader> mainGuard(mainHeader);
-  QCOMPARE(mainHeader->formatVersion(), QString("0.1"));
+  QCOMPARE(mainHeader->formatVersion(), QString("1.0"));
   QCOMPARE(jsonText(mainHeader->attributes()), jsonText(attributes));
 
   for(int k = 0; k < 4; k++)

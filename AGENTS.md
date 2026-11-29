@@ -50,7 +50,7 @@ testsuite/                 # QtTest/CTest test suite
   interfile/               # Interfile header syntax, image layout, reading the test datasets and writing
   hdf5/                    # identification, reading and writing of HDF5 files, with and without HDF5 support
                            # (data/: fixtures made with h5py);
-                           # tools/: prototype and checker of the planned HDF5 layout (docs/hdf5.md), Python
+                           # tools/: prototype and checker of the HDF5 layout (docs/hdf5.md), Python
 python/                    # Python bindings and their tests
 r/                         # R package Rmedio (bundles src/ via r/tools/vendor.sh, see r/README.md)
 conda.recipe/              # conda recipes for conda-forge (libmedio; pmedio, r-rmedio in python/, r/conda.recipe), build-local.sh

@@ -55,7 +55,7 @@ def minimal(f, volumes=2, dtype="<f4", layout=True):
     """the required objects of the layout"""
     if layout:
         text(f, "Format", "MEDIO-IMAGE")
-        text(f, "FormatVersion", "0.1")
+        text(f, "FormatVersion", "1.0")
     f.create_dataset("image/data", data=values(volumes, dtype), chunks=(1, NZ, NY, NX), shuffle=True, compression="gzip")
     text(f.create_dataset("image/affine", data=AFFINE), "units", "mm")
     f.create_dataset("image/volumes/Frame", data=np.arange(1, volumes + 1, dtype="<i4"))
@@ -120,7 +120,7 @@ def beds(f):
     """two bed positions with their own affine, big-endian float64 values, strings of
     fixed length, no header and no units"""
     f.attrs.create("Format", np.bytes_("MEDIO-IMAGE"))
-    f.attrs.create("FormatVersion", np.bytes_("0.3"))
+    f.attrs.create("FormatVersion", np.bytes_("1.3"))
     f.create_dataset("image/data", data=values(2, ">f8"), chunks=(1, 1, NY, NX))
     f.create_dataset("image/affine", data=AFFINE.astype(">f8")).attrs.create("units", np.bytes_("mm"))
     second = AFFINE.copy()
@@ -150,7 +150,7 @@ def other_format(f):
 
 def other_major_version(f):
     minimal(f)
-    text(f, "FormatVersion", "1.0")
+    text(f, "FormatVersion", "2.0")
 
 
 def invalid_version(f):
@@ -228,7 +228,7 @@ INVALID = {
     "other-layout.h5": (other_layout, "another layout"),
     "no-format.h5": (no_format, "another layout"),
     "other-format.h5": (other_format, "another layout"),
-    "other-major-version.h5": (other_major_version, "version 1.0"),
+    "other-major-version.h5": (other_major_version, "version 2.0"),
     "invalid-version.h5": (invalid_version, "FormatVersion"),
     "no-data.h5": (no_data, "/image/data"),
     "integer-data.h5": (integer_data, "float32"),

@@ -11,8 +11,8 @@
   `medioConvert` and its names `<source>2<target>`
 - [Interfile support (design)](interfile.md): the Interfile variants (3.3,
   the PET proposal/STIR, Siemens, PMOD) and the phases of their support
-- [HDF5 support (design draft)](hdf5.md): the layout for PET images in HDF5
-  files, its metadata, what libmedio reads and the phases of the implementation
+- [HDF5 support](hdf5.md): the specification of the layout for PET images in
+  HDF5 files (version 1.0), its metadata and how libmedio reads and writes it
 - [Python: pmedio](python.md): `load()`/`save()`, `open()`/`create()`, nibabel
   images, the legacy ECAT7 interface, installation
 - [R: Rmedio](../r/README.md)

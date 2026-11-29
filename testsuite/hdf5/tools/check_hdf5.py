@@ -35,7 +35,16 @@ import h5py
 import numpy as np
 
 FORMAT = "MEDIO-IMAGE"
-MAJOR = 0
+MAJOR = 1
+
+# the terms of Units and their UCUM notation (docs/hdf5.md): the defined terms of DICOM Units
+# (0054,1001) as DICOM PS3.3 C.8.9.1.1.3 gives them, STDDEV and KBQCC
+UCUM = {
+    "CNTS": "{counts}", "NONE": "1", "CM2": "cm2", "CM2ML": "cm2/mL", "PCNT": "%", "CPS": "{counts}/s",
+    "BQML": "Bq/mL", "MGMINML": "mg/min/mL", "UMOLMINML": "umol/min/mL", "MLMING": "mL/min/g", "MLG": "mL/g",
+    "1CM": "/cm", "UMOLML": "umol/mL", "PROPCNTS": "{propcounts}", "PROPCPS": "{propcounts}/s",
+    "MLMINML": "mL/min/mL", "MLML": "mL/mL", "GML": "g/mL", "STDDEV": "{stddev}", "KBQCC": "kBq/mL",
+}
 MAX_CHUNK_BYTES = 1 << 20
 
 # /image/volumes: name -> (kind, unit, required)
@@ -174,6 +183,12 @@ def check_data(result, f):
         result.error("/image/data: only one of the attributes Units and units is present")
     elif units_dicom is None:
         result.warning("/image/data: the unit of the values is unknown (no attributes Units and units)")
+    elif units_dicom not in UCUM:
+        result.warning("/image/data: Units '%s' is none of the terms of the layout" % units_dicom)
+    elif units_ucum.replace("l", "L") != UCUM[units_dicom].replace("l", "L"):
+        # (UCUM has both symbols of the litre, l and L)
+        result.warning("/image/data: units '%s' is not the unit of Units '%s' (%s)"
+                       % (units_ucum, units_dicom, UCUM[units_dicom]))
     return data.shape[0]
 
 
