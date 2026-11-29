@@ -181,6 +181,11 @@ jobs:
             zlib:p
             hdf5:p
 
+      - name: Diagnose the time zones (temporary)
+        run: |
+          g++ -std=c++11 -fPIC ci-diagnose/tz.cpp -o tz.exe $(pkg-config --cflags --libs Qt5Core)
+          ./tz.exe
+
       - name: Set up environment
         run: |
           # search and install prefix of librtdebug and libmedio (with forward slashes)
