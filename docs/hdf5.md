@@ -496,6 +496,13 @@ Checked for version 1.0:
   Siemens Interfile datasets only, `FrameReferenceTime` by none of them
   (sidecars of dcm2niix have it).
 
+- **Windows**: the CI builds libmedio with HDF5 support on Windows (MSYS2,
+  MinGW-w64 GCC, see `.github/workflows/ci.yml`) and runs the whole test suite
+  there. The tests of HDF5 files pass: reading and writing, the file kept
+  open with `QFile` besides the HDF5 library, replacing an existing file by
+  the completed temporary file, and a file name with characters outside of
+  ASCII.
+
 Decided for version 1.0:
 
 - Planes larger than 1 MiB are one chunk each; planes are never split.
@@ -510,7 +517,6 @@ Not verified (none of them changes the layout):
 - Reading the variable-length UTF-8 string attributes with MATLAB, R
   (`rhdf5`, `hdf5r`) and Java; the files were read with `h5py`, pyfive and the
   HDF5 C library.
-- Windows: opening a file with `QFile` and the HDF5 library at the same time,
-  and file names with characters outside of ASCII with HDF5 libraries older
-  than 2.0. If the first is not possible there, the open state needs a
-  virtual method in `CMedIOData`.
+- Windows with HDF5 libraries other than the one of MSYS2 (see below), e.g.
+  the builds cross-compiled with MXE: file names with characters outside of
+  ASCII are known to need attention with HDF5 libraries older than 2.0.
