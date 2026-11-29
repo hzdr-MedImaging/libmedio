@@ -248,7 +248,8 @@ The test suite (QtTest/CTest) runs after a build with
 `ctest --test-dir build --output-on-failure`; the test data and its expected
 values are described in [testsuite/data/README.md](testsuite/data/README.md).
 The [CI workflow](.github/workflows/ci.yml) builds and tests the library,
-the Python bindings and the R package on Linux with GCC and Clang. The
+the Python bindings and the R package on Linux with GCC and Clang, and the
+library on macOS and on Windows (MSYS2, MinGW-w64 GCC). The
 conventions for contributions (code, tests, commits) are in
 [AGENTS.md](AGENTS.md). The NIfTI support was started in the 2026 summer
 student project, see [docs/summer-student-2026](docs/summer-student-2026/README.md).

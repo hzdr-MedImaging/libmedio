@@ -55,7 +55,7 @@ python/                    # Python bindings and their tests
 r/                         # R package Rmedio (bundles src/ via r/tools/vendor.sh, see r/README.md)
 conda.recipe/              # conda recipes for conda-forge (libmedio; pmedio, r-rmedio in python/, r/conda.recipe), build-local.sh
 docs/                      # documentation (C++ API, header attributes, NIfTI, Python) and the 2026 summer student report
-.github/workflows/ci.yml   # CI: build/test matrix, install + Python bindings, R package, test data check
+.github/workflows/ci.yml   # CI: build/test matrix (Linux, macOS, Windows with MSYS2), install + Python bindings, R package, test data check
 .github/workflows/conda-packages.yml  # conda packages of the recipes, attached to the GitHub releases
 .github/workflows/r-package.yml       # R source package Rmedio_<version>.tar.gz, attached to the GitHub releases
 ```
@@ -135,7 +135,8 @@ Run the checks that match the files you touched:
 | Time or date handling | run the tests with several time zones, e.g. `TZ=UTC`, `TZ=Europe/Berlin`, `TZ=Asia/Tokyo` |
 
 The CI (`.github/workflows/ci.yml`) runs all of these on Ubuntu with GCC and
-Clang. Report honestly which checks you ran and which you could not run (e.g.
+Clang, and builds and tests the library on macOS and on Windows (MSYS2,
+MinGW-w64 GCC). Report honestly which checks you ran and which you could not run (e.g.
 because librtdebug or COREG were not available).
 
 ## Hard rules
