@@ -28,6 +28,11 @@ image.save("image.nii.gz")                            # or pmedio.save(path, ima
   entry per frame as `load()` returns them, e.g. `"DecayFactor"`) are stored
   with the frames as far as the format has a place for them. Invalid images
   create no file, and no file is left behind if writing fails.
+- An image with oblique voxel axes (an affine with a rotation) keeps its
+  affine in NIfTI and HDF5 files. ECAT7, Philips and Interfile files cannot
+  store a rotation: `save()` and `File.write_volume()` raise `ValueError`
+  for them and write nothing (see
+  [Format independent access](format-independent-access.md)).
 - `image.to_nibabel()` returns the image as `nibabel.Nifti1Image` (the affine
   in the RAS coordinates of nibabel, 3D for one frame), and
   `pmedio.Image.from_nibabel(nibabel_image, frame_start=..., frame_duration=...,

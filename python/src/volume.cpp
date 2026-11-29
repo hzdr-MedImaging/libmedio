@@ -506,11 +506,32 @@ void writePendingMainHeader(MedIOFile& file, const CMedIOVolume& volume)
   file.setMainAttributes(header->attributes());
 }
 
+// true if a voxel axis of the volume is not parallel to a patient axis
+bool hasObliqueAxes(const CMedIOVolume& volume)
+{
+  // the geometry only: reorienting into the orientation it has changes nothing
+  double m[3][4];
+  volume.affine(m);
+  CMedIOVolume axes;
+  axes.setAffine(m);
+  const QString orientation = axes.orientation();
+  bool oblique = false;
+  return orientation.size() == 3 && axes.reorient(orientation, &oblique) && oblique;
+}
+
 // File.write_volume()
 void writeVolume(MedIOFile& self, const CMedIOVolume& volume, short frame)
 {
   if(self.writable() == false)
     raise(PyExc_ValueError, "the file was opened for reading, use pmedio.create()");
+
+  // ECAT7, Philips and Interfile files cannot store a rotation (CMedIOData::writeVolume()
+  // fails): nothing is written, and the main header of a new file is not made
+  const CMedIOData::Format target = self.data()->dataFormat();
+  if((target == CMedIOData::ECAT || target == CMedIOData::Philips || target == CMedIOData::Interfile) &&
+     hasObliqueAxes(volume))
+    raise(PyExc_ValueError, QString("the voxel axes are oblique (not parallel to the patient axes): '%1' cannot store "
+                                    "a rotation, write a NIfTI or HDF5 file or resample the image").arg(self.fileName()));
   if(self.frames() > 0 && (frame > self.frames() || frame < -1 || frame == 0))
     raise(PyExc_ValueError, QString("frame %1 does not exist: the NIfTI file was created for %2 frame(s) (the frames "
                                     "of the source file, or pmedio.create(..., frames=n))").arg(frame).arg(self.frames()));
@@ -1059,7 +1080,10 @@ Write the volume as frame of the file (-1: frame 1). The values are converted in
 representation of the file (e.g. the datatype and scaling of a NIfTI main header); it
 fails without writing if they do not fit. The first volume written into a file created
 without a source file gives the main header: geometry, and for NIfTI the datatype and
-scaling (the physical values if the file has several frames).
+scaling (the physical values if the file has several frames). NIfTI and HDF5 files keep
+the affine of a volume with oblique voxel axes (a NIfTI file has to have these axes, as
+one whose main header was made from the volume); ECAT7, Philips and Interfile files cannot
+store a rotation: writing such a volume into them raises ValueError.
 )doc")
 
     .def("attributes", &fileAttributes, py::sig("def attributes(self) -> dict[str, typing.Any]"), R"doc(
@@ -1308,5 +1332,8 @@ made from the image (see pmedio.create()) or converted from ``like``; the attrib
 image are set in it. Integer data is stored as integers, float data as float (NIfTI files of
 several frames: float32/float64). Nothing is written if the image is invalid, and no file is
 left behind if writing fails; an existing file is replaced only with ``overwrite=True``.
+An image with oblique voxel axes (an affine with a rotation) keeps its affine in NIfTI and
+HDF5 files. ECAT7, Philips and Interfile files cannot store a rotation: saving such an image
+into them raises ValueError and writes nothing.
 )doc");
 }

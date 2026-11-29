@@ -72,6 +72,10 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE)
   the planes: the planes are centered. An HDF5 file gets its name when it
   is written completely.
 
+  An image with oblique voxel axes (an affine with a rotation) keeps its
+  affine in NIfTI and HDF5 files. ECAT7, Philips and Interfile files cannot
+  store a rotation: writing such an image into them is an error.
+
   All arguments are checked before the file is created, and the file is
   removed again if writing fails, so no partial file is left behind.
 }

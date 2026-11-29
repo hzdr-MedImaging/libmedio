@@ -52,7 +52,27 @@ for(int k=0; k < frames.size(); k++) {
   another format (and the main headers written by libmedio) give the number
   of frames.
 - Every frame is converted via its ECAT7 representation, using the existing
-  header conversions (`convertFrom()`); the geometry of every voxel is kept.
+  header conversions (`convertFrom()`); the position of every voxel is kept,
+  as far as the target can store it (Philips files store no position within
+  the planes; for images with oblique voxel axes see below).
+- Oblique voxel axes (an affine with a rotation or shear, e.g. of a NIfTI
+  file with a rotated sform): NIfTI files (sform, and the qform if the axes
+  are orthogonal) and HDF5 files store the affine, so every voxel keeps its
+  position. ECAT7 and Philips headers, and Interfile headers as STIR writes
+  them, have voxel sizes and offsets but no rotation: `writeVolume()`,
+  `writeMatrix()` with a matrix of another format and
+  `mainHeaderFromVolume()` fail with an error message for these formats and
+  write nothing, instead of storing the voxels at other positions. To write
+  such an image into one of them it has to be resampled onto axes parallel
+  to the patient axes first. Images without rotation are written as before.
+  A NIfTI file takes a volume with oblique axes only if its main header has
+  these axes (a header made from the volume or converted from its source
+  file), as the main header gives the positions of all voxels of the file.
+  Reading is not restricted: `readMatrix()` and `readMainHeader()` return an
+  oblique image in the ECAT7 or Philips representation with the closest
+  patient axes and a warning, and such a matrix has lost the rotation
+  wherever it is written. (`CNIFTIConverter::niftiToEcat()`/`niftiToPhilips()`
+  convert oblique NIfTI files in the same way, with a warning.)
 - Voxel order: ECAT7, Philips and microPET: x towards patient left, y
   towards posterior, planes from superior to inferior; NIfTI: the same
   with reversed planes (as written by `CNIFTIConverter`), or the
@@ -84,6 +104,8 @@ for(int k=0; k < frames.size(); k++) {
 - `readVolume()`/`writeVolume()` exchange frames as `CMedIOVolume`: voxel
   data, scaling, the position of every voxel (DICOM patient coordinates)
   and the frame timing; `CMedIOVolume::reorient()` reorders the voxels.
+  `writeVolume()` fails for a volume with oblique axes and a format without
+  rotation (see above).
   A volume also carries the header attributes of its frame
   (`CMedIOVolume::attributes()`, e.g. `DecayFactor`, `DeadTimeFactor`):
   `readVolume()` sets them and `writeVolume()` stores those the format of the
@@ -97,7 +119,8 @@ for(int k=0; k < frames.size(); k++) {
   writing volumes without a source file. The header has the geometry and
   number of frames, the defaults of the format otherwise (change them with
   `updateAttributes()`); a NIfTI file stores all frames with the data type
-  and scaling of this volume, Philips planes are centered:
+  and scaling of this volume, Philips planes are centered. A volume with
+  oblique axes gives a NIfTI or HDF5 header only:
   ```cpp
   QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting("new.nii"));
   CMedIOHeader* header = NULL;

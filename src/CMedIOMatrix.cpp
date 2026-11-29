@@ -281,7 +281,8 @@ bool frameFromVolume(const CMedIOVolume& volume, CMedIOFrame& f)
   double p[3];
   v.position(0, 0, 0, p);
 
-  // ECAT7 geometry (cm) of the voxel axes (oblique axes: closest axes)
+  // ECAT7 geometry (cm) of the voxel axes (oblique axes: closest axes; the volume of
+  // the frame keeps its affine, see hasObliqueAxes())
   f.subHeader.setNum_Dimensions(3);
   f.subHeader.setX_Dimension(nx);
   f.subHeader.setY_Dimension(ny);
@@ -304,6 +305,37 @@ bool frameFromVolume(const CMedIOVolume& volume, CMedIOFrame& f)
 
   RETURN(true);
   return true;
+}
+
+bool hasObliqueAxes(const CMedIOVolume& volume)
+{
+  // the geometry only: reorienting into the orientation it has changes nothing
+  double m[3][4];
+  volume.affine(m);
+  CMedIOVolume axes;
+  axes.setAffine(m);
+
+  const QString orientation = axes.orientation();
+  bool oblique = false;
+  return orientation.size() == 3 && axes.reorient(orientation, &oblique) && oblique;
+}
+
+bool storableAxes(const CMedIOVolume& volume, CMedIOData::Format format)
+{
+  const char* name = NULL;
+  switch(format) {
+    case CMedIOData::ECAT:      name = "ECAT7";     break;
+    case CMedIOData::Philips:   name = "Philips";   break;
+    case CMedIOData::Interfile: name = "Interfile"; break;
+    default: break;
+  }
+
+  if(name == NULL || hasObliqueAxes(volume) == false)
+    return true;
+
+  E("the voxel axes of the volume are oblique (not parallel to the patient axes): %s files cannot store "
+    "a rotation, write a NIfTI or HDF5 file or resample the image", name);
+  return false;
 }
 
 CMedIOData::Format headerDataFormat(const CMedIOHeader& header)
@@ -620,6 +652,8 @@ bool matrixFromFrame(const CMedIOFrame& f, CMedIOData::Format format, QByteArray
 
   switch(format) {
     case CMedIOData::ECAT:
+      if(hasObliqueAxes(f.volume))
+        W("oblique voxel axes: the ECAT7 matrix describes the closest patient axes, without the rotation");
       result = ecatMatrixFromFrame(f, data, header);
     break;
 
@@ -628,6 +662,8 @@ bool matrixFromFrame(const CMedIOFrame& f, CMedIOData::Format format, QByteArray
     break;
 
     case CMedIOData::Philips:
+      if(hasObliqueAxes(f.volume))
+        W("oblique voxel axes: the Philips matrix describes the closest patient axes, without the rotation");
       result = philipsMatrixFromFrame(f, data, header);
     break;
 
@@ -694,6 +730,12 @@ bool writeFrame(CMedIOData* file, short frame, const CMedIOFrame& f)
   bool result = false;
 
   if(isOpenFile(file) == false) {
+    RETURN(false);
+    return false;
+  }
+
+  // nothing is written if the format cannot store the axes of the volume
+  if(storableAxes(f.volume, file->dataFormat()) == false) {
     RETURN(false);
     return false;
   }

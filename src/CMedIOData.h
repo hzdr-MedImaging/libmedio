@@ -216,6 +216,13 @@ class CMedIOData : public QFile {
     //! describe the dimensions, data type, scaling and geometry of the frame read. NIfTI
     //! files store the frame attributes with their main header ("Frames"), not with the
     //! volumes written.
+    //!
+    //! Oblique voxel axes (an affine with a rotation or shear): NIfTI and HDF5 files store
+    //! the affine of the volume. ECAT7, Philips and Interfile files cannot store a
+    //! rotation: false is returned and nothing is written, as the voxels would get other
+    //! positions. A NIfTI file takes such a volume only if its main header has the axes
+    //! of the volume (e.g. a header made with mainHeaderFromVolume()). The same holds for
+    //! writeMatrix() with a matrix of another format.
     bool writeVolume(const CMedIOVolume& volume, short frame=-1);
 
     //! @brief main header for a new file, made from a volume instead of a source file
@@ -227,7 +234,9 @@ class CMedIOData : public QFile {
     //! @param mainHeader the new header (to be deleted by the caller); it is not linked
     //!        to a file, call setMedIOData() before saving it
     //! @return false (and mainHeader NULL) for an empty volume, a format that cannot be
-    //!         written or a number of frames outside 1..32767
+    //!         written, a number of frames outside 1..32767 or a volume with oblique voxel
+    //!         axes and a format that cannot store a rotation (ECAT, Philips, Interfile;
+    //!         a NIfTI header gets the affine of the volume as sform and qform)
     //!
     //! Write the header into the new file with the writeMainHeader() of its class, then
     //! the frames with writeVolume(). The header gets the defaults of the format for

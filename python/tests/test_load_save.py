@@ -227,6 +227,128 @@ def test_save_nifti_nibabel(tmp_path, suffix):
     assert np.allclose(reference.affine, lps_to_ras @ np.vstack([AFFINE, [0, 0, 0, 1]]), atol=1e-4)
 
 
+# An image with oblique voxel axes (LPI closest axes, rotated about z; the affine of
+# testsuite/matrix/testConversions.cpp): LPS position of voxel (i, j, k)
+#   x = 1.6 i - 1.5 j - 3,  y = 1.2 i + 2 j - 2.5,  z = -3 k + 10
+OBLIQUE_AFFINE = np.array([[1.6, -1.5, 0.0, -3.0], [1.2, 2.0, 0.0, -2.5], [0.0, 0.0, -3.0, 10.0]])
+OBLIQUE_SHAPE = (4, 3, 2)
+
+
+def oblique_image(frames=2, affine=OBLIQUE_AFFINE):
+    data = np.arange(int(np.prod(OBLIQUE_SHAPE)) * frames).reshape((*OBLIQUE_SHAPE, frames), order="F") + 1
+    return pmedio.Image(data.astype(np.float32), affine=affine, frame_start=FRAME_START[:frames],
+                        frame_duration=FRAME_DURATION[:frames])
+
+
+def lps_positions(affine, shape):
+    """LPS position of every voxel of an array of the shape (numpy)"""
+    index = np.stack(np.meshgrid(*[np.arange(n) for n in shape], indexing="ij"), axis=-1)
+    return index @ np.asarray(affine)[:, :3].T + np.asarray(affine)[:, 3]
+
+
+def assert_same_voxels(back, image):
+    """every value of back is at the position it has in image, whatever the voxel order"""
+    expected = lps_positions(image.affine, image.shape[:3])
+    actual = lps_positions(back.affine, back.shape[:3])
+    for frame in range(image.shape[3]):
+        order_expected = np.argsort(image.data[..., frame], axis=None)
+        order_actual = np.argsort(back.data[..., frame], axis=None)
+        assert np.array_equal(np.sort(back.data[..., frame], axis=None), np.sort(image.data[..., frame], axis=None))
+        assert np.allclose(actual.reshape(-1, 3)[order_actual], expected.reshape(-1, 3)[order_expected], atol=1e-4)
+
+
+@pytest.mark.parametrize("suffix", [".nii", ".nii.gz", ".hdr", ".h5"])
+@pytest.mark.parametrize("frames", [1, 2])
+def test_save_oblique(tmp_path, suffix, frames):
+    if suffix == ".h5" and pmedio.hdf5_version() is None:
+        pytest.skip("no HDF5 support")
+    image = oblique_image(frames)
+    # hand computed: the last voxel (3, 2, 1)
+    assert lps_positions(OBLIQUE_AFFINE, OBLIQUE_SHAPE)[3, 2, 1] == pytest.approx([-1.2, 5.1, 7.0])
+
+    path = tmp_path / ("oblique" + suffix)
+    image.save(path)
+    back = pmedio.load(path)
+    assert back.shape == image.shape
+    assert_same_voxels(back, image)
+    assert back.frame_start == pytest.approx(FRAME_START[:frames], abs=1e-3)
+    assert np.allclose(pmedio.load(path, orientation="LPI").affine, OBLIQUE_AFFINE, atol=1e-5)
+
+    # and through a second file of each of these formats
+    for other in (".nii", ".h5"):
+        if other == ".h5" and pmedio.hdf5_version() is None:
+            continue
+        again = tmp_path / ("again" + other)
+        back.save(again, overwrite=True)
+        assert_same_voxels(pmedio.load(again), image)
+        pmedio.save(again, image, like=pmedio.open(path), overwrite=True)
+        assert_same_voxels(pmedio.load(again), image)
+
+
+@pytest.mark.parametrize("suffix", [".nii", ".hdr"])
+def test_save_oblique_nibabel(tmp_path, suffix):
+    nib = pytest.importorskip("nibabel")
+    image = oblique_image(1)
+    path = tmp_path / ("oblique" + suffix)
+    image.save(path)
+
+    # nibabel: the same values at the same positions (RAS = LPS with x and y negated),
+    # by the sform and by the qform (the axes are orthogonal)
+    reference = nib.load(str(path))
+    values = np.asarray(reference.dataobj).reshape(reference.shape[:3])
+    lps_to_ras = np.diag([-1.0, -1.0, 1.0])
+    expected = lps_positions(OBLIQUE_AFFINE, OBLIQUE_SHAPE) @ lps_to_ras
+    order_expected = np.argsort(image.data[..., 0], axis=None)
+    order = np.argsort(values, axis=None)
+    assert np.array_equal(values.flatten()[order], image.data[..., 0].flatten()[order_expected])
+    sform, sform_code = reference.header.get_sform(coded=True)
+    qform, qform_code = reference.header.get_qform(coded=True)
+    assert sform_code == 1 and qform_code == 1
+    for affine in (reference.affine, sform, qform):
+        positions = lps_positions(affine[:3], values.shape)
+        assert np.allclose(positions.reshape(-1, 3)[order], expected.reshape(-1, 3)[order_expected], atol=1e-4)
+    assert reference.header.get_zooms()[:3] == pytest.approx((2.0, 2.5, 3.0), abs=1e-5)
+
+    # sheared axes have no qform: the sform gives the positions
+    sheared = np.array([[2.0, 0.0, 0.0, -3.0], [0.5, 2.5, 0.0, -2.5], [0.0, 0.0, -3.0, 10.0]])
+    image = oblique_image(1, affine=sheared)
+    image.save(path, overwrite=True)
+    reference = nib.load(str(path))
+    assert reference.header.get_sform(coded=True)[1] == 1 and reference.header.get_qform(coded=True)[1] == 0
+    values = np.asarray(reference.dataobj).reshape(reference.shape[:3])
+    order = np.argsort(values, axis=None)
+    expected = lps_positions(sheared, OBLIQUE_SHAPE) @ lps_to_ras
+    positions = lps_positions(reference.affine[:3], values.shape)
+    assert np.allclose(positions.reshape(-1, 3)[order], expected.reshape(-1, 3)[order_expected], atol=1e-4)
+    assert_same_voxels(pmedio.load(path), image)
+
+
+@pytest.mark.parametrize("suffix", [".v", ".img", ".syn", ".hv"])
+def test_save_oblique_without_rotation(tmp_path, suffix):
+    # ECAT7, Philips and Interfile files cannot store a rotation: nothing is written
+    image = oblique_image()
+    path = tmp_path / ("oblique" + suffix)
+    with pytest.raises(ValueError, match="oblique"):
+        image.save(path)
+    assert list(tmp_path.iterdir()) == []
+
+    # neither into a file made like one without rotation
+    aligned = oblique_image(affine=np.array([[2.0, 0.0, 0.0, -3.0], [0.0, 2.5, 0.0, -2.5], [0.0, 0.0, -3.0, 10.0]]))
+    template = tmp_path / ("aligned" + suffix)
+    aligned.save(template)
+    files = sorted(tmp_path.iterdir())
+    with pmedio.open(template) as like, pytest.raises(ValueError, match="oblique"):
+        image.save(path, like=like)
+    assert sorted(tmp_path.iterdir()) == files
+
+    # and a NIfTI file with other axes does not take it either
+    nifti = tmp_path / "aligned.nii"
+    aligned.save(nifti)
+    with pmedio.open(nifti) as like, pytest.raises(RuntimeError, match="unable to write frame"):
+        image.save(tmp_path / "other.nii", like=like)
+    assert not (tmp_path / "other.nii").exists()
+
+
 def test_save_ecat_nibabel(tmp_path):
     nib = pytest.importorskip("nibabel")
     image = synthetic()

@@ -269,7 +269,8 @@ bool CMedIOData::mainHeaderFromVolume(const CMedIOVolume& volume, CMedIOData::Fo
     // the volume as frame of an ECAT7 file, the common representation of the formats
     // (see CMedIOMatrix.h); without a source file there are no attributes to transfer
     CMedIOFrame f;
-    if(MedIOMatrix::frameFromVolume(volume, f)) {
+    // (no header for a volume the format cannot store: oblique axes without a rotation)
+    if(MedIOMatrix::frameFromVolume(volume, f) && MedIOMatrix::storableAxes(f.volume, format)) {
       f.mainHeader.setNum_Frames(static_cast<short>(numFrames));
       result = MedIOMatrix::mainHeaderFromFrame(f, format, NULL, mainHeader);
     }

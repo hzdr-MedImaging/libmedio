@@ -52,6 +52,12 @@ is converted into the one of the target format:
   NIfTI, HDF5), and Philips files store no unit;
 - of files with several gates or bed positions, the frames of the first gate
   and bed are converted.
+- an image with oblique voxel axes (e.g. an HDF5 or NIfTI file with a rotated
+  affine) keeps its affine in NIfTI and HDF5 files. ECAT7, Philips and
+  Interfile files cannot store a rotation: these conversions fail with a
+  message instead of writing the voxels at other positions. (`nifti2ecat` and
+  `nifti2philips`, i.e. `CNIFTIConverter`, assign oblique NIfTI axes to the
+  closest patient axes with a warning, as before.)
 
 An existing output file is replaced. The output must not be one of the files
 of the input (e.g. the data file `.v` of an Interfile header `.hv`). If the
