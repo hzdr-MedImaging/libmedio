@@ -35,6 +35,10 @@ RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation);
 RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStart, SEXP frameDuration,
                            SEXP attributes, SEXP like, SEXP format, SEXP overwrite);
 
+// resamples the frames of an image with oblique voxel axes onto the patient axes: list
+// with the new 4D array and affine; the arguments are checked by medioResample() in R
+RcppExport SEXP resampleMedio(SEXP data, SEXP affine, SEXP interpolation);
+
 // version of the HDF5 library Rmedio was built with, NA without HDF5 support
 RcppExport SEXP medioHDF5();
 

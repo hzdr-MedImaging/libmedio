@@ -106,6 +106,25 @@ writeMedio <- function(image, fname, like = NULL, format = NULL, overwrite = FAL
   invisible(written)
 }
 
+# an image with oblique voxel axes resampled onto axes parallel to the patient axes
+medioResample <- function(image, interpolation = c("linear", "nearest"))
+{
+  interpolation <- match.arg(interpolation)
+
+  # an array, or an image checked again (its elements can have been changed)
+  image <- if (inherits(image, "medioImage"))
+    medioImage(image$data, image$affine, image$frame_start, image$frame_duration, image$attributes)
+  else
+    medioImage(image)
+
+  data <- image$data
+  storage.mode(data) <- "double"
+  resampled <- .Call(C_resampleMedio, data, image$affine, interpolation)
+  image$data <- resampled$data
+  image$affine <- resampled$affine
+  image
+}
+
 # version of the HDF5 library the package was built with, NA without HDF5 support
 medioHDF5 <- function()
 {

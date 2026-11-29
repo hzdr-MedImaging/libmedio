@@ -762,6 +762,27 @@ void TestConversions::obliqueVolumes()
       QVERIFY(w.hasSameGeometry(aligned));
     for(int i = 0; i < 24; i++)
       QCOMPARE(w.value(i), double(i + 1));
+    in.reset();
+
+    // resampled onto the patient axes (CMedIOVolume::resampleToPatientAxes()) the volume
+    // is written, with the values and positions of the resampled volume
+    CMedIOVolume resampled = frames[0];
+    QVERIFY(resampled.resampleToPatientAxes() && resampled.hasObliqueAxes() == false);
+    const QString resampledName = m_tmp.filePath(QString("oblique-resampled-%1%2").arg(t.name, t.suffix));
+    QVERIFY(CMedIOData::mainHeaderFromVolume(resampled, t.format, 1, header) && header != NULL);
+    mainHeader.reset(header);
+    out.reset(CMedIODataFactory::createForWriting(resampledName, t.format));
+    QVERIFY(out.isNull() == false);
+    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader) && out->writeVolume(resampled, 1));
+    out->close();
+    in.reset(openFile(resampledName));
+    QVERIFY(in.isNull() == false);
+    QVERIFY(in->readVolume(w, in->frameNumbers().value(0, -1)) && w.reorient("LPI"));
+    QCOMPARE(w.voxelCount(), resampled.voxelCount());
+    if(t.format != CMedIOData::Philips)
+      QVERIFY(w.hasSameGeometry(resampled));
+    for(qint64 i = 0; i < w.voxelCount(); i++)
+      QVERIFY(std::fabs(w.value(i) - resampled.value(i)) <= 1e-6 * 24.0);
     return;
   }
 

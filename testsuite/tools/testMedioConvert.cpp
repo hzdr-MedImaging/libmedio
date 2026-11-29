@@ -33,6 +33,7 @@
 #include "CHDF5File.h"
 #include "CMedIOData.h"
 #include "CMedIODataFactory.h"
+#include "CMedIOHeader.h"
 #include "CMedIOVolume.h"
 #include "MedIOTestData.h"
 
@@ -182,6 +183,7 @@ class TestMedioConvert : public QObject
     void errors();
     void inputIsKept();
     void withoutHdf5Support();
+    void obliqueImages();
 
   private:
     QString sourceOf(const Format& format) const;
@@ -564,6 +566,168 @@ void TestMedioConvert::withoutHdf5Support()
   QCOMPARE(result.exitCode, 1);
   QVERIFY2(result.error.contains("is an HDF5 file") && result.error.contains("without HDF5 support"), qPrintable(result.error));
   QVERIFY(QFileInfo::exists(m_tmp.filePath("none.v")) == false);
+}
+
+// Images with oblique voxel axes: converted into the formats that store the affine,
+// refused by the others unless --resample is given.
+//
+// The image (see testsuite/matrix/testConversions.cpp): 4 x 3 x 2 voxels of 2 x 2.5 x 3 mm
+// with the LPS positions  x = 1.6 i - 1.5 j - 3,  y = 1.2 i + 2 j - 2.5,  z = -3 k + 10.
+// Resampled by hand: the centers of the voxels lie in x = -6..1.8 (7.8 mm: 4 steps of
+// 2 mm), y = -2.5..5.1 (7.6 mm: 4 steps of 2.5 mm) and z = 7..10, which gives 5 x 5 x 2
+// voxels around the same center (-2.1, 1.3, 8.5):  x = -6.1 + 2 a,  y = -3.7 + 2.5 b,
+// z = 10 - 3 c.
+void TestMedioConvert::obliqueImages()
+{
+  QDir(m_tmp.path()).mkdir("oblique");
+  const QDir dir(m_tmp.filePath("oblique"));
+
+  // the image as NIfTI file with two frames and an attribute
+  const double affine[3][4] = { { 1.6, -1.5, 0.0, -3.0 }, { 1.2, 2.0, 0.0, -2.5 }, { 0.0, 0.0, -3.0, 10.0 } };
+  QByteArray data(24 * int(sizeof(float)), '\0');
+  for(int i = 0; i < 24; i++)
+    reinterpret_cast<float*>(data.data())[i] = float(i + 1);
+  CMedIOVolume volume;
+  QVERIFY(volume.setData(4, 3, 2, CMedIOVolume::Float32, data));
+  volume.setAffine(affine);
+  volume.setFrameDuration(20.0);
+  const QString input = dir.filePath("oblique.nii");
+  {
+    CMedIOHeader* header = NULL;
+    QVERIFY(CMedIOData::mainHeaderFromVolume(volume, CMedIOData::NIFTI, 2, header) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    QVERIFY(mainHeader->updateAttributes(QJsonObject{{"PatientWeight", 72.5}}));
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(input, CMedIOData::NIFTI));
+    QVERIFY(out.isNull() == false && out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
+    QVERIFY(out->writeVolume(volume, 1));
+    volume.setFrameStart(20.0);
+    QVERIFY(out->writeVolume(volume, 2));
+    out->close();
+  }
+  const QStringList inputOnly = QStringList() << "oblique.nii";
+
+  // formats without rotation: no conversion, with a hint, and no file
+  struct Refused { const char* program; const char* output; };
+  const Refused refused[] = { { "medioConvert", "a.hv" }, { "nifti2interfile", "a.hv" } };
+  for(unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); i++)
+  {
+    const Result result = run(tool(refused[i].program), QStringList() << input << dir.filePath(refused[i].output));
+    QCOMPARE(result.exitCode, 1);
+    QVERIFY2(result.error.contains("oblique") && result.error.contains("--resample"), qPrintable(result.error));
+    QCOMPARE(dir.entryList(QDir::Files), inputOnly);
+  }
+  // an unknown interpolation
+  Result result = run(tool("medioConvert"), QStringList() << "--resample=cubic" << input << dir.filePath("a.hv"));
+  QCOMPARE(result.exitCode, 1);
+  QVERIFY2(result.error.contains("linear or nearest"), qPrintable(result.error));
+  QCOMPARE(dir.entryList(QDir::Files), inputOnly);
+
+  // --resample: every format without rotation, with both interpolations and with the
+  // programs named after the conversion
+  struct Resampled { const char* program; const char* option; const char* output; CMedIOData::Format format; bool nearest; };
+  const Resampled resampled[] = {
+    { "medioConvert", "--resample", "b.v", CMedIOData::ECAT, false },
+    { "medioConvert", "--resample=linear", "b.img", CMedIOData::Philips, false },
+    { "medioConvert", "--resample=nearest", "b.hv", CMedIOData::Interfile, true },
+    { "nifti2ecat", "--resample", "c.v", CMedIOData::ECAT, false },
+    { "nifti2philips", "--resample=nearest", "c.img", CMedIOData::Philips, true },
+    { "nifti2interfile", "--resample", "c.hv", CMedIOData::Interfile, false },
+    // also for a format that stores the affine: the option asks for it
+    { "medioConvert", "--resample", "b.nii", CMedIOData::NIFTI, false }
+  };
+  for(unsigned i = 0; i < sizeof(resampled) / sizeof(resampled[0]); i++)
+  {
+    const Resampled& r = resampled[i];
+    const QString output = dir.filePath(r.output);
+    result = run(tool(r.program), QStringList() << r.option << input << output);
+    QVERIFY2(result.exitCode == 0, qPrintable(QString(r.output) + ": " + result.error));
+
+    QScopedPointer<CMedIOData> written(openFile(output));
+    QVERIFY2(written.isNull() == false, r.output);
+    QCOMPARE(written->dataFormat(), r.format);
+    QCOMPARE(written->frameNumbers().size(), 2);
+    QJsonObject attributes;
+    QVERIFY(written->readAttributes(attributes));
+    QCOMPARE(attributes.value("PatientWeight").toDouble(), 72.5);
+
+    // what CMedIOVolume::resampleToPatientAxes() gives (its values are tested in testMedIOVolume)
+    CMedIOVolume expected;
+    QScopedPointer<CMedIOData> source(openFile(input));
+    QVERIFY(source.isNull() == false && source->readVolume(expected, 2));
+    QVERIFY(expected.resampleToPatientAxes(r.nearest ? CMedIOVolume::NearestNeighbor : CMedIOVolume::Trilinear));
+    QVERIFY(expected.reorient("LPI"));
+
+    for(int f = 0; f < 2; f++)
+    {
+      CMedIOVolume w;
+      QVERIFY(written->readVolume(w, written->frameNumbers().at(f)));
+      QVERIFY2(w.hasObliqueAxes() == false, r.output);
+      QVERIFY(w.reorient("LPI"));
+
+      // the grid computed by hand (Philips files store no position within the planes)
+      QCOMPARE(w.dimension(0), 5); QCOMPARE(w.dimension(1), 5); QCOMPARE(w.dimension(2), 2);
+      const double grid[3][4] = { { 2.0, 0.0, 0.0, -6.1 }, { 0.0, 2.5, 0.0, -3.7 }, { 0.0, 0.0, -3.0, 10.0 } };
+      for(int a = 0; a < 3; a++)
+        for(int b = 0; b < 4; b++)
+        {
+          if(r.format == CMedIOData::Philips && b == 3 && a < 2)
+            continue;
+          QVERIFY2(std::fabs(w.affine(a, b) - grid[a][b]) < 1e-4, qPrintable(QString("%1: affine[%2][%3]").arg(r.output).arg(a).arg(b)));
+        }
+
+      bool integers = true;
+      double sum = 0.0;
+      for(qint64 n = 0; n < w.voxelCount(); n++)
+      {
+        QVERIFY2(std::fabs(w.value(n) - expected.value(n)) < 1e-4, qPrintable(QString("%1: voxel %2").arg(r.output).arg(n)));
+        integers = integers && std::fabs(w.value(n) - std::floor(w.value(n) + 0.5)) < 1e-4;
+        sum += w.value(n);
+      }
+      // the closest voxels have the values of the image, linear interpolation mixes them
+      QCOMPARE(integers, r.nearest);
+      QVERIFY(sum > 0.0);
+      QVERIFY(std::fabs(w.frameStart() - 20.0 * f) < 1e-3 && std::fabs(w.frameDuration() - 20.0) < 1e-3);
+    }
+  }
+
+  // nifti2ecat without the option converts with the closest axes as before (a warning of
+  // CNIFTIConverter): the voxels of the image, not resampled
+  const QString closest = dir.filePath("closest.v");
+  result = run(tool("nifti2ecat"), QStringList() << input << closest);
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  {
+    QScopedPointer<CMedIOData> written(openFile(closest));
+    CMedIOVolume w;
+    QVERIFY(written.isNull() == false && written->readVolume(w, written->frameNumbers().value(0, -1)));
+    QCOMPARE(w.voxelCount(), qint64(24));
+  }
+
+  // formats that store the affine take the image as it is
+  if(CHDF5File::hasSupport())
+  {
+    const QString hdf5 = dir.filePath("d.h5");
+    result = run(tool("medioConvert"), QStringList() << input << hdf5);
+    QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+    QCOMPARE(difference(input, hdf5, CMedIOData::HDF5), QString());
+    // and from there into NIfTI again
+    const QString nifti = dir.filePath("d.nii");
+    result = run(tool("hdf52nifti"), QStringList() << hdf5 << nifti);
+    QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+    QCOMPARE(difference(input, nifti, CMedIOData::NIFTI), QString());
+    result = run(tool("hdf52ecat"), QStringList() << hdf5 << dir.filePath("d.v"));
+    QCOMPARE(result.exitCode, 1);
+    QVERIFY(QFileInfo::exists(dir.filePath("d.v")) == false);
+  }
+
+  // images without oblique axes are not changed by the option: the same file
+  if(m_data)
+  {
+    const QString plain = dir.filePath("plain.hv"), option = dir.filePath("option.hv");
+    QCOMPARE(run(tool("medioConvert"), QStringList() << sourceOf(Formats[0]) << plain).exitCode, 0);
+    QCOMPARE(run(tool("medioConvert"), QStringList() << "--resample" << sourceOf(Formats[0]) << option).exitCode, 0);
+    QVERIFY(content(dir.filePath("plain.v")).isEmpty() == false);
+    QCOMPARE(content(dir.filePath("option.v")), content(dir.filePath("plain.v")));
+  }
 }
 
 QTEST_GUILESS_MAIN(TestMedioConvert)

@@ -68,6 +68,8 @@ def convert(source: pathlib.Path, target: "os.PathLike[str]") -> list[str]:
                 volume.affine = np.eye(4)
                 volume.scale_factor = 2.0 * volume.scale_factors[0]
                 oblique: bool = volume.reorient("RAS")
+                resampled: bool = volume.resample("nearest") or volume.resample() or volume.oblique
+                orientations.append(str(resampled))
                 orientations.append(volume.orientation + str(oblique) + str(dims) + str(position) + str(affine.shape))
                 out.write_volume(pmedio.Volume(stored, affine=volume.affine, frame_start=volume.frame_start), k + 1)
         orientations.append(str(attributes.get("PatientWeight")) + f.filename + f.format + str(f.writable))
@@ -105,6 +107,8 @@ def load_save(source: str, target: pathlib.Path) -> float:
     image.frame_start = [0.0, 60.0]
     image.frame_duration = (60.0, 60.0)
     image.attributes = {"PatientWeight": 72.5}
+    aligned: pmedio.Image = image.resample(interpolation="linear") if image.oblique else image.resample()
+    image.affine = aligned.affine
     volume: pmedio.Volume = image.volume(0)
     frame_attributes: dict[str, Any] = volume.attributes
     volume.attributes = {"DecayFactor": 1.25}
@@ -148,6 +152,8 @@ def mistakes(img: pmedio.MedIOImage, volume: pmedio.Volume, f: pmedio.File) -> N
     img[0, 0, 0] = 1.0  # type: ignore[index]
     img.filename = 5  # type: ignore[assignment]
     volume.reorient(5)  # type: ignore[arg-type]
+    volume.resample(1)  # type: ignore[arg-type]
+    volume.oblique = True  # type: ignore[misc]
     volume.set_scale_factor("1", 2.0)  # type: ignore[arg-type]
     f.read_volume("1")  # type: ignore[arg-type]
     f.write_volume(img)  # type: ignore[arg-type]

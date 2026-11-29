@@ -129,15 +129,11 @@ void setVolumeGeometry(CMedIOFrame& frame);
 //! ECAT7 representation of a volume without headers (CMedIOData::writeVolume())
 bool frameFromVolume(const CMedIOVolume& volume, CMedIOFrame& frame);
 
-//! true if a voxel axis of the volume is not parallel to a patient axis (as
-//! CMedIOVolume::reorient() reports it): the ECAT7 representation, which has voxel
-//! sizes and offsets only, describes such a volume with its closest axes
-bool hasObliqueAxes(const CMedIOVolume& volume);
-
 //! false (with an error message) for a volume with oblique voxel axes and a format
 //! that cannot store a rotation (ECAT7, Philips, Interfile as STIR writes it): such a
-//! volume is not written, as its voxels would get other positions. NIfTI and HDF5
-//! files store the affine of the volume.
+//! volume is not written, as its voxels would get other positions (the ECAT7
+//! representation, which has voxel sizes and offsets only, describes it with its
+//! closest axes). NIfTI and HDF5 files store the affine of the volume.
 bool storableAxes(const CMedIOVolume& volume, CMedIOData::Format format);
 
 //! CMedIOVolume data type of an ECAT7 data type and vice versa

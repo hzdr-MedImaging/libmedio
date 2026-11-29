@@ -349,6 +349,162 @@ def test_save_oblique_without_rotation(tmp_path, suffix):
     assert not (tmp_path / "other.nii").exists()
 
 
+#=============================================================================================
+# resample(): images with oblique axes on the patient axes
+
+def reference_resample(data, affine, interpolation):
+    """numpy implementation of Volume.resample() for a 3D array: (data, affine)
+
+    The new axes are the closest patient axes of the old ones with the same voxel sizes;
+    the grid is centered on the box around the centers of the old voxels and encloses it.
+    Values: linear interpolation or the closest voxel, with the outer values in the outer
+    half of the outer voxels and 0 outside the old voxels.
+    """
+    affine = np.asarray(affine, dtype=np.float64)
+    m, t = affine[:, :3], affine[:, 3]
+    shape = np.array(data.shape)
+    corners = np.array([[i, j, k] for i in (0, shape[0] - 1) for j in (0, shape[1] - 1) for k in (0, shape[2] - 1)])
+    positions = corners @ m.T + t
+    lo, hi = positions.min(axis=0), positions.max(axis=0)
+
+    target = np.zeros((3, 4))
+    dims = []
+    for a in range(3):
+        w = int(np.argmax(np.abs(m[:, a])))
+        size = np.linalg.norm(m[:, a])
+        n = int(np.ceil((hi[w] - lo[w]) / size - 1e-6)) + 1
+        dims.append(n)
+        target[w, a] = np.sign(m[w, a]) * size
+        target[w, 3] = (lo[w] + hi[w]) / 2 - target[w, a] * (n - 1) / 2
+
+    grid = np.stack(np.meshgrid(*[np.arange(n) for n in dims], indexing="ij"), axis=-1)
+    x = (grid @ target[:, :3].T + target[:, 3] - t) @ np.linalg.inv(m).T
+    inside = np.all((x >= -0.5 - 1e-6) & (x <= shape - 0.5 + 1e-6), axis=-1)
+    x = np.clip(x, 0, shape - 1)
+
+    values = np.asarray(data, dtype=np.float64)
+    if interpolation == "nearest":
+        index = np.floor(x + 0.5).astype(int)
+        result = values[index[..., 0], index[..., 1], index[..., 2]]
+    else:
+        base = np.minimum(np.floor(x).astype(int), np.maximum(shape - 2, 0))
+        f = x - base
+        result = np.zeros(dims)
+        for corner in range(8):
+            offset = np.array([(corner >> a) & 1 for a in range(3)])
+            weight = np.prod(np.where(offset == 1, f, 1 - f), axis=-1)
+            index = np.minimum(base + offset, shape - 1)
+            result += weight * values[index[..., 0], index[..., 1], index[..., 2]]
+    return np.where(inside, result, 0.0), target
+
+
+def rotation(axis, degrees):
+    c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
+    matrices = {"x": [[1, 0, 0], [0, c, -s], [0, s, c]], "y": [[c, 0, s], [0, 1, 0], [-s, 0, c]],
+                "z": [[c, -s, 0], [s, c, 0], [0, 0, 1]]}
+    return np.array(matrices[axis])
+
+
+# a rotation about all axes, with reversed and exchanged voxel axes and a shear
+RESAMPLE_AFFINES = {
+    "rotated": np.hstack([rotation("z", 17) @ rotation("x", -9) @ rotation("y", 12) @ np.diag([2.0, 2.5, -3.0]),
+                          [[-20.0], [15.0], [40.0]]]),
+    "exchanged": np.hstack([rotation("x", 21) @ np.array([[0, -2.0, 0], [0, 0, 3.0], [1.5, 0, 0]]),
+                            [[5.0], [-7.0], [9.0]]]),
+    # (numbers that put no new voxel exactly between two old ones, where "nearest" is a tie)
+    "sheared": np.array([[2.0, 0.0, 0.0, -3.0], [0.47, 2.5, 0.31, -2.5], [0.0, 0.0, -3.0, 10.0]]),
+}
+
+
+@pytest.mark.parametrize("interpolation", ["linear", "nearest"])
+@pytest.mark.parametrize("name", list(RESAMPLE_AFFINES))
+def test_volume_resample(name, interpolation):
+    affine = RESAMPLE_AFFINES[name]
+    rng = np.random.default_rng(42)
+    data = rng.uniform(0.0, 100.0, size=(9, 8, 7)).astype(np.float32)
+    expected, grid = reference_resample(data, affine, interpolation)
+
+    v = pmedio.Volume(data, affine=affine, frame_start=10.0, frame_duration=20.0)
+    orientation = v.orientation
+    assert v.oblique
+    assert v.resample(interpolation) is True
+    assert not v.oblique and v.orientation == orientation
+    assert v.shape == expected.shape
+    assert np.allclose(v.affine, grid, atol=1e-9)
+    assert v.dtype == np.float32
+    assert np.allclose(v.values(), expected, atol=1e-3)
+    assert np.count_nonzero(expected) > expected.size // 4
+    assert (v.frame_start, v.frame_duration) == (10.0, 20.0)
+    assert v.voxel_size == pytest.approx(np.linalg.norm(affine[:, :3], axis=0))
+
+    # resampled once, it is not changed anymore
+    before = v.values().copy()
+    assert v.resample(interpolation) is False
+    assert np.array_equal(v.values(), before)
+
+    # scipy: the same interpolation where no outer half voxel is involved
+    ndimage = pytest.importorskip("scipy.ndimage")
+    index = np.stack(np.meshgrid(*[np.arange(n) for n in expected.shape], indexing="ij"), axis=0)
+    x = np.einsum("ab,b...->a...", np.linalg.inv(affine[:, :3]),
+                  np.einsum("ab,b...->a...", grid[:, :3], index) + (grid[:, 3] - affine[:, 3]).reshape(3, 1, 1, 1))
+    interior = np.all((x >= 0) & (x <= np.array(data.shape).reshape(3, 1, 1, 1) - 1), axis=0)
+    reference = ndimage.map_coordinates(data.astype(np.float64), x, order=1 if interpolation == "linear" else 0,
+                                        mode="nearest")
+    assert np.count_nonzero(interior) > 20
+    assert np.allclose(v.values()[interior], reference[interior], atol=1e-3)
+
+
+def test_volume_resample_integers_and_errors():
+    data = (np.arange(24).reshape((4, 3, 2), order="F") + 1).astype(np.int16)
+    v = pmedio.Volume(data, affine=OBLIQUE_AFFINE, scale_factor=0.5)
+    assert v.resample("nearest") is True
+    # the physical values of the closest voxels, as float32
+    assert v.dtype == np.float32 and v.scale_factor == 1.0
+    assert set(np.unique(v.values())) <= set(np.append(data * 0.5, 0.0))
+    assert v.shape == (5, 5, 2)
+    assert np.allclose(v.affine, [[2.0, 0.0, 0.0, -6.1], [0.0, 2.5, 0.0, -3.7], [0.0, 0.0, -3.0, 10.0]])
+
+    # without oblique axes nothing is changed
+    aligned = pmedio.Volume(data, affine=AFFINE)
+    assert not aligned.oblique and aligned.resample() is False
+    assert aligned.dtype == np.int16 and np.array_equal(aligned.stored(), data)
+
+    with pytest.raises(ValueError, match="invalid interpolation"):
+        v.resample("cubic")
+
+
+@pytest.mark.parametrize("suffix", [".v", ".img", ".syn", ".hv"])
+def test_image_resample_and_save(tmp_path, suffix):
+    image = oblique_image()
+    image.attributes = {"PatientWeight": 72.5}
+    assert image.oblique
+    resampled = image.resample()
+    assert not resampled.oblique and image.oblique
+    assert resampled.shape == (5, 5, 2, 2)
+    assert resampled.frame_start == image.frame_start and resampled.frame_duration == image.frame_duration
+    assert resampled.attributes == image.attributes and resampled.attributes is not image.attributes
+    for frame in range(2):
+        expected, grid = reference_resample(image.data[..., frame], OBLIQUE_AFFINE, "linear")
+        assert np.allclose(resampled.data[..., frame], expected, atol=1e-4)
+        assert np.allclose(resampled.affine, grid)
+    nearest = image.resample("nearest")
+    assert np.allclose(nearest.data[..., 1], reference_resample(image.data[..., 1], OBLIQUE_AFFINE, "nearest")[0])
+
+    # the formats without rotation take the resampled image
+    path = tmp_path / ("resampled" + suffix)
+    resampled.save(path)
+    back = pmedio.load(path, orientation="LPI")
+    assert back.shape == resampled.shape
+    assert np.allclose(back.data, resampled.data, atol=1e-4)
+    assert back.attributes["PatientWeight"] == 72.5
+    if suffix in (".v", ".hv"):
+        assert np.allclose(back.affine, resampled.affine, atol=1e-4)
+
+    # an image without oblique axes: a copy
+    copy = resampled.resample()
+    assert np.array_equal(copy.data, resampled.data) and np.array_equal(copy.affine, resampled.affine)
+
+
 def test_save_ecat_nibabel(tmp_path):
     nib = pytest.importorskip("nibabel")
     image = synthetic()

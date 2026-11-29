@@ -27,6 +27,12 @@ writeMedio(image, "image.v", like = "source.v", overwrite = TRUE)  # main header
   (identity affine). Double data is stored as float32, integer data as
   int32. Invalid images or attributes create no file, and no file is left
   behind if writing fails.
+- An image with oblique voxel axes (an affine with a rotation) keeps its
+  affine in NIfTI and HDF5 files. ECAT7, Philips and Interfile files cannot
+  store a rotation: `writeMedio()` fails for them, and
+  `medioResample(image, interpolation = "linear")` (or `"nearest"`) returns
+  the image resampled onto axes parallel to the patient axes, which changes
+  the values and usually the dimensions.
 
 `readEcat()` and `writeEcat()` are the older interface for ECAT files only,
 kept for existing scripts:

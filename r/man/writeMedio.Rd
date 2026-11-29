@@ -74,7 +74,8 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE)
 
   An image with oblique voxel axes (an affine with a rotation) keeps its
   affine in NIfTI and HDF5 files. ECAT7, Philips and Interfile files cannot
-  store a rotation: writing such an image into them is an error.
+  store a rotation: writing such an image into them is an error, see
+  \code{\link{medioResample}}.
 
   All arguments are checked before the file is created, and the file is
   removed again if writing fails, so no partial file is left behind.
@@ -86,7 +87,8 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE)
   Jens Maus
 }
 \seealso{
-  \code{\link{readMedio}}, \code{\link{medioImage}}
+  \code{\link{readMedio}}, \code{\link{medioImage}},
+  \code{\link{medioResample}}
 }
 \examples{
 image <- readMedio(system.file("extdata", "pet-dynamic.v", package = "Rmedio"))

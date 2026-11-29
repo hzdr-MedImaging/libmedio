@@ -330,7 +330,7 @@ CNIFTI1MainHeader* niftiHeader(const CMedIOFrame& f, const CMedIOVolume& v)
   // oblique voxel axes: the ECAT7 headers describe the closest axes only, so the
   // header gets the affine of the volume (in the voxel order of the header: "LPS").
   // Other volumes keep the geometry of the ECAT7 headers, as it was always written.
-  if(hasObliqueAxes(v)) {
+  if(v.hasObliqueAxes()) {
     CMedIOVolume w = v;
     if(w.reorient("LPS") == false)
       return NULL;
@@ -857,7 +857,7 @@ bool writeNiftiFrame(CNIFTIFile* file, short frame, const CMedIOFrame& f)
   // the main header gives the positions of the voxels. A volume with oblique axes is
   // only written into a file with these axes (e.g. a header made from the volume):
   // with other axes its voxels would silently get other directions
-  if(hasObliqueAxes(v)) {
+  if(v.hasObliqueAxes()) {
     double m[3][4];
     v.affine(m);
     for(int e=0; e < 3; e++) {

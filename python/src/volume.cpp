@@ -506,19 +506,6 @@ void writePendingMainHeader(MedIOFile& file, const CMedIOVolume& volume)
   file.setMainAttributes(header->attributes());
 }
 
-// true if a voxel axis of the volume is not parallel to a patient axis
-bool hasObliqueAxes(const CMedIOVolume& volume)
-{
-  // the geometry only: reorienting into the orientation it has changes nothing
-  double m[3][4];
-  volume.affine(m);
-  CMedIOVolume axes;
-  axes.setAffine(m);
-  const QString orientation = axes.orientation();
-  bool oblique = false;
-  return orientation.size() == 3 && axes.reorient(orientation, &oblique) && oblique;
-}
-
 // File.write_volume()
 void writeVolume(MedIOFile& self, const CMedIOVolume& volume, short frame)
 {
@@ -529,9 +516,9 @@ void writeVolume(MedIOFile& self, const CMedIOVolume& volume, short frame)
   // fails): nothing is written, and the main header of a new file is not made
   const CMedIOData::Format target = self.data()->dataFormat();
   if((target == CMedIOData::ECAT || target == CMedIOData::Philips || target == CMedIOData::Interfile) &&
-     hasObliqueAxes(volume))
+     volume.hasObliqueAxes())
     raise(PyExc_ValueError, QString("the voxel axes are oblique (not parallel to the patient axes): '%1' cannot store "
-                                    "a rotation, write a NIfTI or HDF5 file or resample the image").arg(self.fileName()));
+                                    "a rotation, write a NIfTI or HDF5 file or resample the image with resample()").arg(self.fileName()));
   if(self.frames() > 0 && (frame > self.frames() || frame < -1 || frame == 0))
     raise(PyExc_ValueError, QString("frame %1 does not exist: the NIfTI file was created for %2 frame(s) (the frames "
                                     "of the source file, or pmedio.create(..., frames=n))").arg(frame).arg(self.frames()));
@@ -850,6 +837,62 @@ Image loadImage(const py::object& path, const py::object& frames, const py::obje
   return image;
 }
 
+// the interpolation of resample(): "linear" or "nearest"
+CMedIOVolume::Interpolation interpolationOf(const QString& name)
+{
+  if(name == "linear")
+    return CMedIOVolume::Trilinear;
+  if(name != "nearest")
+    raise(PyExc_ValueError, "invalid interpolation '" + name + "' (\"linear\" or \"nearest\")");
+  return CMedIOVolume::NearestNeighbor;
+}
+
+// Volume.resample()
+bool resampleVolume(CMedIOVolume& volume, const QString& interpolation)
+{
+  const CMedIOVolume::Interpolation method = interpolationOf(interpolation);
+  if(volume.isEmpty())
+    raise(PyExc_ValueError, "the volume has no data");
+  const bool oblique = volume.hasObliqueAxes();
+  if(volume.resampleToPatientAxes(method) == false)
+    raise(PyExc_ValueError, "the volume cannot be resampled: its voxel axes cannot be assigned to the patient "
+                            "axes, or the resampled volume is larger than 2 GiB");
+  return oblique;
+}
+
+// Image.resample(): a new image, all frames resampled onto the same grid
+Image resampleImage(const Image& image, const QString& interpolation)
+{
+  const size_t frames = imageFrames(image);
+  std::vector<CMedIOVolume> volumes;
+  bool float64 = false;
+  for(size_t k=0; k < frames; k++) {
+    CMedIOVolume volume = imageVolume(image, k);
+    resampleVolume(volume, interpolation);
+    if(volume.convertToPhysicalValues() == false)
+      raise(PyExc_ValueError, "the physical values of a frame are larger than 2 GiB");
+    float64 = float64 || volume.dataType() == CMedIOVolume::Float64;
+    volumes.push_back(volume);
+  }
+
+  const CMedIOVolume& first = volumes.front();
+  py::object data = numpy().attr("empty")(
+    py::make_tuple(first.dimension(0), first.dimension(1), first.dimension(2), frames),
+    py::arg("dtype") = float64 ? "float64" : "float32", py::arg("order") = "F");
+  for(size_t k=0; k < frames; k++)
+    data.attr("__setitem__")(py::make_tuple(py::ellipsis(), k), storedArray(volumes[k]));
+
+  Image result;
+  result.data = data;
+  result.affine = affineArray(first);
+  result.frameStart = image.frameStart;
+  result.frameDuration = image.frameDuration;
+  result.attributes = py::module_::import_("copy").attr("deepcopy")(image.attributes);
+  result.format = py::none();
+  result.filename = py::none();
+  return result;
+}
+
 // pmedio.save() and Image.save(): nothing is left behind if writing fails
 void saveImage(const py::object& path, const Image& image, const py::object& like, const py::object& format, Flag overwrite)
 {
@@ -1015,6 +1058,20 @@ orientation code (e.g. "RAS", the nibabel convention, or "LPI"). The affine is a
 every voxel keeps its position. Returns True if oblique axes were assigned to the closest
 patient axis.
 )doc")
+    .def_prop_ro("oblique", [](const CMedIOVolume& self) { return self.hasObliqueAxes(); },
+      "True if a voxel axis is not parallel to a patient axis (an affine with a rotation or shear)")
+    .def("resample", &resampleVolume, py::arg("interpolation") = "linear",
+      py::sig("def resample(self, interpolation: str = 'linear') -> bool"), R"doc(
+Resample a volume with oblique voxel axes onto voxel axes parallel to the patient axes, so
+that it can be written into a format without rotation (ECAT7, Philips, Interfile). Unlike
+reorient(), this changes the image: the physical values (float32, or float64) are
+interpolated onto a new grid with the closest patient axes and the same voxel sizes, which
+is centered on the old one and encloses the centers of all its voxels (the shape usually
+grows). ``interpolation`` is "linear" (of the 8 surrounding voxels, which smoothes the
+image) or "nearest" (the value of the closest voxel); new voxels whose center lies in none
+of the old voxels are 0. Returns True if the volume was resampled, False if its axes are
+not oblique (it is not changed then).
+)doc")
 
     .def_prop_rw("frame_start", &CMedIOVolume::frameStart, &CMedIOVolume::setFrameStart, "frame start (s)")
     .def_prop_rw("frame_duration", &CMedIOVolume::frameDuration, &CMedIOVolume::setFrameDuration, "frame duration (s)")
@@ -1083,7 +1140,7 @@ without a source file gives the main header: geometry, and for NIfTI the datatyp
 scaling (the physical values if the file has several frames). NIfTI and HDF5 files keep
 the affine of a volume with oblique voxel axes (a NIfTI file has to have these axes, as
 one whose main header was made from the volume); ECAT7, Philips and Interfile files cannot
-store a rotation: writing such a volume into them raises ValueError.
+store a rotation: writing such a volume into them raises ValueError (see ``Volume.resample()``).
 )doc")
 
     .def("attributes", &fileAttributes, py::sig("def attributes(self) -> dict[str, typing.Any]"), R"doc(
@@ -1259,6 +1316,15 @@ attributes.
       py::for_setter(py::arg("attributes").none()),
       py::for_setter(py::sig("def attributes(self, attributes: dict[str, typing.Any] | None, /) -> None")),
       "header attributes as File.attributes() returns them, written by save()")
+    .def_prop_ro("oblique", [](const Image& self) { return imageVolume(self, 0).hasObliqueAxes(); },
+      "True if a voxel axis is not parallel to a patient axis (an affine with a rotation or shear)")
+    .def("resample", &resampleImage, py::arg("interpolation") = "linear",
+      py::sig("def resample(self, interpolation: str = 'linear') -> Image"), R"doc(
+A new image with all frames resampled onto voxel axes parallel to the patient axes, see
+``Volume.resample()``: for an image with oblique voxel axes (``oblique``) that is to be
+saved as ECAT7, Philips or Interfile file. The frame timing and the attributes are kept.
+An image without oblique axes is returned as a copy with float32/float64 data.
+)doc")
     .def_prop_ro("format", [](const Image& self) { return self.format; },
       py::sig("def format(self, /) -> str | None"), "data format of the file the image was loaded from (pmedio.Format)")
     .def_prop_ro("filename", [](const Image& self) { return self.filename; },
@@ -1334,6 +1400,7 @@ several frames: float32/float64). Nothing is written if the image is invalid, an
 left behind if writing fails; an existing file is replaced only with ``overwrite=True``.
 An image with oblique voxel axes (an affine with a rotation) keeps its affine in NIfTI and
 HDF5 files. ECAT7, Philips and Interfile files cannot store a rotation: saving such an image
-into them raises ValueError and writes nothing.
+into them raises ValueError and writes nothing; ``image.resample().save(path)`` writes it
+resampled onto the patient axes.
 )doc");
 }

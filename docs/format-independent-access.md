@@ -64,7 +64,8 @@ for(int k=0; k < frames.size(); k++) {
   `mainHeaderFromVolume()` fail with an error message for these formats and
   write nothing, instead of storing the voxels at other positions. To write
   such an image into one of them it has to be resampled onto axes parallel
-  to the patient axes first. Images without rotation are written as before.
+  to the patient axes first, which is an explicit step (see below). Images
+  without rotation are written as before.
   A NIfTI file takes a volume with oblique axes only if its main header has
   these axes (a header made from the volume or converted from its source
   file), as the main header gives the positions of all voxels of the file.
@@ -101,6 +102,32 @@ for(int k=0; k < frames.size(); k++) {
   without writing if the sub header does not belong to that format. The main
   header passed with the matrix has to be a main header of the format of the
   matrix as well, otherwise nothing is written.
+- `CMedIOVolume::resampleToPatientAxes(interpolation)` resamples a volume
+  with oblique axes (`hasObliqueAxes()`) onto voxel axes parallel to the
+  patient axes, so that it can be written into every format:
+  ```cpp
+  CMedIOVolume volume;
+  in->readVolume(volume, frame);
+  if(volume.hasObliqueAxes())
+    volume.resampleToPatientAxes(CMedIOVolume::Trilinear);   // or NearestNeighbor
+  // main header of the new geometry: mainHeaderFromVolume(volume, format, frames, header)
+  ```
+  Unlike `reorient()`, this changes the image, so it is never done
+  implicitly: the physical values (float32, or float64 for float64 data)
+  are interpolated at the positions of a new grid. Its axes are the closest
+  patient axes of the old ones with the same voxel sizes; it is centered on
+  the old grid and encloses the centers of all its voxels, so the dimensions
+  usually grow. `Trilinear` interpolates the 8 surrounding voxels linearly
+  (which smoothes the image and lowers its maxima), `NearestNeighbor` takes
+  the value of the closest voxel (which keeps the values but repeats and
+  drops voxels). In the outer half of the outer voxels their values are
+  continued; new voxels whose center lies in none of the old voxels are 0.
+  The frame timing and the attributes are kept, a volume without oblique
+  axes is not changed. The frames of an image have to be resampled each;
+  with the same geometry they get the same grid. The main header of the
+  source describes the old geometry: make the one of the new file from a
+  resampled volume and set the attributes of the source
+  (`readAttributes()`, `updateAttributes()`).
 - `readVolume()`/`writeVolume()` exchange frames as `CMedIOVolume`: voxel
   data, scaling, the position of every voxel (DICOM patient coordinates)
   and the frame timing; `CMedIOVolume::reorient()` reorders the voxels.

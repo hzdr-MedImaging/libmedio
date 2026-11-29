@@ -31,8 +31,19 @@ image.save("image.nii.gz")                            # or pmedio.save(path, ima
 - An image with oblique voxel axes (an affine with a rotation) keeps its
   affine in NIfTI and HDF5 files. ECAT7, Philips and Interfile files cannot
   store a rotation: `save()` and `File.write_volume()` raise `ValueError`
-  for them and write nothing (see
-  [Format independent access](format-independent-access.md)).
+  for them and write nothing. `image.resample(interpolation="linear")`
+  returns the image resampled onto axes parallel to the patient axes
+  (`"linear"` or `"nearest"`; `image.oblique` tells whether it is needed),
+  which changes the values and usually the shape, see
+  [Format independent access](format-independent-access.md):
+  ```python
+  image = pmedio.load("oblique.nii.gz")
+  if image.oblique:
+      image = image.resample()
+  image.save("image.v")
+  ```
+  `Volume.oblique` and `Volume.resample()` do the same for single volumes
+  (in place).
 - `image.to_nibabel()` returns the image as `nibabel.Nifti1Image` (the affine
   in the RAS coordinates of nibabel, 3D for one frame), and
   `pmedio.Image.from_nibabel(nibabel_image, frame_start=..., frame_duration=...,

@@ -20,7 +20,10 @@ pipelines and conversions do not have to know the formats they work with.
   format.
 - **Geometry kept exactly**: every voxel keeps its position in DICOM patient
   coordinates when files are converted or reoriented, also between formats
-  with different voxel orders.
+  with different voxel orders. Images with oblique voxel axes keep their affine in
+  NIfTI and HDF5 files; ECAT7, Philips and Interfile files, which cannot
+  store a rotation, refuse them unless they are resampled explicitly
+  (`CMedIOVolume::resampleToPatientAxes()`, `medioConvert --resample`).
 - **Header attributes with DICOM keywords**: patient, isotope, dose and
   acquisition data of every format as one JSON object (e.g.
   `"PatientWeight"` in kg), carried along by all conversions; NIfTI files
