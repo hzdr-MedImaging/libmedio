@@ -36,7 +36,7 @@ class MedIOTestTimeZone
       : m_set(qEnvironmentVariableIsSet("TZ")), m_previous(qgetenv("TZ"))
     {
       qputenv("TZ", systemName(zone));
-      tzset();
+      update();
     }
 
     // the value of TZ for a time zone given by its name of the IANA time zone database
@@ -65,10 +65,31 @@ class MedIOTestTimeZone
         qputenv("TZ", m_previous);
       else
         qunsetenv("TZ");
-      tzset();
+      update();
     }
 
   private:
+    // make the C runtime use the new value of TZ
+    static void update()
+    {
+      tzset();
+#ifdef Q_OS_WIN
+      // The C runtime of Windows keeps the dates of the changes to and from daylight
+      // saving time of the year it converted last, also after tzset(): a date of that
+      // year would still be converted by the rules of the former time zone. Converting a
+      // date of another year makes it compute them anew.
+      static int year = 71;
+      year = (year == 71) ? 72 : 71;
+      struct tm other = tm();
+      other.tm_year = year;
+      other.tm_mon = 6;
+      other.tm_mday = 1;
+      other.tm_hour = 12;
+      other.tm_isdst = -1;
+      mktime(&other);
+#endif
+    }
+
     Q_DISABLE_COPY(MedIOTestTimeZone)
     bool m_set;
     QByteArray m_previous;
