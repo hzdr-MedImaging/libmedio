@@ -74,19 +74,12 @@ class MedIOTestTimeZone
     {
       tzset();
 #ifdef Q_OS_WIN
-      // The C runtime of Windows keeps the dates of the changes to and from daylight
-      // saving time of the year it converted last, also after tzset(): a date of that
-      // year would still be converted by the rules of the former time zone. Converting a
-      // date of another year makes it compute them anew.
-      static int year = 71;
-      year = (year == 71) ? 72 : 71;
-      struct tm other = tm();
-      other.tm_year = year;
-      other.tm_mon = 6;
-      other.tm_mday = 1;
-      other.tm_hour = 12;
-      other.tm_isdst = -1;
-      mktime(&other);
+      // The C runtime of Windows takes the difference of the daylight saving time from
+      // the time zone of the machine when a program starts (0 for a zone without daylight
+      // saving time, e.g. UTC) and keeps it when TZ is set: the daylight saving time of TZ
+      // would be recognised, but not applied. With TZ it is one hour, as documented.
+      if(qEnvironmentVariableIsSet("TZ"))
+        _dstbias = -3600;
 #endif
     }
 
