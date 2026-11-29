@@ -181,11 +181,6 @@ jobs:
             zlib:p
             hdf5:p
 
-      - name: Diagnose the time zones (temporary)
-        run: |
-          g++ -std=c++11 -fPIC ci-diagnose/tz.cpp -o tz.exe $(pkg-config --cflags --libs Qt5Core)
-          ./tz.exe
-
       - name: Set up environment
         run: |
           # search and install prefix of librtdebug and libmedio (with forward slashes)
@@ -222,6 +217,12 @@ jobs:
           for exe in $(find build -name 'testNIFTIFormat.exe' -o -name 'testMedIOAttributes.exe'); do
             (cd "$(dirname "$exe")" && "./$(basename "$exe")" -o result.txt,txt; grep -B2 -A8 '^FAIL' result.txt | head -200) || true
           done
+
+      - name: Diagnose the time zones (temporary)
+        if: always()
+        run: |
+          g++ -std=c++11 -fPIC ci-diagnose/tz.cpp -o tz.exe $(pkg-config --cflags --libs Qt5Core)
+          ./tz.exe
 
   #-------------------------------------------------------------------------------------------
   # install libmedio, use it from an external program and build/test the Python bindings
