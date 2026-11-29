@@ -35,8 +35,28 @@ class MedIOTestTimeZone
     explicit MedIOTestTimeZone(const char* zone)
       : m_set(qEnvironmentVariableIsSet("TZ")), m_previous(qgetenv("TZ"))
     {
-      qputenv("TZ", zone);
+      qputenv("TZ", systemName(zone));
       tzset();
+    }
+
+    // the value of TZ for a time zone given by its name of the IANA time zone database
+    // (e.g. "Europe/Berlin"). The C runtime of Windows does not know these names: it
+    // takes TZ as <name><hours west of UTC>[<name of the daylight saving time>] and
+    // switches to daylight saving time by the rules of the United States, whatever the
+    // zone is. The tests therefore only use dates at which these rules and those of the
+    // zone agree (not the weeks around the changes in March and October/November).
+    static QByteArray systemName(const char* zone)
+    {
+#ifdef Q_OS_WIN
+      static const char* const names[][2] = { { "UTC", "UTC0" }, { "Europe/Berlin", "CET-1CEST" },
+                                              { "Asia/Tokyo", "JST-9" }, { "America/Los_Angeles", "PST8PDT" } };
+      for(unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+      {
+        if(qstrcmp(zone, names[i][0]) == 0)
+          return names[i][1];
+      }
+#endif
+      return zone;
     }
 
     ~MedIOTestTimeZone()
