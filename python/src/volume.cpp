@@ -354,7 +354,7 @@ CMedIOData::Format createFormat(const QString& fileName, const py::object& forma
   const CMedIOData::Format result = CMedIODataFactory::formatOfFileName(fileName);
   if(result == CMedIOData::Unknown)
     raise(PyExc_ValueError, "unknown file format of '" + fileName + "' (.v: ECAT7, .nii/.nii.gz/.hdr: NIfTI, "
-                            ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5); give the format explicitly");
+                            ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give the format explicitly");
   return result;
 }
 
@@ -429,19 +429,20 @@ void applyObliqueSettings(CMedIOData* data, const py::object& oblique, const py:
     setObliqueTolerance(data, py::cast<double>(tolerance));
 }
 
-// the layout of a new HDF5 file given as "medio" or "itk" (None: the default layout)
+// the layout of a new HDF5 file given as "medio", "itk" or "minc" (None: the default layout)
 void setLayout(CMedIOData* file, const py::object& layout)
 {
   if(layout.is_none())
     return;
   if(py::isinstance<py::str>(layout) == false)
-    raise(PyExc_TypeError, "the layout has to be a str (\"medio\" or \"itk\")");
+    raise(PyExc_TypeError, "the layout has to be a str (\"medio\", \"itk\" or \"minc\")");
   const QString name = py::cast<QString>(layout).toLower();
-  if(name != "medio" && name != "itk")
-    raise(PyExc_ValueError, "unknown layout '" + py::cast<QString>(layout) + "' (\"medio\" or \"itk\")");
+  if(name != "medio" && name != "itk" && name != "minc")
+    raise(PyExc_ValueError, "unknown layout '" + py::cast<QString>(layout) + "' (\"medio\", \"itk\" or \"minc\")");
   if(file->dataFormat() != CMedIOData::HDF5)
     raise(PyExc_ValueError, "only HDF5 files have a layout");
-  static_cast<CHDF5File*>(file)->setNewFileLayout(name == "itk" ? CHDF5File::ITKImage : CHDF5File::MedioImage);
+  static_cast<CHDF5File*>(file)->setNewFileLayout(name == "itk" ? CHDF5File::ITKImage
+                                                  : (name == "minc" ? CHDF5File::MINC2Image : CHDF5File::MedioImage));
 }
 
 std::unique_ptr<MedIOFile> createFile(const py::object& path, const py::object& likeObject, const py::object& format,
@@ -1363,7 +1364,7 @@ HDF5 support: without it, open() and create() fail for them with an error saying
                 "interpolation: str | None = None, oblique_tolerance: float | None = None) -> File"), R"doc(
 Create a file for writing. The format is taken from the file name (.v: ECAT7,
 .nii/.nii.gz/.hdr: NIfTI-1, .img/.syn: Philips image/Syntegra, .hv: Interfile as written by
-STIR, with the data file .v, .h5/.hdf5/.hdf: HDF5 if libmedio has HDF5 support) unless ``format`` (pmedio.Format) is given. An existing file is replaced only with ``overwrite=True``.
+STIR, with the data file .v, .h5/.hdf5/.hdf: HDF5 and .mnc: a MINC 2 file if libmedio has HDF5 support) unless ``format`` (pmedio.Format) is given. An existing file is replaced only with ``overwrite=True``.
 
 - With ``like`` (a file opened with ``pmedio.open()``) the file gets the main header of the
   source, converted into the target format: number of frames, patient and isotope data,
@@ -1379,9 +1380,11 @@ keywords (e.g. ``{"PatientWeight": 72.5}``) or native fields in the section of t
 Invalid values raise a ValueError before the file is created.
 
 ``layout`` selects the layout of an HDF5 file: ``"medio"`` (the default: MEDIO-IMAGE, the
-layout of libmedio) or ``"itk"``, an image as ITK and SimpleITK write and read it. An image
-of ITK holds the frames 1..n, written in this order and all with the same position of the
-voxels; frame times and attributes are stored as metadata of the image.
+layout of libmedio), ``"itk"``, an image as ITK and SimpleITK write and read it, or
+``"minc"``, a MINC 2 file (the default for a file name that ends with .mnc). Images of ITK
+and MINC 2 files hold the frames 1..n, written in this order and all with the same position
+of the voxels; frame times and attributes are stored as far as these files have a place for
+them, and once more as JSON object (docs/hdf5.md).
 
 Frames with oblique voxel axes (an affine with a rotation, e.g. of a NIfTI file) are brought
 onto axes parallel to the patient axes where the format cannot store them, see
@@ -1558,7 +1561,8 @@ made from the image (see pmedio.create()) or converted from ``like``; the attrib
 image are set in it. Integer data is stored as integers, float data as float (NIfTI files of
 several frames: float32/float64). Nothing is written if the image is invalid, and no file is
 left behind if writing fails; an existing file is replaced only with ``overwrite=True``.
-``layout="itk"`` writes an HDF5 file as image of ITK (see pmedio.create()).
+``layout="itk"`` writes an HDF5 file as image of ITK, ``layout="minc"`` or a file name that
+ends with .mnc as MINC 2 file (see pmedio.create()).
 An image with oblique voxel axes (an affine with a rotation) keeps its affine in NIfTI and
 HDF5 files. ECAT7, Philips and Interfile files cannot store a rotation: the image is
 resampled onto axes parallel to the patient axes when it is saved into them, which changes

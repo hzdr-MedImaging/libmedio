@@ -122,7 +122,7 @@ for(int k=0; k < frames.size(); k++) {
   ```
 - New files of any writable format: `CMedIODataFactory::formatOfFileName()`
   gives the format of a file name (`.v`, `.nii`, `.nii.gz`, `.hdr`, `.img`,
-  `.syn`, `.hv`, `.h5`, `.hdf5`, `.hdf`), `CMedIODataFactory::createForWriting()` the file object,
+  `.syn`, `.hv`, `.h5`, `.hdf5`, `.hdf`, `.mnc`), `CMedIODataFactory::createForWriting()` the file object,
   `CMedIOData::writeMainHeader(header)` writes a main header of any format
   with the class of the file, `fileNames()` lists all files a file consists
   of (both files of a NIfTI header/image pair, header and data file of

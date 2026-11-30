@@ -170,7 +170,7 @@ QString programName(const char* argv0)
 CHDF5File::Layout newFileLayout = CHDF5File::MedioImage;
 bool layoutGiven = false;
 
-// the option --layout <medio|itk> or --layout=<medio|itk> at argv[i]: 0 if the argument
+// the option --layout <medio|itk|minc> or --layout=<medio|itk|minc> at argv[i]: 0 if the argument
 // is another one, 1 if the layout was taken (i is at its last argument), -1 after an error
 int layoutOption(int argc, char* argv[], int& i)
 {
@@ -183,17 +183,18 @@ int layoutOption(int argc, char* argv[], int& i)
   {
     if(i + 1 >= argc)
     {
-      cerr << "Error: --layout needs a layout (medio, itk)" << endl;
+      cerr << "Error: --layout needs a layout (medio, itk, minc)" << endl;
       return -1;
     }
     value = QString::fromLocal8Bit(argv[++i]);
   }
-  if(value.toLower() != "medio" && value.toLower() != "itk")
+  if(value.toLower() != "medio" && value.toLower() != "itk" && value.toLower() != "minc")
   {
-    cerr << "Error: '" << local(value).constData() << "' is no layout of HDF5 files (medio, itk)" << endl;
+    cerr << "Error: '" << local(value).constData() << "' is no layout of HDF5 files (medio, itk, minc)" << endl;
     return -1;
   }
-  newFileLayout = (value.toLower() == "itk") ? CHDF5File::ITKImage : CHDF5File::MedioImage;
+  newFileLayout = (value.toLower() == "itk") ? CHDF5File::ITKImage
+                                             : (value.toLower() == "minc" ? CHDF5File::MINC2Image : CHDF5File::MedioImage);
   layoutGiven = true;
   return 1;
 }
@@ -219,10 +220,11 @@ void usage(const char* name)
        << "Options:" << endl
        << "  -f, --format <format>  format of the output: ecat, nifti, philips, interfile or" << endl
        << "                         hdf5. Default: the format of the output file name (.v," << endl
-       << "                         .nii, .nii.gz, .hdr, .img, .syn, .hv, .h5, .hdf5, .hdf)" << endl
+       << "                         .nii, .nii.gz, .hdr, .img, .syn, .hv, .h5, .hdf5, .hdf," << endl
+       << "                         .mnc)" << endl
        << "      --layout <layout>  layout of an HDF5 file: medio (MEDIO-IMAGE, the layout of" << endl
-       << "                         libmedio, default) or itk (an image as ITK reads and" << endl
-       << "                         writes it)" << endl
+       << "                         libmedio, default), itk (an image as ITK reads and" << endl
+       << "                         writes it) or minc (a MINC 2 file, default for .mnc)" << endl
        << "  -h, --help             show this help" << endl
        << endl
        << resampleHelp
@@ -245,15 +247,16 @@ void usage(const char* name)
 void usageOfAlias(const char* name, const FormatName& source, const FormatName& target)
 {
   const bool hdf5 = (target.format == CMedIOData::HDF5);
-  cout << "Usage: " << name << (hdf5 ? " [--layout medio|itk]" : "") << " [options] <input> [output]" << endl
+  cout << "Usage: " << name << (hdf5 ? " [--layout medio|itk|minc]" : "") << " [options] <input> [output]" << endl
        << endl
        << "Converts an image file of the format " << source.name << " into the format " << target.name << "." << endl
        << "The output defaults to the input file name with the extension " << target.extension << "; an" << endl
        << "existing output file is replaced." << endl;
   if(hdf5)
   {
-    cout << "--layout itk writes an image as ITK reads and writes it instead of the layout of" << endl
-         << "libmedio (medio, the default)." << endl;
+    cout << "--layout itk writes an image as ITK reads and writes it, --layout minc a MINC 2" << endl
+         << "file (with the extension .mnc) instead of the layout of libmedio (medio, the" << endl
+         << "default)." << endl;
   }
   cout << endl
        << resampleHelp
@@ -526,7 +529,8 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
     error = QString("files of the format of '%1' cannot be written").arg(output);
     return false;
   }
-  if(out->dataFormat() == CMedIOData::HDF5)
+  // (without --layout the file name decides: .mnc is a MINC 2 file)
+  if(out->dataFormat() == CMedIOData::HDF5 && layoutGiven)
     static_cast<CHDF5File*>(out.data())->setNewFileLayout(newFileLayout);
 
   // the output must not be one of the files of the input (e.g. the data file .v of an
@@ -735,7 +739,9 @@ int runAlias(int argc, char* argv[], const FormatName& source, const FormatName&
     }
   }
 
-  const QString output = (files.size() == 2) ? files[1] : withoutExtension(input) + target.extension;
+  // (a MINC 2 file has the extension .mnc)
+  const char* const extension = (layoutGiven && newFileLayout == CHDF5File::MINC2Image) ? ".mnc" : target.extension;
+  const QString output = (files.size() == 2) ? files[1] : withoutExtension(input) + extension;
   return run(input, output, target.format);
 }
 
@@ -838,7 +844,7 @@ int main(int argc, char* argv[])
   {
     cerr << "Error: unknown file format of '" << local(files[1]).constData()
          << "' (.v: ECAT7, .nii/.nii.gz/.hdr: NIfTI, .img/.syn: Philips, .hv: Interfile, "
-         << ".h5/.hdf5/.hdf: HDF5); give it with --format" << endl;
+         << ".h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give it with --format" << endl;
     return 1;
   }
 

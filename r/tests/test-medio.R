@@ -329,7 +329,23 @@ if (is.na(version)) {
   writeMedio(image, path, layout = "medio", overwrite = TRUE)
   stopifnot(isTRUE(all.equal(readMedio(path)$data, image$data, tolerance = 1e-7, check.attributes = FALSE)))
   unlink(path)
-  fails(writeMedio(image, path, layout = "minc"), "unknown layout")
+  # a MINC 2 file (layout = "minc", or a file name that ends with .mnc) likewise
+  for (name in c("minc.h5", "image.mnc")) {
+    path <- file.path(dir, name)
+    if (name == "minc.h5") writeMedio(image, path, layout = "minc") else writeMedio(image, path)
+    back <- readMedio(path)
+    stopifnot(identical(back$format, "hdf5"),
+              isTRUE(all.equal(back$data, image$data, tolerance = 1e-7, check.attributes = FALSE)),
+              isTRUE(all.equal(back$affine, image$affine, check.attributes = FALSE)),
+              identical(back$frame_start, c(0, 60)), identical(back$frame_duration, c(60, 120)),
+              identical(back$attributes$PatientWeight, 72.5), identical(back$attributes$Units, "BQML"),
+              identical(back$attributes$PatientName, "Doe^Jane"),
+              identical(back$attributes$MINC$patient$full_name, "Doe^Jane"),
+              identical(back$attributes$MINC$patient$weight, 72.5))
+    unlink(path)
+  }
+  path <- file.path(dir, "itk.h5")
+  fails(writeMedio(image, path, layout = "nexus"), "unknown layout")
   fails(writeMedio(image, path, layout = 1), "layout")
   fails(writeMedio(image, file.path(dir, "image.nii"), layout = "itk"), "only HDF5 files have a layout")
   stopifnot(length(list.files(dir)) == 0L)

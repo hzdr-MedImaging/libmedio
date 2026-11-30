@@ -31,8 +31,8 @@ The image side of PET uses DICOM, NIfTI with BIDS sidecars, Interfile and
 ECAT. libmedio therefore defines a small, versioned layout and borrows the
 names and units of the metadata from DICOM and BIDS instead of inventing
 them. For the exchange with other tools libmedio also reads the HDF5 files of
-ITK and writes them on request (see [Images of ITK](#images-of-itk)), and
-reads MINC 2 files (see [MINC 2 files](#minc-2-files)).
+ITK and MINC 2 files and writes them on request (see
+[Images of ITK](#images-of-itk) and [MINC 2 files](#minc-2-files)).
 
 ## Design principles
 
@@ -445,8 +445,9 @@ layout of ITK is asked for, see [Writing images of ITK](#writing-images-of-itk).
 
 ### Writing images of ITK
 
-The layout of a new HDF5 file is an option; the default is always
-MEDIO-IMAGE. An image of ITK is written with
+The layout of a new HDF5 file is an option; the default is MEDIO-IMAGE (for
+a file name that ends with `.mnc`: a [MINC 2 file](#writing-minc-2-files)). An
+image of ITK is written with
 `CHDF5File::setNewFileLayout(CHDF5File::ITKImage)` before the file is opened,
 in Python with `pmedio.create(..., layout="itk")` and `save(..., layout="itk")`,
 in R with `writeMedio(..., layout = "itk")`, and on the command line with
@@ -483,7 +484,8 @@ in R with `writeMedio(..., layout = "itk")`, and on the command line with
 MINC 2 files (`.mnc`, written by the MINC tools, libminc and the programs built
 on them) are HDF5 files with the group `/minc-2.0`. libmedio reads them with
 the HDF5 library alone, without libminc, like the other HDF5 files:
-`CHDF5File::layout()` is `MINC2Image`. Writing them is not supported yet.
+`CHDF5File::layout()` is `MINC2Image`. It writes them on request, see
+[Writing MINC 2 files](#writing-minc-2-files).
 
 ```text
 /minc-2.0                            @minc_version, @ident, @history
@@ -528,6 +530,78 @@ the HDF5 library alone, without libminc, like the other HDF5 files:
   Bq, kBq, MBq, GBq, mCurie/mCi or uCurie/uCi. Dates and times of the study
   and of the injection are not converted, as their notation differs between
   the programs that write them; they are in the section `MINC`.
+- **Attributes of libmedio**: the attribute `json` of the variable `medio` is
+  a JSON object with the complete attributes of libmedio, as the entry
+  `MEDIO_JSON` of an [image of ITK](#images-of-itk). The fields of the file
+  are the valid ones if both give a value, as these are the values other
+  programs show and change, and so are the frame times of the dimension
+  `time`; the frame time of an image without that dimension is taken from the
+  JSON object. `Units` gives the unit of the values if it is a term of the
+  [unit table](#imagedata-the-voxels).
+
+### Writing MINC 2 files
+
+A MINC 2 file is written for a file name that ends with `.mnc` (any letter
+case), or with the layout set: `CHDF5File::setNewFileLayout(CHDF5File::MINC2Image)`
+before the file is opened, in Python `pmedio.create(..., layout="minc")` and
+`save(..., layout="minc")`, in R `writeMedio(..., layout = "minc")`, and on the
+command line `medioConvert --layout minc` (also with the names
+`<source>2hdf5`, where the output then defaults to the extension `.mnc`). A
+layout that is set is the one written, also for a file named `.mnc`. Like all
+HDF5 files they are written with the HDF5 library alone.
+
+```text
+/minc-2.0                            @history = "libmedio <version>"
+/minc-2.0/image/0/image              float32 or float64, [time,] three dimensions in space; @dimorder,
+                                     @valid_range, @complete = "true_"
+/minc-2.0/image/0/image-min, -max    float64, the range of the image or of every frame (@dimorder = "time")
+/minc-2.0/dimensions/xspace, ...     @start, @step, @direction_cosines, @length, @spacing = "regular__",
+                                     @alignment = "centre", @units = "mm"
+/minc-2.0/dimensions/time            float64[frames], the start times (s); @spacing, @alignment = "start_"
+/minc-2.0/info/time-width            float64[frames], the durations (s)
+/minc-2.0/info/patient, acquisition  the attributes MINC has a field for
+/minc-2.0/info/medio                 @json: all attributes of libmedio
+```
+
+- The file has the frames 1..n of one gate and bed position, written in this
+  order: one frame is an image with three dimensions, several frames an image
+  with the dimension `time` first. All frames have the same position of the
+  voxels, and the three voxel axes have to be independent of each other.
+  Volumes that do not fit are refused, and no file is left behind.
+- The values are the physical values as float32 or float64, which MINC takes
+  as the real values, with the same chunks and filters as in the layout of
+  libmedio. `valid_range` is the range of the finite values of the image,
+  `image-min` and `image-max` that of the image or of every frame.
+- Every voxel axis is the dimension it mostly runs along (`xspace`, `yspace`
+  or `zspace`), as the MINC tools expect it. Its direction cosines are the
+  direction of the axis in the world coordinates of MINC, pointing towards
+  the positive side of that dimension; `step` is the voxel size, negative if
+  the voxels run the other way, and `start` the position of the first voxel
+  along the direction cosines. Oblique axes are kept, also axes that are not
+  at right angles.
+- The dimension `time` has the start of every frame and `time-width` its
+  duration in seconds. Frames of the same duration that follow each other
+  without a gap are a regular dimension (`spacing` = `regular__` with `start`
+  and `step`), which more programs read (nibabel refuses others); all other
+  frames are an irregular one. The time of the frame of an image with three
+  dimensions is in the JSON object only.
+- The attributes of the dictionary MINC has a field for are written as these
+  fields (see the list above; `patient:sex` as `male__`, `female` or `other_`,
+  `patient:birthdate` as `YYYYMMDD`, `acquisition:injection_dose` in Bq with
+  `dose_units` = `Bq`). The native fields of the section `MINC` are written as
+  attributes of their variables: text, a number or several numbers; fields
+  the attributes of the dictionary give get the value of the attribute. All
+  texts have a fixed length, as the MINC library writes them, and hold UTF-8.
+- All attributes of libmedio (without the section `MINC`), the frame
+  attributes and the frame times are the JSON object of `medio:json`, which
+  the MINC tools show and copy like any other attribute. A program that
+  removes fields of the file, e.g. to make it anonymous, does not change this
+  object: remove the variable `medio` as well, or the attributes with
+  libmedio.
+- libmedio reads such a file with everything it wrote: values, positions,
+  frame times and all attributes.
+- `ident` and `minc_version` are not written, as the file is not written by
+  the MINC library; it does not need them.
 
 ## Identification
 
@@ -580,7 +654,7 @@ the HDF5 library alone, without libminc, like the other HDF5 files:
 | 5a (done) | reading the images of ITK (`/ITKImage/0`) | fixtures written as ITK writes them, with the values and positions SimpleITK reads from them (`testsuite/hdf5/data/itk`); files written by SimpleITK read with pmedio |
 | 5b (done) | writing the images of ITK on request (option `layout` of the library, pmedio, Rmedio and `medioConvert`) | every test dataset written as image of ITK and read with SimpleITK (values, positions, metadata) and with h5py (structure) |
 | 5c (done) | reading MINC 2 files with the HDF5 library alone | files written by the MINC tools, with the real values the MINC library gives (mincextract) and the positions of mincinfo and nibabel (`testsuite/hdf5/data/minc`) |
-| 5d | writing MINC 2 files | comparison with the MINC tools and nibabel |
+| 5d (done) | writing MINC 2 files on request or for the extension `.mnc` | every test dataset and images at other positions (mirrored, oblique and sheared axes, regular and irregular frames) written as MINC 2 file and read with h5py (structure), nibabel and the MINC tools (mincextract, mincinfo: values and positions) |
 
 ## Decisions
 
@@ -594,12 +668,14 @@ the HDF5 library alone, without libminc, like the other HDF5 files:
 | R package | HDF5 optional, with the HDF5 library of the system |
 | Open state | the `QFile` stays open besides the HDF5 handle, no API change |
 | Group of the study attributes | `/header`, as the attributes are those of the main header of libmedio |
-| File name extensions | `.h5`, `.hdf5`, `.hdf` |
+| File name extensions | `.h5`, `.hdf5`, `.hdf`; `.mnc` for MINC 2 files |
 | Bed position | optional dataset `TablePosition` per volume; the affine alone defines the geometry |
 | Matrix index | frame, gate and bed position; no column for the fifth part of the ECAT matrix index (data), which images do not use |
 | Number of volumes | not fixed in advance: the dataset grows by the volumes written |
-| Further layouts | ITK and MINC 2 in phase 5; written on request only (option `layout`), the default stays MEDIO-IMAGE |
-| MINC 2 | read with the HDF5 library alone, no libminc: MINC 2 works wherever HDF5 does; reading first, writing separately |
+| Further layouts | ITK and MINC 2 in phase 5; written on request only (option `layout`, or the extension `.mnc`), the default stays MEDIO-IMAGE |
+| MINC 2 | read and written with the HDF5 library alone, no libminc: MINC 2 works wherever HDF5 does |
+| Values in MINC 2 files | float32 or float64 as real values, no scaled integers |
+| Metadata in MINC 2 files | the fields MINC has for them, the native fields of the section `MINC`, and the complete attributes as JSON in `medio:json` |
 | Metadata in ITK files | the attributes of the dictionary as entries of `MetaData`, and the complete attributes as JSON in the entry `MEDIO_JSON` |
 | Dynamic images in ITK files | images with four dimensions |
 | Unit notation | the UCUM codes of DICOM with the litre written `L` (`Bq/mL`), as in the other formats of libmedio |

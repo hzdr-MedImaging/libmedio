@@ -55,7 +55,7 @@ class CMedIODataFactory
 
     //! @brief format of a new file, taken from the extension of its name (any letter case):
     //!        ".v" ECAT, ".nii", ".nii.gz", ".hdr" and ".hdr.gz" NIFTI, ".img" and ".syn" Philips,
-    //!        ".hv" Interfile, ".h5", ".hdf5" and ".hdf" HDF5
+    //!        ".hv" Interfile, ".h5", ".hdf5" and ".hdf" HDF5, ".mnc" HDF5 (a MINC 2 file)
     //! @return Unknown for other names; identify() determines the format of an existing
     //!         file from its content
     static CMedIOData::Format formatOfFileName(const QString& fileName);

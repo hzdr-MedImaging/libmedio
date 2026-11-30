@@ -111,7 +111,7 @@ writeMedio <- function(image, fname, like = NULL, format = NULL, overwrite = FAL
   if (!is.logical(overwrite) || length(overwrite) != 1L || is.na(overwrite))
     stop("'overwrite' has to be TRUE or FALSE")
   if (!is.null(layout) && (!is.character(layout) || length(layout) != 1L || is.na(layout)))
-    stop("'layout' has to be \"medio\" or \"itk\"")
+    stop("'layout' has to be \"medio\", \"itk\" or \"minc\"")
 
   # an array, or an image checked again (its elements can have been changed)
   image <- if (inherits(image, "medioImage"))

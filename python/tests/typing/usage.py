@@ -123,6 +123,7 @@ def load_save(source: str, target: pathlib.Path) -> float:
     image.save(target, format=pmedio.Format.NIFTI, overwrite=True)
     image.save(target, format=pmedio.Format.HDF5, overwrite=True, layout="itk")
     pmedio.save(target, image, overwrite=True, layout=None)
+    image.save(target, overwrite=True, layout="minc")
     with pmedio.create(target, overwrite=True, layout="medio") as created:
         layout: str | None = created.layout
     pmedio.save(target, image, overwrite=True)

@@ -117,8 +117,8 @@ CMedIOData::Format CMedIODataFactory::formatOfFileName(const QString& fileName)
     result = CMedIOData::Philips;
   else if(name.endsWith(".hv"))
     result = CMedIOData::Interfile;
-  else if(name.endsWith(".h5") || name.endsWith(".hdf5") || name.endsWith(".hdf"))
-    result = CMedIOData::HDF5;
+  else if(name.endsWith(".h5") || name.endsWith(".hdf5") || name.endsWith(".hdf") || name.endsWith(".mnc"))
+    result = CMedIOData::HDF5;   // (.mnc: written as MINC 2 file, see CHDF5File::setNewFileLayout())
 
   RETURN(result);
   return result;

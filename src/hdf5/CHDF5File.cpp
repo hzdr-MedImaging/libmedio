@@ -75,6 +75,9 @@ const char* const itkJsonEntry = "MEDIO_JSON";
 const char* const mincRoot = "minc-2.0";
 const char* const mincImage = "minc-2.0/image/0/image";
 const char* const mincSection = "MINC";
+// the variable of /minc-2.0/info libmedio writes its attributes into, as JSON object in
+// the attribute json (docs/hdf5.md)
+const char* const mincJsonVariable = "medio";
 
 #ifdef MEDIO_HAVE_HDF5
 
@@ -534,7 +537,15 @@ bool sameAffine(const double* a, const double* b)
 class CHDF5FilePrivate
 {
   public:
-    CHDF5FilePrivate() : newLayout(CHDF5File::MedioImage) { clear(); }
+    CHDF5FilePrivate() : newLayout(CHDF5File::MedioImage), newLayoutGiven(false) { clear(); }
+
+    //! the layout of a new file of this name: the one given, or that of its extension
+    CHDF5File::Layout layoutOfNewFile(const QString& fileName) const
+    {
+      if(newLayoutGiven == false && fileName.endsWith(".mnc", Qt::CaseInsensitive))
+        return CHDF5File::MINC2Image;
+      return newLayout;
+    }
 
     void clear()
     {
@@ -570,6 +581,8 @@ class CHDF5FilePrivate
       mincScaleDimensions = 0;
       mincMinimum.clear();
       mincMaximum.clear();
+      writtenMinimum.clear();
+      writtenMaximum.clear();
     }
 
     int volumes() const { return frames.size(); }
@@ -584,8 +597,10 @@ class CHDF5FilePrivate
     bool readMincVolume(int volume, char* values);
     bool create(const QString& fileName, QString& reason);
     bool createDataset(int rank);
-    bool writeItkVolume(int volume, const QByteArray& data);
+    bool writeImageVolume(int volume, const QByteArray& data);
     bool writeItk();
+    bool writeMinc();
+    bool writeMincInfo(hid_t info);
     bool writeVolume(int volume, const QByteArray& data);
     bool writeTables();
     bool writeHeader();
@@ -596,7 +611,7 @@ class CHDF5FilePrivate
 
     QString error;                       //!< the reason why open() failed
     CHDF5File::Layout layout;            //!< the layout of the open file
-    int dataRank;                        //!< dimensions of the dataset of the voxels: 4, ITK images of one volume: 3
+    int dataRank;                        //!< dimensions of the dataset of the voxels: 4, ITK and MINC 2 images of one volume: 3
     QString version;                     //!< FormatVersion, ITK: the version of ITK that wrote the file
     int dimensions[3];                   //!< nx, ny, nz
     CMedIOVolume::DataType dataType;     //!< Float32 or Float64
@@ -615,7 +630,8 @@ class CHDF5FilePrivate
     bool failed;                         //!< writing failed: the file is discarded
     QString temporaryName;               //!< the name the file is written under
     QJsonArray frameDefaults;            //!< "Frames" of the main header written
-    QByteArray pending;                  //!< ITK: the first volume, until a second one makes the image one of four dimensions
+    QByteArray pending;                  //!< ITK, MINC 2: the first volume, until a second one makes the image one of four dimensions
+    QVector<double> writtenMinimum, writtenMaximum;   //!< MINC 2: the range of the finite values of the volumes written
 
     // MINC 2: integers are stored values that are scaled when they are read
     bool mincInteger;                    //!< the voxels are integers
@@ -625,6 +641,7 @@ class CHDF5FilePrivate
 
     // kept when the file is closed
     CHDF5File::Layout newLayout;         //!< the layout of the next file opened for writing
+    bool newLayoutGiven;                 //!< set with setNewFileLayout(); otherwise the file name decides
 };
 
 #ifdef MEDIO_HAVE_HDF5
@@ -1391,6 +1408,34 @@ void CHDF5FilePrivate::readMincInfo()
     // (the variables of the attributes are scalars; others hold data, e.g. time-width)
     if(variableSpace.isValid() == false || H5Sget_simple_extent_type(variableSpace) != H5S_SCALAR)
       continue;
+    if(name == mincJsonVariable)
+    {
+      // A file written by libmedio: all attributes as JSON object with the frame
+      // attributes ("Frames") and the frame times (FrameTimesStart, FrameDuration, s).
+      // The fields of the file, which other programs show and change, are the valid ones
+      // if both give a value, and so are the frame times of the dimension time.
+      QString json;
+      const QJsonDocument document = stringAttribute(variable, "json", json) ? QJsonDocument::fromJson(json.toUtf8())
+                                                                             : QJsonDocument();
+      if(document.isObject())
+      {
+        const int count = volumes();
+        mainAttributes = document.object();
+        mainAttributes.remove(QString::fromLatin1(mincSection));
+        const QJsonArray objects = mainAttributes.take(QString::fromLatin1(CMedIOHeaderDictionary::FramesKey)).toArray();
+        if(objects.size() == count)
+          frameObjects = objects;
+        const QJsonArray start = mainAttributes.take("FrameTimesStart").toArray();
+        const QJsonArray duration = mainAttributes.take("FrameDuration").toArray();
+        if(dataRank == 3 && start.size() == 1 && duration.size() == 1 && start[0].isDouble() && duration[0].isDouble() &&
+           start[0].toDouble() >= 0.0 && duration[0].toDouble() >= 0.0)
+        {
+          starts[0] = start[0].toDouble();
+          durations[0] = duration[0].toDouble();
+        }
+      }
+      continue;
+    }
     QJsonObject fields;
     foreach(const QByteArray& attribute, attributeNames(variable))
     {
@@ -1404,6 +1449,11 @@ void CHDF5FilePrivate::readMincInfo()
     if(fields.isEmpty() == false)
       section[QString::fromUtf8(name)] = fields;
   }
+  // the unit of the values, if it is one of the terms of the layout MEDIO-IMAGE
+  const QString term = mainAttributes.value("Units").toString();
+  if(ucumOfUnits(term) != NULL)
+    units = term;
+
   if(section.isEmpty())
     return;
   mainAttributes[QString::fromLatin1(mincSection)] = section;
@@ -1534,7 +1584,7 @@ bool CHDF5FilePrivate::create(const QString& fileName, QString& reason)
     return false;
   }
 
-  layout = newLayout;
+  layout = layoutOfNewFile(fileName);
   if(layout == CHDF5File::ITKImage)
   {
     // the groups of an image of ITK; everything else is written with the volumes and
@@ -1543,6 +1593,23 @@ bool CHDF5FilePrivate::create(const QString& fileName, QString& reason)
     HDF5Id first(HDF5Id::Group, images.isValid() ? H5Gcreate2(images, "0", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT) : -1);
     HDF5Id metaData(HDF5Id::Group, first.isValid() ? H5Gcreate2(first, "MetaData", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT) : -1);
     if(metaData.isValid() == false)
+    {
+      reason = "cannot write the HDF5 file";
+      return false;
+    }
+    return true;
+  }
+
+  if(layout == CHDF5File::MINC2Image)
+  {
+    // the groups of a MINC 2 file; everything else is written with the volumes and when
+    // the file is completed (writeMinc())
+    HDF5Id root(HDF5Id::Group, H5Gcreate2(file, mincRoot, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT));
+    HDF5Id dimensionGroup(HDF5Id::Group, root.isValid() ? H5Gcreate2(root, "dimensions", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT) : -1);
+    HDF5Id info(HDF5Id::Group, root.isValid() ? H5Gcreate2(root, "info", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT) : -1);
+    HDF5Id images(HDF5Id::Group, root.isValid() ? H5Gcreate2(root, "image", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT) : -1);
+    HDF5Id first(HDF5Id::Group, images.isValid() ? H5Gcreate2(images, "0", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT) : -1);
+    if(dimensionGroup.isValid() == false || info.isValid() == false || first.isValid() == false)
     {
       reason = "cannot write the HDF5 file";
       return false;
@@ -1566,8 +1633,8 @@ bool CHDF5FilePrivate::create(const QString& fileName, QString& reason)
 
 // The dataset of the voxels for volumes of dimensions and dataType: chunks of whole planes
 // of one volume, shuffle and deflate. With four dimensions it takes any number of
-// volumes (/image/data, ITK: VoxelData of an image with four dimensions), with three it
-// is the one volume of an ITK image.
+// volumes (/image/data, ITK: VoxelData of an image with four dimensions, MINC 2: the image
+// with the dimension time), with three it is the one volume of an ITK image or MINC 2 file.
 bool CHDF5FilePrivate::createDataset(int rank)
 {
   const hsize_t nz = static_cast<hsize_t>(dimensions[2]);
@@ -1587,7 +1654,8 @@ bool CHDF5FilePrivate::createDataset(int rank)
   if(result && H5Zfilter_avail(H5Z_FILTER_DEFLATE) > 0)
     result = H5Pset_shuffle(properties) >= 0 && H5Pset_deflate(properties, deflateLevel) >= 0;
   if(result)
-    dataset = H5Dcreate2(file, layout == CHDF5File::ITKImage ? "ITKImage/0/VoxelData" : "image/data",
+    dataset = H5Dcreate2(file, layout == CHDF5File::ITKImage ? "ITKImage/0/VoxelData"
+                                                             : (layout == CHDF5File::MINC2Image ? mincImage : "image/data"),
                          dataType == CMedIOVolume::Float64 ? H5T_IEEE_F64LE : H5T_IEEE_F32LE, space,
                          H5P_DEFAULT, properties, H5P_DEFAULT);
   if(properties >= 0)
@@ -1606,7 +1674,7 @@ bool CHDF5FilePrivate::writeVolume(int volume, const QByteArray& data)
 
   if(dataRank == 3)
   {
-    // the one volume of an ITK image
+    // the one volume of an ITK image or MINC 2 file
     return volume == 0 && H5Dwrite(dataset, dataType == CMedIOVolume::Float64 ? H5T_NATIVE_DOUBLE : H5T_NATIVE_FLOAT,
                                    H5S_ALL, H5S_ALL, H5P_DEFAULT, data.constData()) >= 0;
   }
@@ -1633,10 +1701,11 @@ bool CHDF5FilePrivate::writeVolume(int volume, const QByteArray& data)
                   fileSpace, H5P_DEFAULT, data.constData()) >= 0;
 }
 
-// A volume of an ITK image. An image of one volume has three dimensions, an image of
-// several volumes four: the first volume is kept until a second one is written or the
-// file is completed (writeItk()), as the dataset cannot get a dimension afterwards.
-bool CHDF5FilePrivate::writeItkVolume(int volume, const QByteArray& data)
+// A volume of an ITK image or MINC 2 file. An image of one volume has three dimensions,
+// an image of several volumes four: the first volume is kept until a second one is written
+// or the file is completed (writeItk(), writeMinc()), as the dataset cannot get a
+// dimension afterwards.
+bool CHDF5FilePrivate::writeImageVolume(int volume, const QByteArray& data)
 {
   if(dataset < 0)
   {
@@ -1762,6 +1831,298 @@ bool CHDF5FilePrivate::writeItk()
   all["FrameTimesStart"] = start;
   all["FrameDuration"] = duration;
   return writeItkString(metaData, itkJsonEntry, QString::fromUtf8(QJsonDocument(all).toJson(QJsonDocument::Compact)));
+}
+
+// a string attribute as the MINC library writes it: of fixed length, ended by a null character
+static bool writeMincText(hid_t object, const char* name, const QString& string)
+{
+  const QByteArray utf8 = string.toUtf8();
+  HDF5Id type(HDF5Id::Type, H5Tcopy(H5T_C_S1));
+  HDF5Id space(HDF5Id::Space, H5Screate(H5S_SCALAR));
+  if(type.isValid() == false || space.isValid() == false || H5Tset_size(type, static_cast<size_t>(utf8.size()) + 1) < 0)
+    return false;
+  HDF5Id attribute(HDF5Id::Attribute, H5Acreate2(object, name, type, space, H5P_DEFAULT, H5P_DEFAULT));
+  return attribute.isValid() && H5Awrite(attribute, type, utf8.constData()) >= 0;
+}
+
+// a number attribute of a MINC variable (scalar) or one with several numbers
+static bool writeMincNumbers(hid_t object, const char* name, const QVector<double>& numbers, hid_t fileType = H5T_IEEE_F64LE)
+{
+  const hsize_t count = static_cast<hsize_t>(numbers.size());
+  HDF5Id space(HDF5Id::Space, count == 1 ? H5Screate(H5S_SCALAR) : H5Screate_simple(1, &count, NULL));
+  if(space.isValid() == false || count == 0)
+    return false;
+  HDF5Id attribute(HDF5Id::Attribute, H5Acreate2(object, name, fileType, space, H5P_DEFAULT, H5P_DEFAULT));
+  return attribute.isValid() && H5Awrite(attribute, H5T_NATIVE_DOUBLE, numbers.constData()) >= 0;
+}
+
+static bool writeMincNumber(hid_t object, const char* name, double number, hid_t fileType = H5T_IEEE_F64LE)
+{
+  return writeMincNumbers(object, name, QVector<double>(1, number), fileType);
+}
+
+// A variable of a MINC 2 file, a dataset with the attributes that describe it: without
+// values a scalar (the variables that only have attributes), with one value and scalar set
+// a number, otherwise the values of a dimension. Returns the open dataset, or -1.
+static hid_t createMincVariable(hid_t location, const char* name, const char* variableType,
+                                const QVector<double>& values = QVector<double>(), bool scalar = true)
+{
+  const hsize_t count = static_cast<hsize_t>(values.size());
+  const double none = 0.0;
+  HDF5Id space(HDF5Id::Space, (scalar || count == 0) ? H5Screate(H5S_SCALAR) : H5Screate_simple(1, &count, NULL));
+  if(space.isValid() == false)
+    return -1;
+  const hid_t variable = H5Dcreate2(location, name, count == 0 ? H5T_STD_I32LE : H5T_IEEE_F64LE, space,
+                                    H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+  if(variable >= 0 &&
+     (H5Dwrite(variable, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, count == 0 ? &none : values.constData()) < 0 ||
+      writeMincText(variable, "varid", "MINC standard variable") == false ||
+      writeMincText(variable, "vartype", QString::fromLatin1(variableType)) == false ||
+      writeMincText(variable, "version", "MINC Version    1.0") == false))
+  {
+    H5Dclose(variable);
+    return -1;
+  }
+  return variable;
+}
+
+// the determinant of the matrix with the columns a, b and c
+static double determinant(const double* a, const double* b, const double* c)
+{
+  return a[0] * (b[1] * c[2] - b[2] * c[1]) - b[0] * (a[1] * c[2] - a[2] * c[1]) + c[0] * (a[1] * b[2] - a[2] * b[1]);
+}
+
+// Complete a MINC 2 file (docs/hdf5.md): the voxels of an image of one volume, the
+// variables of the dimensions, the range of the values, and the attributes as variables
+// of /minc-2.0/info.
+bool CHDF5FilePrivate::writeMinc()
+{
+  const int count = volumes();
+  if(dataset < 0 && (createDataset(3) == false || writeVolume(0, pending) == false))
+    return false;
+  pending.clear();
+  const bool time = (dataRank == 4);
+  HDF5Id root(HDF5Id::Group, H5Gopen2(file, mincRoot, H5P_DEFAULT));
+  HDF5Id dimensionGroup(HDF5Id::Group, root.isValid() ? H5Gopen2(root, "dimensions", H5P_DEFAULT) : -1);
+  HDF5Id info(HDF5Id::Group, root.isValid() ? H5Gopen2(root, "info", H5P_DEFAULT) : -1);
+  HDF5Id image(HDF5Id::Group, H5Gopen2(file, QByteArray(mincImage).left(QByteArray(mincImage).lastIndexOf('/')).constData(),
+                                       H5P_DEFAULT));
+  if(dimensionGroup.isValid() == false || info.isValid() == false || image.isValid() == false ||
+     writeMincText(root, "history", QString("%1 %2\n").arg(PROJECT_LONGNAME, PROJECT_VERSION)) == false)
+    return false;
+
+  // The voxel axes in the world coordinates of MINC (x towards the right, y towards
+  // anterior, z towards superior; the affine is LPS: x and y are negated): the direction
+  // and the step of every axis, and the position of the first voxel.
+  double direction[3][3], step[3];
+  const double first[3] = { -affines[3], -affines[7], affines[11] };
+  for(int axis = 0; axis < 3; axis++)
+  {
+    const double column[3] = { -affines[axis], -affines[4 + axis], affines[8 + axis] };
+    step[axis] = std::sqrt(column[0] * column[0] + column[1] * column[1] + column[2] * column[2]);
+    for(int row = 0; row < 3; row++)
+      direction[axis][row] = column[row] / step[axis];
+  }
+
+  // Every voxel axis is one of the dimensions xspace, yspace and zspace: the one it mostly
+  // runs along, as the MINC tools expect it. Its direction cosines point towards the
+  // positive side of that axis, the step is negative if the voxels run the other way.
+  static const int orders[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+  static const char* const names[3] = { "xspace", "yspace", "zspace" };
+  static const char* const comments[3] = { "X increases from patient left to right",
+                                           "Y increases from patient posterior to anterior",
+                                           "Z increases from patient inferior to superior" };
+  int order = 0;
+  double best = -1.0;
+  for(int i = 0; i < 6; i++)
+  {
+    const double sum = std::fabs(direction[0][orders[i][0]]) + std::fabs(direction[1][orders[i][1]]) +
+                       std::fabs(direction[2][orders[i][2]]);
+    if(sum > best + 1e-12)
+    {
+      best = sum;
+      order = i;
+    }
+  }
+  for(int axis = 0; axis < 3; axis++)
+  {
+    if(direction[axis][orders[order][axis]] < 0.0)
+    {
+      step[axis] = -step[axis];
+      for(int row = 0; row < 3; row++)
+        direction[axis][row] = -direction[axis][row];
+    }
+    // (no negative zeros in the file)
+    for(int row = 0; row < 3; row++)
+      direction[axis][row] += 0.0;
+  }
+
+  // The start of a dimension is the position of the first voxel along its direction:
+  // first = sum of start x direction over the three dimensions.
+  const double all = determinant(direction[0], direction[1], direction[2]);
+  const double start[3] = { determinant(first, direction[1], direction[2]) / all,
+                            determinant(direction[0], first, direction[2]) / all,
+                            determinant(direction[0], direction[1], first) / all };
+  QString dimensionOrder = time ? "time" : "";
+  for(int axis = 2; axis >= 0; axis--)
+  {
+    const int name = orders[order][axis];
+    dimensionOrder += QString(dimensionOrder.isEmpty() ? "" : ",") + names[name];
+    HDF5Id variable(HDF5Id::Dataset, createMincVariable(dimensionGroup, names[name], "dimension____"));
+    if(variable.isValid() == false || std::isfinite(start[axis]) == false ||
+       writeMincText(variable, "comments", comments[name]) == false ||
+       writeMincText(variable, "alignment", "centre") == false ||
+       writeMincText(variable, "spacing", "regular__") == false ||
+       writeMincText(variable, "units", "mm") == false ||
+       writeMincNumber(variable, "length", dimensions[axis], H5T_STD_U32LE) == false ||
+       writeMincNumber(variable, "start", start[axis] + 0.0) == false ||
+       writeMincNumber(variable, "step", step[axis]) == false ||
+       writeMincNumbers(variable, "direction_cosines", QVector<double>() << direction[axis][0] << direction[axis][1]
+                                                                         << direction[axis][2]) == false)
+      return false;
+  }
+
+  if(time)
+  {
+    // The dimension time holds the start of every frame and the variable time-width its
+    // duration (s). Frames of the same duration that follow each other without a gap are
+    // a regular dimension with a start and a step, which more programs read.
+    bool regular = (durations[0] > 0.0);
+    for(int k = 1; k < count; k++)
+      regular = regular && std::fabs(durations[k] - durations[0]) <= 1e-6 * durations[0] &&
+                std::fabs(starts[k] - (starts[0] + k * durations[0])) <= 1e-6 * (starts[0] + k * durations[0]);
+    const QString spacing = regular ? "regular__" : "irregular";
+    HDF5Id variable(HDF5Id::Dataset, createMincVariable(dimensionGroup, "time", "dimension____", starts, false));
+    HDF5Id width(HDF5Id::Dataset, createMincVariable(info, "time-width", "dim-width____", durations, false));
+    if(variable.isValid() == false || width.isValid() == false ||
+       writeMincText(variable, "dimorder", "time") == false ||
+       writeMincText(variable, "alignment", "start_") == false ||
+       writeMincText(variable, "spacing", spacing) == false ||
+       writeMincText(variable, "units", "s") == false ||
+       writeMincNumber(variable, "length", count, H5T_STD_U32LE) == false ||
+       (regular && (writeMincNumber(variable, "start", starts[0]) == false ||
+                    writeMincNumber(variable, "step", durations[0]) == false)) ||
+       writeMincText(width, "dimorder", "time") == false ||
+       writeMincText(width, "spacing", spacing) == false ||
+       writeMincText(width, "filtertype", "square____") == false ||
+       writeMincText(width, "units", "s") == false ||
+       (regular && writeMincNumber(width, "width", durations[0]) == false))
+      return false;
+  }
+
+  // The image: floating point numbers are the real values. Its valid range is the range
+  // of its values, image-min and image-max give the range of every frame.
+  double low = writtenMinimum[0], high = writtenMaximum[0];
+  for(int k = 1; k < count; k++)
+  {
+    low = qMin(low, writtenMinimum[k]);
+    high = qMax(high, writtenMaximum[k]);
+  }
+  HDF5Id minimum(HDF5Id::Dataset, createMincVariable(image, "image-min", "var_attribute", writtenMinimum, time == false));
+  HDF5Id maximum(HDF5Id::Dataset, createMincVariable(image, "image-max", "var_attribute", writtenMaximum, time == false));
+  if(minimum.isValid() == false || maximum.isValid() == false ||
+     (time && (writeMincText(minimum, "dimorder", "time") == false || writeMincText(maximum, "dimorder", "time") == false)) ||
+     writeMincText(dataset, "varid", "MINC standard variable") == false ||
+     writeMincText(dataset, "vartype", "group________") == false ||
+     writeMincText(dataset, "version", "MINC Version    1.0") == false ||
+     writeMincText(dataset, "complete", "true_") == false ||
+     writeMincText(dataset, "dimorder", dimensionOrder) == false ||
+     writeMincNumbers(dataset, "valid_range", QVector<double>() << low << high,
+                      dataType == CMedIOVolume::Float64 ? H5T_IEEE_F64LE : H5T_IEEE_F32LE) == false)
+    return false;
+
+  return writeMincInfo(info);
+}
+
+// The attributes of a MINC 2 file: the native fields of the section "MINC" as attributes
+// of the variables of /minc-2.0/info, those the attributes of the dictionary give (see
+// readMincInfo()) with their values, and all attributes with those of the frames and the
+// frame times as JSON object of the variable medio.
+bool CHDF5FilePrivate::writeMincInfo(hid_t info)
+{
+  QJsonObject section = mainAttributes.value(QString::fromLatin1(mincSection)).toObject();
+  QJsonObject patient = section.value("patient").toObject();
+  QJsonObject acquisition = section.value("acquisition").toObject();
+  const QString name = mainAttributes.value("PatientName").toString(), id = mainAttributes.value("PatientID").toString();
+  const QString sex = mainAttributes.value("PatientSex").toString();
+  const QDate birthDate = QDate::fromString(mainAttributes.value("PatientBirthDate").toString(), Qt::ISODate);
+  const double weight = mainAttributes.value("PatientWeight").toDouble();
+  const double halfLife = mainAttributes.value("RadionuclideHalfLife").toDouble();
+  const double dose = mainAttributes.value("RadionuclideTotalDose").toDouble();
+  const QString tracer = mainAttributes.value("Radiopharmaceutical").toString();
+  if(name.isEmpty() == false)
+    patient["full_name"] = name;
+  if(id.isEmpty() == false)
+    patient["identification"] = id;
+  if(birthDate.isValid())
+    patient["birthdate"] = birthDate.toString("yyyyMMdd");
+  if(sex == "M" || sex == "F" || sex == "O")
+    patient["sex"] = QString(sex == "M" ? "male__" : (sex == "F" ? "female" : "other_"));
+  if(std::isfinite(weight) && weight > 0.0)
+    patient["weight"] = weight;       // kg
+  if(std::isfinite(halfLife) && halfLife > 0.0)
+    acquisition["radionuclide_halflife"] = halfLife;   // s
+  if(tracer.isEmpty() == false)
+    acquisition["tracer"] = tracer;
+  if(std::isfinite(dose) && dose > 0.0)
+  {
+    acquisition["injection_dose"] = dose;
+    acquisition["dose_units"] = QString("Bq");
+  }
+  if(patient.isEmpty() == false)
+    section["patient"] = patient;
+  if(acquisition.isEmpty() == false)
+    section["acquisition"] = acquisition;
+
+  for(QJsonObject::const_iterator it = section.constBegin(); it != section.constEnd(); ++it)
+  {
+    // (the names of the variables libmedio writes itself are no native fields)
+    const QByteArray variableName = it.key().toUtf8();
+    const QJsonObject fields = it.value().toObject();
+    if(variableName.isEmpty() || variableName.contains('/') || variableName == "." || variableName == mincJsonVariable ||
+       variableName == "time-width" || fields.isEmpty())
+      continue;
+    HDF5Id variable(HDF5Id::Dataset, createMincVariable(info, variableName.constData(), "group________"));
+    if(variable.isValid() == false)
+      return false;
+    for(QJsonObject::const_iterator field = fields.constBegin(); field != fields.constEnd(); ++field)
+    {
+      const QByteArray fieldName = field.key().toUtf8();
+      if(fieldName.isEmpty() || fieldName == "varid" || fieldName == "vartype" || fieldName == "version")
+        continue;
+      // text, a number or several numbers; other values have no place in a MINC 2 file
+      QVector<double> numbers;
+      bool valid = field.value().isArray();
+      foreach(const QJsonValue& number, field.value().toArray())
+      {
+        valid = valid && number.isDouble();
+        numbers.append(number.toDouble());
+      }
+      if(field.value().isDouble())
+        numbers = QVector<double>(1, field.value().toDouble());
+      else if(valid == false || numbers.isEmpty())
+        numbers.clear();
+      if(field.value().isString() ? writeMincText(variable, fieldName.constData(), field.value().toString()) == false
+                                  : (numbers.isEmpty() == false &&
+                                     writeMincNumbers(variable, fieldName.constData(), numbers) == false))
+        return false;
+    }
+  }
+
+  QJsonObject all = mainAttributes;
+  QJsonArray start, duration;
+  for(int k = 0; k < volumes(); k++)
+  {
+    start.append(MedIOHeaderMapping::number(starts[k]));
+    duration.append(MedIOHeaderMapping::number(durations[k]));
+  }
+  all.remove(QString::fromLatin1(mincSection));
+  all[QString::fromLatin1(CMedIOHeaderDictionary::FramesKey)] = frameObjects;
+  all["FrameTimesStart"] = start;
+  all["FrameDuration"] = duration;
+  HDF5Id variable(HDF5Id::Dataset, createMincVariable(info, mincJsonVariable, "group________"));
+  return variable.isValid() &&
+         writeMincText(variable, "json", QString::fromUtf8(QJsonDocument(all).toJson(QJsonDocument::Compact)));
 }
 
 // the unit of the values, the affines and the rows of the volumes
@@ -2084,7 +2445,8 @@ bool CHDF5File::finish()
     const HDF5Lock lock;
     if(writing && result &&
        (m_pData->layout == ITKImage ? m_pData->writeItk() == false
-                                    : (m_pData->writeTables() == false || m_pData->writeHeader() == false)))
+                                    : (m_pData->layout == MINC2Image ? m_pData->writeMinc() == false
+                                       : (m_pData->writeTables() == false || m_pData->writeHeader() == false))))
     {
       error = QString("cannot write the HDF5 file");
       result = false;
@@ -2155,15 +2517,16 @@ CHDF5File::Layout CHDF5File::layout() const
 
 bool CHDF5File::setNewFileLayout(CHDF5File::Layout layout)
 {
-  if(layout != MedioImage && layout != ITKImage)
+  if(layout != MedioImage && layout != ITKImage && layout != MINC2Image)
     return false;
   m_pData->newLayout = layout;
+  m_pData->newLayoutGiven = true;
   return true;
 }
 
 CHDF5File::Layout CHDF5File::newFileLayout() const
 {
-  return m_pData->newLayout;
+  return m_pData->layoutOfNewFile(fileName());
 }
 
 int CHDF5File::numVolumes() const
@@ -2345,26 +2708,37 @@ bool CHDF5File::writeMainHeader(const CHDF5MainHeader& mainHeader)
 }
 
 #ifdef MEDIO_HAVE_HDF5
-// why a volume cannot be written into an image of ITK (empty if it can): the image has
-// the frames 1..n in this order, without gates and bed positions, and one geometry
-static QString itkVolumeError(const CHDF5FilePrivate& d, const double m[3][4], short frame, short gate, short bed)
+// why a volume cannot be written into an image of ITK or a MINC 2 file (empty if it can):
+// they have the frames 1..n in this order, without gates and bed positions, and one
+// geometry. The axes of a MINC 2 file have to be independent, as its dimensions are
+// described by their start along their direction.
+static QString imageVolumeError(const CHDF5FilePrivate& d, const double m[3][4], short frame, short gate, short bed)
 {
+  const bool minc = (d.layout == CHDF5File::MINC2Image);
+  const QString kind = minc ? "a MINC 2 file" : "an image of ITK";
   const int count = d.volumes();
   if(gate != 1 || bed != 0)
-    return QString("an image of ITK has frames only (gate %1, bed %2)").arg(gate).arg(bed);
+    return QString("%1 has frames only (gate %2, bed %3)").arg(kind).arg(gate).arg(bed);
   if(frame > count + 1)
-    return QString("the frames of an image of ITK are written in their order, starting with 1 (frame %1 after %2 frames)")
-           .arg(frame).arg(count);
+    return QString("the frames of %1 are written in their order, starting with 1 (frame %2 after %3 frames)")
+           .arg(kind).arg(frame).arg(count);
+  double lengths = 1.0;
   for(int axis = 0; axis < 3; axis++)
   {
     if(m[0][axis] == 0.0 && m[1][axis] == 0.0 && m[2][axis] == 0.0)
       return QString("the affine of the volume gives no direction of axis %1").arg(axis);
+    lengths *= std::sqrt(m[0][axis] * m[0][axis] + m[1][axis] * m[1][axis] + m[2][axis] * m[2][axis]);
   }
+  const double determinant = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+                             m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                             m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  if(minc && std::fabs(determinant) <= 1e-9 * lengths)
+    return QString("the axes of the volume are not independent of each other");
   double affine[12];
   for(int i = 0; i < 12; i++)
     affine[i] = m[i / 4][i % 4];
   if(count > 0 && sameAffine(d.affines.constData(), affine) == false)
-    return QString("all frames of an image of ITK have the same position of the voxels");
+    return QString("all frames of %1 have the same position of the voxels").arg(kind);
   return QString();
 }
 #endif
@@ -2400,8 +2774,8 @@ bool CHDF5File::writeMatrix(const QByteArray& data, const CHDF5FrameHeader& fram
     E("the volumes of an HDF5 file have the same dimensions and data type");
   else if(finite == false || frameHeader.frameDuration() < 0.0 || frame < 1 || gate < 1 || bed < 0)
     E("invalid affine, frame timing or index (frame %d, gate %d, bed %d) of the volume", frame, gate, bed);
-  else if(m_pData->layout == ITKImage && itkVolumeError(*m_pData, m, frame, gate, bed).isEmpty() == false)
-    E("%s", qPrintable(itkVolumeError(*m_pData, m, frame, gate, bed)));
+  else if(m_pData->layout != MedioImage && imageVolumeError(*m_pData, m, frame, gate, bed).isEmpty() == false)
+    E("%s", qPrintable(imageVolumeError(*m_pData, m, frame, gate, bed)));
   else
   {
     // a volume of the same frame, gate and bed position is replaced
@@ -2424,12 +2798,12 @@ bool CHDF5File::writeMatrix(const QByteArray& data, const CHDF5FrameHeader& fram
           m_pData->dimensions[0] = nx;
           m_pData->dimensions[1] = ny;
           m_pData->dimensions[2] = nz;
-          result = (m_pData->layout == ITKImage) || m_pData->createDataset(4);
+          result = (m_pData->layout != MedioImage) || m_pData->createDataset(4);
         }
         else
           result = true;
-        result = result && (m_pData->layout == ITKImage ? m_pData->writeItkVolume(volume, data)
-                                                        : m_pData->writeVolume(volume, data));
+        result = result && (m_pData->layout != MedioImage ? m_pData->writeImageVolume(volume, data)
+                                                          : m_pData->writeVolume(volume, data));
       }
 
       if(result)
@@ -2443,6 +2817,28 @@ bool CHDF5File::writeMatrix(const QByteArray& data, const CHDF5FrameHeader& fram
           m_pData->durations.append(0.0);
           m_pData->affines.resize((count + 1) * 12);
           m_pData->frameObjects.append(QJsonObject());
+          m_pData->writtenMinimum.append(0.0);
+          m_pData->writtenMaximum.append(0.0);
+        }
+        if(m_pData->layout == MINC2Image)
+        {
+          // the range of the finite values of the volume, which a MINC 2 file gives
+          const qint64 voxels = static_cast<qint64>(nx) * ny * nz;
+          const float* const single = reinterpret_cast<const float*>(data.constData());
+          const double* const wide = reinterpret_cast<const double*>(data.constData());
+          double low = 0.0, high = 0.0;
+          bool any = false;
+          for(qint64 i = 0; i < voxels; i++)
+          {
+            const double value = (type == CMedIOVolume::Float64) ? wide[i] : static_cast<double>(single[i]);
+            if(std::isfinite(value) == false)
+              continue;
+            low = any ? qMin(low, value) : value;
+            high = any ? qMax(high, value) : value;
+            any = true;
+          }
+          m_pData->writtenMinimum[volume] = low;
+          m_pData->writtenMaximum[volume] = high;
         }
         m_pData->starts[volume] = frameHeader.frameStart();
         m_pData->durations[volume] = frameHeader.frameDuration();

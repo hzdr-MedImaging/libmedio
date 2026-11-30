@@ -41,7 +41,8 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
     \code{.v} ECAT7, \code{.nii}, \code{.nii.gz} or \code{.hdr} NIfTI
     (\code{.hdr} with the image file \code{.img}), \code{.img} or
     \code{.syn} Philips, \code{.hv} Interfile (as written by STIR, with
-    the data file \code{.v}), \code{.h5}, \code{.hdf5} or \code{.hdf} HDF5.
+    the data file \code{.v}), \code{.h5}, \code{.hdf5} or \code{.hdf} HDF5,
+    \code{.mnc} HDF5 as MINC 2 file.
   }
   \item{like}{
     path of a source file of any format whose main header is converted
@@ -60,10 +61,13 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
   }
   \item{layout}{
     layout of an HDF5 file: \code{"medio"} (the default, also for
-    \code{NULL}: the layout of libmedio) or \code{"itk"}, an image as ITK
-    and SimpleITK read and write it. An image of ITK has one position of
-    the voxels for all frames; the frame times and the attributes are stored
-    as metadata of the image. An error for files of other formats.
+    \code{NULL}: the layout of libmedio), \code{"itk"}, an image as ITK
+    and SimpleITK read and write it, or \code{"minc"}, a MINC 2 file (the
+    default for a file name that ends with \code{.mnc}). Images of ITK and
+    MINC 2 files have one position of the voxels for all frames; the frame
+    times and the attributes are stored as far as these files have a place
+    for them, and once more as JSON object. An error for files of other
+    formats.
   }
   \item{oblique}{
     what is done with an image with oblique voxel axes (an affine with a

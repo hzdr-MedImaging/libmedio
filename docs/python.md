@@ -92,7 +92,7 @@ with pmedio.create("new.nii.gz", frames=2, attributes={"PatientWeight": 72.5}) a
   attributes of the frame as dict (e.g. `"DecayFactor"`): `read_volume()`
   sets them, `write_volume()` stores those the format has a place for.
 - `pmedio.create(path, like=source)` takes the format from the file name
-  (`.v`, `.nii`/`.nii.gz`/`.hdr`, `.img`/`.syn`, `.hv`, and with HDF5 support `.h5`/`.hdf5`/`.hdf`) or from `format=pmedio.Format...`,
+  (`.v`, `.nii`/`.nii.gz`/`.hdr`, `.img`/`.syn`, `.hv`, and with HDF5 support `.h5`/`.hdf5`/`.hdf` and `.mnc`) or from `format=pmedio.Format...`,
   and replaces an existing file only with `overwrite=True`. The volumes
   written are converted into the representation of the file (e.g. the
   datatype and scaling of a NIfTI main header).
@@ -136,7 +136,8 @@ HDF5 files (`.h5`, `.hdf5`, `.hdf`, see [hdf5.md](hdf5.md)) are read and
 written like the other formats if libmedio was built with the HDF5 library;
 the images ITK and SimpleITK write into HDF5 files and MINC 2 files (`.mnc`)
 are read as well, and
-`create()` and `save()` write them with `layout="itk"` (`File.layout` tells the
+`create()` and `save()` write them with `layout="itk"` and `layout="minc"`; a
+file named `.mnc` is a MINC 2 file without it (`File.layout` tells the
 layout of an HDF5 file: `"medio"`, `"itk"` or `"minc"`):
 `pmedio.hdf5_version()` returns the version of that library, or `None` without
 HDF5 support, where `open()` and `create()` fail for HDF5 files with an error

@@ -90,7 +90,8 @@ Debian/Ubuntu: `libhdf5-dev`, Homebrew: `hdf5`) is found with `pkg-config`
 when the package is installed, images of the layout of
 [docs/hdf5.md](../docs/hdf5.md) are read and written like the other formats
 (also the images ITK and SimpleITK write, which `writeMedio(..., layout =
-"itk")` writes, and MINC 2 files), and `medioHDF5()` returns the version of the library; otherwise it returns
+"itk")` writes, and MINC 2 files, written with `layout = "minc"` or a file
+name that ends with `.mnc`), and `medioHDF5()` returns the version of the library; otherwise it returns
 `NA`, and HDF5 files are refused with an error saying so. The environment
 variable `RMEDIO_HDF5=yes` requires the library (the installation fails
 without it), `RMEDIO_HDF5=no` builds without it, and `HDF5_CFLAGS`/`HDF5_LIBS`
