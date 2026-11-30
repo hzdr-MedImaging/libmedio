@@ -28,22 +28,30 @@ image.save("image.nii.gz")                            # or pmedio.save(path, ima
   entry per frame as `load()` returns them, e.g. `"DecayFactor"`) are stored
   with the frames as far as the format has a place for them. Invalid images
   create no file, and no file is left behind if writing fails.
-- An image with oblique voxel axes (an affine with a rotation) keeps its
-  affine in NIfTI and HDF5 files. ECAT7, Philips and Interfile files cannot
-  store a rotation: `save()` and `File.write_volume()` raise `ValueError`
-  for them and write nothing. `image.resample(interpolation="linear")`
-  returns the image resampled onto axes parallel to the patient axes
-  (`"linear"` or `"nearest"`; `image.oblique` tells whether it is needed),
-  which changes the values and usually the shape, see
-  [Format independent access](format-independent-access.md):
+- An image with oblique voxel axes (an affine with a rotation, `image.oblique`)
+  is loaded as it is in the file and keeps its affine in NIfTI and HDF5 files.
+  ECAT7, Philips and Interfile files cannot store a rotation: `save()`
+  resamples the image onto axes parallel to the patient axes for them, which
+  changes its values and usually its shape. `load()` and `save()` (and
+  `open()`/`create()`) take the settings of
+  [Format independent access](format-independent-access.md#images-with-oblique-voxel-axes):
   ```python
-  image = pmedio.load("oblique.nii.gz")
-  if image.oblique:
-      image = image.resample()
-  image.save("image.v")
+  image = pmedio.load("oblique.nii.gz")                   # image.oblique: True
+  image.save("image.v")                                   # resampled, linear interpolation
+  image.save("image.v", overwrite=True, interpolation="nearest", oblique_tolerance=0.05)
+  image.save("image.v", overwrite=True, oblique="error")  # ValueError instead
+  aligned = pmedio.load("oblique.nii.gz", oblique="always")   # resampled when read
   ```
-  `Volume.oblique` and `Volume.resample()` do the same for single volumes
-  (in place).
+  `oblique` is `"resample"` (default: where the format needs it), `"always"`
+  (also when reading, and for NIfTI and HDF5 files), `"closest"` (never: the
+  closest axes, the voxels get other positions) or `"error"`;
+  `interpolation` is `"linear"` or `"nearest"`; `oblique_tolerance` is the
+  deviation in voxels (default 0.1, `Volume.oblique_deviation`) up to which
+  the closest patient axes are taken without interpolation. Files have them
+  as properties (`File.oblique`, `File.interpolation`,
+  `File.oblique_tolerance`, and `File.resampled` for the last volume read or
+  written). `image.resample(interpolation)` and `Volume.resample()` resample
+  in memory.
 - `image.to_nibabel()` returns the image as `nibabel.Nifti1Image` (the affine
   in the RAS coordinates of nibabel, 3D for one frame), and
   `pmedio.Image.from_nibabel(nibabel_image, frame_start=..., frame_duration=...,

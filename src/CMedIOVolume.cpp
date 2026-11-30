@@ -444,6 +444,89 @@ bool CMedIOVolume::hasObliqueAxes() const
   return oblique;
 }
 
+namespace {
+
+// the grid of the closest patient axes with the voxel sizes of the affine m (3 x 3 part
+// only); false if the voxel axes cannot be assigned to the patient axes
+bool closestAxes(const double m[3][4], double axes[3][3], int patientAxis[3])
+{
+  bool used[3] = { false, false, false };
+  for(int i=0; i < 3; i++)
+    for(int j=0; j < 3; j++)
+      axes[i][j] = 0.0;
+
+  for(int a=0; a < 3; a++) {
+    const int w = closestAxis(m, a);
+    if(w < 0 || used[w])
+      return false;
+    used[w] = true;
+    patientAxis[a] = w;
+    const double size = std::sqrt(m[0][a]*m[0][a] + m[1][a]*m[1][a] + m[2][a]*m[2][a]);
+    axes[w][a] = (m[w][a] < 0.0) ? -size : size;
+  }
+  return true;
+}
+
+} // namespace
+
+double CMedIOVolume::obliqueDeviation() const
+{
+  const CMedIOVolumePrivate* d = m_pData;
+  double axes[3][3];
+  int patientAxis[3];
+  if(d->dims[0] < 1 || d->dims[1] < 1 || d->dims[2] < 1 || closestAxes(d->affine, axes, patientAxis) == false)
+    return 0.0;
+
+  // voxel size along every patient axis
+  double size[3] = { 1.0, 1.0, 1.0 };
+  for(int a=0; a < 3; a++)
+    size[patientAxis[a]] = voxelSize(a);
+
+  double deviation = 0.0;
+  for(int corner=0; corner < 8; corner++) {
+    // the corner relative to the center of the volume, in voxels
+    double c[3];
+    for(int a=0; a < 3; a++)
+      c[a] = (((corner >> a) & 1) ? 0.5 : -0.5) * (d->dims[a] - 1);
+    for(int w=0; w < 3; w++) {
+      double distance = 0.0;
+      for(int a=0; a < 3; a++)
+        distance += (d->affine[w][a] - axes[w][a]) * c[a];
+      deviation = qMax(deviation, std::fabs(distance) / size[w]);
+    }
+  }
+
+  return deviation;
+}
+
+bool CMedIOVolume::alignToPatientAxes()
+{
+  ENTER();
+  CMedIOVolumePrivate* d = m_pData;
+
+  double axes[3][3];
+  int patientAxis[3];
+  if(closestAxes(d->affine, axes, patientAxis) == false) {
+    E("the voxel axes cannot be assigned to the patient axes");
+    RETURN(false);
+    return false;
+  }
+
+  // the center of the volume keeps its position
+  double center[3];
+  position((d->dims[0] - 1) / 2.0, (d->dims[1] - 1) / 2.0, (d->dims[2] - 1) / 2.0, center);
+  for(int w=0; w < 3; w++) {
+    d->affine[w][3] = center[w];
+    for(int a=0; a < 3; a++) {
+      d->affine[w][a] = axes[w][a];
+      d->affine[w][3] -= axes[w][a] * (d->dims[a] - 1) / 2.0;
+    }
+  }
+
+  RETURN(true);
+  return true;
+}
+
 bool CMedIOVolume::resampleToPatientAxes(CMedIOVolume::Interpolation interpolation)
 {
   ENTER();

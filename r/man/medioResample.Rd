@@ -23,8 +23,11 @@
 \description{
   Resamples an image whose voxel axes are oblique (an affine with a
   rotation or shear, e.g. of a NIfTI file) onto voxel axes parallel to the
-  patient axes, so that \code{\link{writeMedio}} can write it into an
-  ECAT7, Philips or Interfile file, which cannot store a rotation.
+  patient axes, e.g. for software that cannot work with oblique planes.
+  \code{\link{writeMedio}} does the same by itself for ECAT7, Philips
+  and Interfile files, which cannot store a rotation, and
+  \code{\link{readMedio}} with \code{oblique = "always"} when a file is
+  read.
 }
 \usage{
 medioResample(image, interpolation = c("linear", "nearest"))
@@ -61,7 +64,8 @@ medioResample(image, interpolation = c("linear", "nearest"))
   Jens Maus
 }
 \seealso{
-  \code{\link{writeMedio}}, \code{\link{medioImage}}
+  \code{\link{readMedio}}, \code{\link{writeMedio}},
+  \code{\link{medioImage}}
 }
 \examples{
 # 5 x 4 x 3 voxels of 2 mm, rotated by 30 degrees about z
@@ -74,7 +78,8 @@ dim(resampled$data)
 resampled$affine
 
 out <- tempfile(fileext = ".v")
-writeMedio(resampled, out)   # writeMedio(image, out) is an error
+writeMedio(image, out)       # resamples the image as well
+dim(readMedio(out)$data)
 unlink(out)
 }
 \keyword{manip}

@@ -88,16 +88,20 @@ def test_stubs_are_precise():
     # the signatures that are given explicitly, as the generated ones only say "object"
     text = STUBS.read_text(encoding="utf-8")
     for signature in (
-        "def open(path: str | os.PathLike[str]) -> File:",
+        "def open(path: str | os.PathLike[str], oblique: str | None = None, interpolation: str | None = None, oblique_tolerance: float | None = None) -> File:",
         "def create(path: str | os.PathLike[str], like: File | None = None, format: str | None = None, "
         "overwrite: bool | None = False, frames: int | None = None, "
-        "attributes: dict[str, Any] | None = None) -> File:",
+        "attributes: dict[str, Any] | None = None, oblique: str | None = None, interpolation: str | None = None, "
+        "oblique_tolerance: float | None = None) -> File:",
         "def dictionary_entry(keyword_or_tag: str) -> dict[str, Any] | None:",
         "def hdf5_version() -> str | None:",
         "def load(path: str | os.PathLike[str], frames: Sequence[int] | None = None, "
-        "orientation: str | None = None) -> Image:",
+        "orientation: str | None = None, oblique: str | None = None, interpolation: str | None = None, oblique_tolerance: float | None = None) -> Image:",
         "def save(path: str | os.PathLike[str], image: Image | numpy.typing.ArrayLike, like: File | None = None, "
-        "format: str | None = None, overwrite: bool | None = False) -> None:",
+        "format: str | None = None, overwrite: bool | None = False, oblique: str | None = None, interpolation: str | None = None, oblique_tolerance: float | None = None) -> None:",
+        "def oblique(self, handling: str, /) -> None:",
+        "def oblique_tolerance(self, /) -> float:",
+        "def resample(self, interpolation: str = 'linear') -> Image:",
         "def frame_start(self, values: Sequence[float], /) -> None:",
         "def to_nibabel(self) -> nibabel.nifti1.Nifti1Image:",
         "def from_nibabel(image: nibabel.spatialimages.SpatialImage, frame_start: Sequence[float] | None = None, "

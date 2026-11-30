@@ -137,6 +137,21 @@ class CMedIOVolume {
     //! files cannot store such axes (see CMedIOData::writeVolume()).
     bool hasObliqueAxes() const;
 
+    //! how far the voxel axes are from their closest patient axes: the largest
+    //! distance, in voxels along a patient axis, between a voxel of the volume and its
+    //! position on a grid of the closest patient axes with the same voxel sizes and the
+    //! same center (reached at the corners of the volume). 0 for axes parallel to the
+    //! patient axes and for an empty volume; CMedIOData::obliqueTolerance() is compared
+    //! with this value.
+    double obliqueDeviation() const;
+
+    //! replace oblique voxel axes by their closest patient axes without changing the
+    //! voxel data: the affine gets the closest patient axes with the same voxel sizes,
+    //! and the center of the volume keeps its position, so every voxel moves by at most
+    //! obliqueDeviation() voxels. Meant for axes that are oblique by a negligible
+    //! angle only; false if the voxel axes cannot be assigned to the patient axes.
+    bool alignToPatientAxes();
+
     //! @brief resample a volume with oblique axes onto voxel axes parallel to the patient axes
     //!
     //! The values are interpolated onto a new grid, so that the volume can be written

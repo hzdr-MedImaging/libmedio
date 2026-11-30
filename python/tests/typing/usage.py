@@ -55,7 +55,12 @@ def read_write_image(source: str, target: str) -> float:
 
 def convert(source: pathlib.Path, target: "os.PathLike[str]") -> list[str]:
     orientations: list[str] = []
-    with pmedio.open(source) as f:
+    with pmedio.open(source, oblique="always", interpolation="nearest", oblique_tolerance=0.2) as f:
+        f.oblique = "resample"
+        f.interpolation = "linear"
+        f.oblique_tolerance = 0.1
+        settings: tuple[str, str, float, bool] = (f.oblique, f.interpolation, f.oblique_tolerance, f.resampled)
+        orientations.append(str(settings))
         attributes: dict[str, Any] = f.attributes()
         frames: list[int] = f.frame_numbers()
         with pmedio.create(target, like=f, format=pmedio.Format.NIFTI, overwrite=True) as out:
@@ -69,6 +74,8 @@ def convert(source: pathlib.Path, target: "os.PathLike[str]") -> list[str]:
                 volume.scale_factor = 2.0 * volume.scale_factors[0]
                 oblique: bool = volume.reorient("RAS")
                 resampled: bool = volume.resample("nearest") or volume.resample() or volume.oblique
+                deviation: float = volume.oblique_deviation
+                orientations.append(str(deviation))
                 orientations.append(str(resampled))
                 orientations.append(volume.orientation + str(oblique) + str(dims) + str(position) + str(affine.shape))
                 out.write_volume(pmedio.Volume(stored, affine=volume.affine, frame_start=volume.frame_start), k + 1)
@@ -115,6 +122,9 @@ def load_save(source: str, target: pathlib.Path) -> float:
     volume.attributes = None
     image.save(target, format=pmedio.Format.NIFTI, overwrite=True)
     pmedio.save(target, image, overwrite=True)
+    pmedio.save(target, image, overwrite=True, oblique="error", interpolation="nearest", oblique_tolerance=0.5)
+    image.save(target, overwrite=True, oblique="closest", interpolation="linear", oblique_tolerance=0.0)
+    pmedio.load(source, oblique="always", interpolation="linear", oblique_tolerance=0.1)
     pmedio.save(target, np.zeros((4, 4, 2), dtype=np.int16), overwrite=True)
     with pmedio.open(source) as like:
         pmedio.save(target, pmedio.Image(data, affine=affine, frame_start=timing[:shape[3]]), like=like, overwrite=True)
@@ -153,6 +163,9 @@ def mistakes(img: pmedio.MedIOImage, volume: pmedio.Volume, f: pmedio.File) -> N
     img.filename = 5  # type: ignore[assignment]
     volume.reorient(5)  # type: ignore[arg-type]
     volume.resample(1)  # type: ignore[arg-type]
+    f.oblique = 1  # type: ignore[assignment]
+    f.resampled = True  # type: ignore[misc]
+    pmedio.open("image.v", oblique_tolerance="0.1")  # type: ignore[arg-type]
     volume.oblique = True  # type: ignore[misc]
     volume.set_scale_factor("1", 2.0)  # type: ignore[arg-type]
     f.read_volume("1")  # type: ignore[arg-type]

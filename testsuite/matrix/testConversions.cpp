@@ -24,8 +24,8 @@
 // the frame timing, the stored data type and the attributes have to be those of the
 // source, except where a format cannot store them (see the exceptions below). Chains
 // of conversions through all formats keep them as well. A volume with oblique voxel
-// axes keeps its affine in the formats that store one (NIfTI, HDF5) and is refused by
-// the others (ECAT7, Philips, Interfile).
+// axes keeps its affine in the formats that store one (NIfTI, HDF5) and is brought onto
+// the patient axes for the others (ECAT7, Philips, Interfile), as the settings say.
 
 #include <QtTest/QtTest>
 #include <QJsonArray>
@@ -40,6 +40,8 @@
 #include "CMedIODataFactory.h"
 #include "CMedIOHeader.h"
 #include "CMedIOVolume.h"
+#include "CECAT7MainHeader.h"
+#include "CECAT7SubHeaderImage.h"
 #include "CNIFTI1MainHeader.h"
 
 #include "MedIOTestData.h"
@@ -292,6 +294,7 @@ class TestConversions : public QObject
     void obliqueVolumes();
     void obliqueMatrices_data();
     void obliqueMatrices();
+    void obliqueDefaults();
     void obliqueNiftiHeader();
 };
 
@@ -696,6 +699,64 @@ QStringList existingFiles(const CMedIOData* file)
 
 } // namespace
 
+// The oblique volume resampled onto the patient axes, by hand: the centers of its voxels
+// lie in x = -6..1.8 (7.8 mm: 4 steps of 2 mm), y = -2.5..5.1 (7.6 mm: 4 steps of 2.5 mm)
+// and z = 7..10, which gives 5 x 5 x 2 voxels around the same center (-2.1, 1.3, 8.5):
+//   x = -6.1 + 2 a,  y = -3.7 + 2.5 b,  z = 10 - 3 c
+// Its axes are 1.05 voxels off the patient axes (CMedIOVolume::obliqueDeviation(): the
+// corner 1.5 and 1 voxels from the center is moved by 0.4 x 1.5 + 1.5 x 1 = 2.1 mm along
+// x). Taken as the patient axes without resampling (a tolerance above that), the volume
+// keeps its center: x = -5.1 + 2 i, y = -1.2 + 2.5 j, z = 10 - 3 k.
+namespace {
+
+const double ResampledAffine[3][4] = { { 2.0, 0.0, 0.0, -6.1 }, { 0.0, 2.5, 0.0, -3.7 }, { 0.0, 0.0, -3.0, 10.0 } };
+const double CenteredAffine[3][4] = { { 2.0, 0.0, 0.0, -5.1 }, { 0.0, 2.5, 0.0, -1.2 }, { 0.0, 0.0, -3.0, 10.0 } };
+
+// the volume (in the orientation LPI) has the affine; Philips files store no position
+// within the planes
+void compareAffine(const CMedIOVolume& w, const double affine[3][4], CMedIOData::Format format)
+{
+  for(int i = 0; i < 3; i++)
+    for(int j = 0; j < 4; j++)
+    {
+      if(format == CMedIOData::Philips && j == 3 && i < 2)
+        continue;
+      QVERIFY2(std::fabs(w.affine(i, j) - affine[i][j]) < 1e-4,
+               qPrintable(QString("affine[%1][%2] is %3 instead of %4").arg(i).arg(j).arg(w.affine(i, j)).arg(affine[i][j])));
+    }
+}
+
+// write the two frames into a new file with the settings given, its main header made
+// from the first one with the same settings; false if the header or a frame is refused
+bool writeFrames(const QString& name, CMedIOData::Format format, const CMedIOVolume frames[2],
+                 CMedIOData::ObliqueHandling handling, CMedIOVolume::Interpolation interpolation, double tolerance,
+                 bool* resampled)
+{
+  CMedIOHeader* header = NULL;
+  if(CMedIOData::mainHeaderFromVolume(frames[0], format, 2, header, handling, interpolation, tolerance) == false || header == NULL)
+    return false;
+  QScopedPointer<CMedIOHeader> mainHeader(header);
+  QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, format));
+  if(out.isNull())
+    return false;
+  out->setObliqueHandling(handling);
+  out->setResampleInterpolation(interpolation);
+  out->setObliqueTolerance(tolerance);
+  bool result = out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader);
+  *resampled = true;
+  for(int f = 0; f < 2 && result; f++)
+  {
+    result = out->writeVolume(frames[f], short(f + 1));
+    *resampled = *resampled && out->wasResampled();
+  }
+  out->close();
+  if(result == false)
+    out->removeFiles();
+  return result && out->errorStatus() == CMedIOData::MERR_Ok;
+}
+
+} // namespace
+
 void TestConversions::obliqueVolumes_data()
 {
   QTest::addColumn<int>("target");
@@ -711,6 +772,8 @@ void TestConversions::obliqueVolumes_data()
   QTest::newRow("HDF5") << 4 << true;
 }
 
+// Volumes with oblique axes written with writeVolume(): kept by the formats that store
+// the axes; for the others brought onto the patient axes as the settings of the file say
 void TestConversions::obliqueVolumes()
 {
   QFETCH(int, target);
@@ -723,6 +786,7 @@ void TestConversions::obliqueVolumes()
   const CMedIOVolume aligned = testVolume(AlignedAffine);
   QVERIFY(frames[0].isEmpty() == false && frames[1].isEmpty() == false && aligned.isEmpty() == false);
   QCOMPARE(frames[0].orientation(), QString("LPI"));
+  QVERIFY(std::fabs(frames[0].obliqueDeviation() - 1.05) < 1e-9);
 
   // hand computed positions of the oblique volume, e.g. of its last voxel (3, 2, 1):
   // x = 4.8 - 3 - 3, y = 3.6 + 4 - 2.5, z = -3 + 10
@@ -730,98 +794,130 @@ void TestConversions::obliqueVolumes()
   frames[0].position(3, 2, 1, p);
   QVERIFY(std::fabs(p[0] + 1.2) < 1e-12 && std::fabs(p[1] - 5.1) < 1e-12 && std::fabs(p[2] - 7.0) < 1e-12);
 
-  const QString name = m_tmp.filePath(QString("oblique-%1%2").arg(t.name, t.suffix));
-  CMedIOHeader* header = NULL;
-
-  if(stored == false)
+  // the settings of a new file
   {
-    // no main header for a file that cannot store the volume
-    QVERIFY(CMedIOData::mainHeaderFromVolume(frames[0], t.format, 2, header) == false);
-    QVERIFY(header == NULL);
+    QScopedPointer<CMedIOData> file(CMedIODataFactory::createForWriting(m_tmp.filePath(QString("settings") + t.suffix), t.format));
+    QVERIFY(file.isNull() == false);
+    QCOMPARE(file->obliqueHandling(), CMedIOData::ResampleIfNeeded);
+    QCOMPARE(file->resampleInterpolation(), CMedIOVolume::Trilinear);
+    QCOMPARE(file->obliqueTolerance(), 0.1);
+    QVERIFY(file->wasResampled() == false);
+    file->setObliqueTolerance(0.25);
+    QCOMPARE(file->obliqueTolerance(), 0.25);
+    file->setObliqueTolerance(-1.0);   // ignored
+    QCOMPARE(file->obliqueTolerance(), 0.25);
+    file->setObliqueTolerance(0.0);
+    QCOMPARE(file->obliqueTolerance(), 0.0);
+  }
 
-    // and no frame in a file made for the same voxels without the rotation: writing
-    // fails without changing the file, which takes the volume without rotation as before
-    QVERIFY(CMedIOData::mainHeaderFromVolume(aligned, t.format, 1, header) && header != NULL);
-    QScopedPointer<CMedIOHeader> mainHeader(header);
-    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, t.format));
-    QVERIFY(out.isNull() == false);
-    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
-    QVERIFY(out->writeVolume(frames[0], 1) == false);
-    QVERIFY(out->errorStatus() != CMedIOData::MERR_Ok);
-    QVERIFY(out->writeVolume(aligned, 1));
-    QCOMPARE(out->errorStatus(), CMedIOData::MERR_Ok);
-    out->close();
+  struct Case
+  {
+    const char* name;
+    CMedIOData::ObliqueHandling handling;
+    CMedIOVolume::Interpolation interpolation;
+    double tolerance;
+    bool written;              // formats without rotation
+    bool resampled;
+    const double (*affine)[4]; // of the frames read (formats without rotation)
+  };
+  const Case cases[] = {
+    { "default", CMedIOData::ResampleIfNeeded, CMedIOVolume::Trilinear, 0.1, true, true, ResampledAffine },
+    { "nearest", CMedIOData::ResampleIfNeeded, CMedIOVolume::NearestNeighbor, 0.1, true, true, ResampledAffine },
+    { "always", CMedIOData::ResampleAlways, CMedIOVolume::Trilinear, 0.1, true, true, ResampledAffine },
+    // the axes are 1.05 voxels off: within a tolerance of 1.1 voxels, in every mode
+    { "tolerance", CMedIOData::ResampleIfNeeded, CMedIOVolume::Trilinear, 1.1, true, false, CenteredAffine },
+    { "tolerance-fail", CMedIOData::FailOnOblique, CMedIOVolume::Trilinear, 1.1, true, false, CenteredAffine },
+    { "just-outside", CMedIOData::ResampleIfNeeded, CMedIOVolume::Trilinear, 1.0, true, true, ResampledAffine },
+    { "closest", CMedIOData::ClosestAxes, CMedIOVolume::Trilinear, 0.1, true, false, AlignedAffine },
+    { "fail", CMedIOData::FailOnOblique, CMedIOVolume::Trilinear, 0.1, false, false, NULL }
+  };
+
+  for(unsigned n = 0; n < sizeof(cases) / sizeof(cases[0]); n++)
+  {
+    const Case& c = cases[n];
+    const QString name = m_tmp.filePath(QString("oblique-%1-%2%3").arg(t.name, c.name, t.suffix));
+    // the formats that store the axes take the volume as it is, unless every volume is resampled
+    const bool keeps = stored && c.handling != CMedIOData::ResampleAlways;
+    const bool resamples = keeps ? false : (c.resampled || (stored && c.tolerance < 1.05));
+    const double (*affine)[4] = keeps ? ObliqueAffine : (resamples ? ResampledAffine : c.affine);
+
+    bool resampled = false;
+    const bool written = writeFrames(name, t.format, frames, c.handling, c.interpolation, c.tolerance, &resampled);
+    QVERIFY2(written == (stored || c.written), c.name);
+    if(written == false)
+    {
+      // nothing is left of a file that refused a frame, and one without rotation takes
+      // the volume without rotation as before
+      QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, t.format));
+      QVERIFY2(existingFiles(out.data()).isEmpty(), c.name);
+      CMedIOHeader* header = NULL;
+      QVERIFY(CMedIOData::mainHeaderFromVolume(aligned, t.format, 1, header) && header != NULL);
+      QScopedPointer<CMedIOHeader> mainHeader(header);
+      out->setObliqueHandling(CMedIOData::FailOnOblique);
+      QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
+      QVERIFY(out->writeVolume(frames[0], 1) == false);
+      QVERIFY(out->errorStatus() != CMedIOData::MERR_Ok);
+      QVERIFY(out->writeVolume(aligned, 1));
+      QCOMPARE(out->errorStatus(), CMedIOData::MERR_Ok);
+      QVERIFY(out->wasResampled() == false);
+      out->close();
+      QScopedPointer<CMedIOData> in(openFile(name));
+      QVERIFY(in.isNull() == false);
+      QCOMPARE(in->frameNumbers().size(), 1);
+      CMedIOVolume w;
+      QVERIFY(in->readVolume(w, in->frameNumbers().first()) && w.reorient("LPI"));
+      compareAffine(w, AlignedAffine, t.format);
+      for(int i = 0; i < 24; i++)
+        QCOMPARE(w.value(i), double(i + 1));
+      continue;
+    }
+    QVERIFY2(resampled == resamples, c.name);
+
+    // the frames expected: as they are, or resampled (the values of
+    // CMedIOVolume::resampleToPatientAxes() are tested in testMedIOVolume)
+    CMedIOVolume expected = frames[0];
+    if(resamples)
+      QVERIFY(expected.resampleToPatientAxes(c.interpolation));
 
     QScopedPointer<CMedIOData> in(openFile(name));
-    QVERIFY(in.isNull() == false);
-    QCOMPARE(in->frameNumbers().size(), 1);
-    CMedIOVolume w;
-    QVERIFY(in->readVolume(w, in->frameNumbers().first()) && w.reorient("LPI"));
-    // (Philips files store no position within the planes)
-    if(t.format != CMedIOData::Philips)
-      QVERIFY(w.hasSameGeometry(aligned));
-    for(int i = 0; i < 24; i++)
-      QCOMPARE(w.value(i), double(i + 1));
-    in.reset();
+    QVERIFY2(in.isNull() == false, c.name);
+    QCOMPARE(in->dataFormat(), t.format);
+    QCOMPARE(in->frameNumbers().size(), 2);
+    for(int f = 0; f < 2; f++)
+    {
+      CMedIOVolume w;
+      QVERIFY(in->readVolume(w, in->frameNumbers().at(f)));
+      QVERIFY(in->wasResampled() == false);
+      QCOMPARE(w.hasObliqueAxes(), keeps);
+      if(keeps)
+      {
+        // every voxel at its position, in whatever order the file stores the voxels
+        compareObliquePositions(w);
+        if(QTest::currentTestFailed())
+          return;
+      }
+      QVERIFY(w.reorient("LPI"));
+      QCOMPARE(w.voxelCount(), expected.voxelCount());
+      QCOMPARE(w.dimension(0), resamples ? 5 : 4);
+      QCOMPARE(w.dimension(1), resamples ? 5 : 3);
+      QCOMPARE(w.dimension(2), 2);
+      compareAffine(w, affine, t.format);
+      if(QTest::currentTestFailed())
+        QFAIL(c.name);
+      for(qint64 i = 0; i < w.voxelCount(); i++)
+        QVERIFY2(std::fabs(w.value(i) - expected.value(i)) < 1e-4, c.name);
+      QCOMPARE(w.frameStart(), 10.0 + 20.0 * f);
+      QCOMPARE(w.frameDuration(), 20.0);
+    }
+  }
 
-    // resampled onto the patient axes (CMedIOVolume::resampleToPatientAxes()) the volume
-    // is written, with the values and positions of the resampled volume
-    CMedIOVolume resampled = frames[0];
-    QVERIFY(resampled.resampleToPatientAxes() && resampled.hasObliqueAxes() == false);
-    const QString resampledName = m_tmp.filePath(QString("oblique-resampled-%1%2").arg(t.name, t.suffix));
-    QVERIFY(CMedIOData::mainHeaderFromVolume(resampled, t.format, 1, header) && header != NULL);
-    mainHeader.reset(header);
-    out.reset(CMedIODataFactory::createForWriting(resampledName, t.format));
-    QVERIFY(out.isNull() == false);
-    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader) && out->writeVolume(resampled, 1));
-    out->close();
-    in.reset(openFile(resampledName));
-    QVERIFY(in.isNull() == false);
-    QVERIFY(in->readVolume(w, in->frameNumbers().value(0, -1)) && w.reorient("LPI"));
-    QCOMPARE(w.voxelCount(), resampled.voxelCount());
-    if(t.format != CMedIOData::Philips)
-      QVERIFY(w.hasSameGeometry(resampled));
-    for(qint64 i = 0; i < w.voxelCount(); i++)
-      QVERIFY(std::fabs(w.value(i) - resampled.value(i)) <= 1e-6 * 24.0);
+  if(stored == false)
     return;
-  }
 
-  // a file with both frames, its main header made from the volume
-  QVERIFY(CMedIOData::mainHeaderFromVolume(frames[0], t.format, 2, header) && header != NULL);
-  {
-    QScopedPointer<CMedIOHeader> mainHeader(header);
-    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, t.format));
-    QVERIFY(out.isNull() == false);
-    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
-    QVERIFY(out->writeVolume(frames[0], 1));
-    QVERIFY(out->writeVolume(frames[1], 2));
-    out->close();
-    QCOMPARE(out->errorStatus(), CMedIOData::MERR_Ok);
-  }
-
-  QScopedPointer<CMedIOData> in(openFile(name));
-  QVERIFY(in.isNull() == false);
-  QCOMPARE(in->dataFormat(), t.format);
-  QCOMPARE(in->frameNumbers().size(), 2);
-  for(int f = 0; f < 2; f++)
-  {
-    CMedIOVolume w;
-    QVERIFY(in->readVolume(w, in->frameNumbers().at(f)));
-    compareObliquePositions(w);
-    if(QTest::currentTestFailed())
-      return;
-    QCOMPARE(w.frameStart(), 10.0 + 20.0 * f);
-    QCOMPARE(w.frameDuration(), 20.0);
-
-    // in the voxel order of the volume written: its affine
-    QVERIFY(w.reorient("LPI"));
-    for(int i = 0; i < 3; i++)
-      for(int j = 0; j < 4; j++)
-        QVERIFY2(std::fabs(w.affine(i, j) - ObliqueAffine[i][j]) < 1e-5, qPrintable(QString("affine[%1][%2]").arg(i).arg(j)));
-  }
-
-  // converted into every format: kept by those that store the axes, refused by the
-  // others without leaving a file behind
+  // a file of the format with the oblique frames, converted into every format: kept by
+  // those that store the axes, resampled for the others (the main header of the source
+  // in their representation describes the resampled frames)
+  const QString name = m_tmp.filePath(QString("oblique-%1-default%2").arg(t.name, t.suffix));
   for(unsigned k = 0; k < sizeof(Targets) / sizeof(Targets[0]); k++)
   {
     const Target& next = Targets[k];
@@ -830,32 +926,56 @@ void TestConversions::obliqueVolumes()
     const bool keeps = (next.format == CMedIOData::NIFTI || next.format == CMedIOData::HDF5);
     const QString converted = m_tmp.filePath(QString("oblique-%1-to-%2%3").arg(t.name, next.name, next.suffix));
     QString error;
-    QCOMPARE(convert(name, converted, next.format, &error), keeps);
-    if(keeps)
+    QVERIFY2(convert(name, converted, next.format, &error), qPrintable(QString(next.name) + ": " + error));
+    QScopedPointer<CMedIOData> result(openFile(converted));
+    QVERIFY(result.isNull() == false);
+    QCOMPARE(result->frameNumbers().size(), 2);
+    for(int f = 0; f < 2; f++)
     {
-      QScopedPointer<CMedIOData> result(openFile(converted));
-      QVERIFY(result.isNull() == false);
-      QCOMPARE(result->frameNumbers().size(), 2);
-      for(int f = 0; f < 2; f++)
-      {
-        CMedIOVolume w;
-        QVERIFY(result->readVolume(w, result->frameNumbers().at(f)));
+      CMedIOVolume w;
+      QVERIFY(result->readVolume(w, result->frameNumbers().at(f)));
+      if(keeps)
         compareObliquePositions(w);
-        if(QTest::currentTestFailed())
-          return;
+      else
+      {
+        QVERIFY(w.hasObliqueAxes() == false && w.reorient("LPI"));
+        QCOMPARE(w.dimension(0), 5); QCOMPARE(w.dimension(1), 5); QCOMPARE(w.dimension(2), 2);
+        compareAffine(w, ResampledAffine, next.format);
       }
-    }
-    else
-    {
-      // (the converter of this test does not remove the files of a failed conversion)
-      QScopedPointer<CMedIOData> result(CMedIODataFactory::create(converted));
-      if(result.isNull() == false && result->open(QIODevice::ReadOnly))
-        QVERIFY2(result->frameNumbers().isEmpty(), qPrintable(QString("a frame was written into '%1'").arg(converted)));
+      if(QTest::currentTestFailed())
+        QFAIL(next.name);
     }
   }
 
-  // a file with other voxel axes does not take the volume: neither one without rotation
-  // nor one with another rotation
+  // read as volumes on the patient axes (ResampleAlways): resampled, with the attributes
+  // of the frames; the other settings read the frames as they are
+  {
+    QScopedPointer<CMedIOData> in(openFile(name));
+    QVERIFY(in.isNull() == false);
+    CMedIOVolume w, expected = frames[0];
+    QVERIFY(in->readVolume(w, 1) && w.hasObliqueAxes() && in->wasResampled() == false);
+    in->setObliqueHandling(CMedIOData::ResampleAlways);
+    in->setResampleInterpolation(CMedIOVolume::NearestNeighbor);
+    QVERIFY(in->readVolume(w, 2) && in->wasResampled());
+    QVERIFY(w.hasObliqueAxes() == false && w.reorient("LPI"));
+    QVERIFY(expected.resampleToPatientAxes(CMedIOVolume::NearestNeighbor));
+    compareAffine(w, ResampledAffine, t.format);
+    QCOMPARE(w.voxelCount(), expected.voxelCount());
+    for(qint64 i = 0; i < w.voxelCount(); i++)
+      QVERIFY(std::fabs(w.value(i) - expected.value(i)) < 1e-4);
+    QCOMPARE(w.frameStart(), 30.0);
+
+    // with a tolerance above the deviation: the voxels of the file on the closest axes
+    in->setObliqueTolerance(2.0);
+    QVERIFY(in->readVolume(w, 1) && in->wasResampled() == false);
+    QVERIFY(w.hasObliqueAxes() == false && w.reorient("LPI"));
+    compareAffine(w, CenteredAffine, t.format);
+    for(int i = 0; i < 24; i++)
+      QVERIFY(std::fabs(w.value(i) - (i + 1)) < 1e-5);
+  }
+
+  // a NIfTI file with other voxel axes does not take the volume: neither one without
+  // rotation nor one with another rotation
   if(t.format == CMedIOData::NIFTI)
   {
     const double other[3][4] = { { 1.2, -2.0, 0.0, -3.0 }, { 1.6, 1.5, 0.0, -2.5 }, { 0.0, 0.0, -3.0, 10.0 } };
@@ -863,6 +983,7 @@ void TestConversions::obliqueVolumes()
     for(int k = 0; k < 2; k++)
     {
       const QString otherName = m_tmp.filePath(QString("oblique-other-axes-%1.nii").arg(k));
+      CMedIOHeader* header = NULL;
       QVERIFY(CMedIOData::mainHeaderFromVolume(sources[k], t.format, 1, header) && header != NULL);
       QScopedPointer<CMedIOHeader> mainHeader(header);
       QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(otherName, t.format));
@@ -877,74 +998,223 @@ void TestConversions::obliqueVolumes()
   }
 }
 
-// The matrix of an oblique NIfTI file with its header: written into NIfTI and HDF5 files
-// it keeps the positions of its voxels, the files of the other formats do not take it.
+// An oblique NIfTI or HDF5 file read with readMatrix() and readMainHeader(): in the
+// representation of the formats without rotation the frames are on the patient axes (as
+// the settings of the file say), with headers describing them; written with
+// writeMatrix(), the matrix of the file itself is brought onto the patient axes by the
+// file written.
 void TestConversions::obliqueMatrices_data()
 {
-  obliqueVolumes_data();
+  QTest::addColumn<int>("source");
+  QTest::addColumn<int>("target");
+
+  for(int source = 1; source <= 4; source += 3)
+    for(int target = 0; target < 5; target++)
+      QTest::newRow(qPrintable(QString("%1 -> %2").arg(Targets[source].name, Targets[target].name))) << source << target;
 }
 
 void TestConversions::obliqueMatrices()
 {
+  QFETCH(int, source);
   QFETCH(int, target);
-  QFETCH(bool, stored);
+  const Target& s = Targets[source];
   const Target& t = Targets[target];
-  if(t.format == CMedIOData::HDF5 && CHDF5File::hasSupport() == false)
+  if((s.format == CMedIOData::HDF5 || t.format == CMedIOData::HDF5) && CHDF5File::hasSupport() == false)
     QSKIP("no HDF5 support");
+  const bool stored = (t.format == CMedIOData::NIFTI || t.format == CMedIOData::HDF5);
 
-  // the source: a NIfTI file of the oblique volume
-  const CMedIOVolume volume = testVolume(ObliqueAffine);
-  const QString sourceName = m_tmp.filePath(QString("oblique-matrix-source-%1.nii").arg(t.name));
-  CMedIOHeader* header = NULL;
+  // the source: a file of the oblique volume
+  const CMedIOVolume frames[2] = { testVolume(ObliqueAffine, 10.0), testVolume(ObliqueAffine, 30.0) };
+  const QString sourceName = m_tmp.filePath(QString("oblique-matrix-source-%1-%2%3").arg(s.name, t.name, s.suffix));
+  bool resampled = true;
+  QVERIFY(writeFrames(sourceName, s.format, frames, CMedIOData::ResampleIfNeeded, CMedIOVolume::Trilinear, 0.1, &resampled));
+  QVERIFY(resampled == false);
+  CMedIOVolume expected = frames[0];
+  QVERIFY(expected.resampleToPatientAxes());
+
+  struct Case { const char* name; CMedIOData::ObliqueHandling handling; };
+  const Case cases[] = { { "default", CMedIOData::ResampleIfNeeded }, { "always", CMedIOData::ResampleAlways },
+                         { "closest", CMedIOData::ClosestAxes }, { "fail", CMedIOData::FailOnOblique } };
+  for(unsigned n = 0; n < sizeof(cases) / sizeof(cases[0]); n++)
   {
-    QVERIFY(CMedIOData::mainHeaderFromVolume(volume, CMedIOData::NIFTI, 1, header) && header != NULL);
+    const Case& c = cases[n];
+    QScopedPointer<CMedIOData> in(openFile(sourceName));
+    QVERIFY(in.isNull() == false);
+    in->setObliqueHandling(c.handling);
+    const bool resamples = (c.handling == CMedIOData::ResampleAlways) || (c.handling == CMedIOData::ResampleIfNeeded && stored == false);
+    const bool fails = (c.handling == CMedIOData::FailOnOblique && stored == false);
+
+    // the main header and the matrices in the representation of the target
+    CMedIOHeader* header = NULL;
+    QCOMPARE(in->readMainHeader(header, t.format) && header != NULL, fails == false);
     QScopedPointer<CMedIOHeader> mainHeader(header);
-    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(sourceName, CMedIOData::NIFTI));
-    QVERIFY(out.isNull() == false);
-    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader) && out->writeVolume(volume, 1));
-    out->close();
-  }
-  QScopedPointer<CMedIOData> in(openFile(sourceName));
-  QVERIFY(in.isNull() == false);
+    QCOMPARE(in->wasResampled(), resamples);
+    QByteArray* data = NULL;
+    CMedIOHeader* subHeader = NULL;
+    QCOMPARE(in->readMatrix(data, subHeader, t.format, short(2)) && data != NULL && subHeader != NULL, fails == false);
+    QScopedPointer<QByteArray> matrix(data);
+    QScopedPointer<CMedIOHeader> matrixHeader(subHeader);
+    QCOMPARE(in->wasResampled(), resamples);
+    if(fails)
+    {
+      QVERIFY(in->errorStatus() != CMedIOData::MERR_Ok);
+      continue;
+    }
 
-  // its matrix and header in its own format
-  QByteArray* data = NULL;
-  CMedIOHeader* subHeader = NULL;
-  QVERIFY(in->readMatrix(data, subHeader, short(1)) && data != NULL && subHeader != NULL);
-  QScopedPointer<QByteArray> matrix(data);
-  QScopedPointer<CMedIOHeader> matrixHeader(subHeader);
+    // the ECAT7 representation: dimensions and voxel sizes (cm) of the frame returned
+    if(t.format == CMedIOData::ECAT)
+    {
+      const CECAT7SubHeaderImage* ecat = dynamic_cast<const CECAT7SubHeaderImage*>(matrixHeader.data());
+      QVERIFY(ecat != NULL);
+      QCOMPARE(int(ecat->x_Dimension()), resamples ? 5 : 4);
+      QCOMPARE(int(ecat->y_Dimension()), resamples ? 5 : 3);
+      QCOMPARE(int(ecat->z_Dimension()), 2);
+      QVERIFY(std::fabs(ecat->x_Pixel_Size() - 0.2) < 1e-6);
+      QVERIFY(std::fabs(ecat->y_Pixel_Size() - 0.25) < 1e-6);
+      // the center of the planes: (-2.1, 1.3) mm resampled, and for the closest axes
+      // x = -3 + 1.5 x 2, y = -2.5 + 1 x 2.5 (voxel (0, 0, 0) keeps its position)
+      QVERIFY(std::fabs(ecat->x_Offset() - (resamples ? -0.21 : 0.0)) < 1e-5);
+      QVERIFY(std::fabs(ecat->y_Offset() - (resamples ? 0.13 : 0.0)) < 1e-5);
+      const CECAT7MainHeader* ecatMain = dynamic_cast<const CECAT7MainHeader*>(mainHeader.data());
+      QVERIFY(ecatMain != NULL);
+      QCOMPARE(int(ecatMain->num_Planes()), 2);
+      QCOMPARE(int(ecatMain->num_Frames()), 2);
+      QCOMPARE(matrix->size(), (resamples ? 50 : 24) * int(sizeof(float)));
+    }
 
-  // the main header of the target: the one of the source for the formats storing the
-  // axes, one without the rotation for the others
-  header = NULL;
-  if(stored)
-    QVERIFY(in->readMainHeader(header, t.format) && header != NULL);
-  else
-    QVERIFY(CMedIOData::mainHeaderFromVolume(testVolume(AlignedAffine), t.format, 1, header) && header != NULL);
-  QScopedPointer<CMedIOHeader> mainHeader(header);
-
-  const QString name = m_tmp.filePath(QString("oblique-matrix-%1%2").arg(t.name, t.suffix));
-  QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, t.format));
-  QVERIFY(out.isNull() == false);
-  QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
-  QCOMPARE(out->writeMatrix(*matrix, *matrixHeader, short(1)), stored);
-  QCOMPARE(out->errorStatus() == CMedIOData::MERR_Ok, stored);
-  out->close();
-
-  if(stored)
-  {
+    // written into a file of the target with writeMatrix(): the frames of the source, on
+    // the patient axes where the representation has no rotation
+    const QString name = m_tmp.filePath(QString("oblique-matrix-%1-%2-%3%4").arg(s.name, t.name, c.name, t.suffix));
+    {
+      QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, t.format));
+      QVERIFY(out.isNull() == false);
+      QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
+      for(short f = 1; f <= 2; f++)
+      {
+        QByteArray* frameData = NULL;
+        CMedIOHeader* frameHeader = NULL;
+        QVERIFY(in->readMatrix(frameData, frameHeader, t.format, f) && frameData != NULL && frameHeader != NULL);
+        const bool written = out->writeMatrix(*frameData, *frameHeader, f, mainHeader.data());
+        delete frameData;
+        delete frameHeader;
+        QVERIFY2(written, c.name);
+        QVERIFY(out->wasResampled() == false);   // the matrix was resampled when it was read
+      }
+      out->close();
+    }
     QScopedPointer<CMedIOData> written(openFile(name));
     QVERIFY(written.isNull() == false);
-    CMedIOVolume w;
-    QVERIFY(written->readVolume(w, written->frameNumbers().value(0, -1)));
-    compareObliquePositions(w);
+    QCOMPARE(written->frameNumbers().size(), 2);
+    for(int f = 0; f < 2; f++)
+    {
+      CMedIOVolume w;
+      QVERIFY(written->readVolume(w, written->frameNumbers().at(f)));
+      if(resamples)
+      {
+        QVERIFY(w.hasObliqueAxes() == false && w.reorient("LPI"));
+        compareAffine(w, ResampledAffine, t.format);
+        QCOMPARE(w.voxelCount(), expected.voxelCount());
+        for(qint64 i = 0; i < w.voxelCount(); i++)
+          QVERIFY2(std::fabs(w.value(i) - expected.value(i)) < 1e-4, c.name);
+      }
+      else if(stored)
+        compareObliquePositions(w);
+      else
+      {
+        // the closest axes: the voxels of the file at other positions
+        QVERIFY(w.hasObliqueAxes() == false && w.reorient("LPI"));
+        compareAffine(w, AlignedAffine, t.format);
+        for(int i = 0; i < 24; i++)
+          QVERIFY(std::fabs(w.value(i) - (i + 1)) < 1e-5);
+      }
+      if(QTest::currentTestFailed())
+        QFAIL(c.name);
+      QVERIFY(std::fabs(w.frameStart() - (10.0 + 20.0 * f)) < 1e-3);
+    }
   }
+
+  // the matrix of the file in its own format (with its rotation), written into a file of
+  // the target: the file written brings it onto the patient axes
+  QScopedPointer<CMedIOData> in(openFile(sourceName));
+  QVERIFY(in.isNull() == false);
+  CMedIOHeader* header = NULL;
+  QVERIFY(in->readMainHeader(header, t.format) && header != NULL);
+  QScopedPointer<CMedIOHeader> mainHeader(header);
+  CMedIOHeader* ownMain = NULL;
+  QVERIFY(in->readMainHeader(ownMain) && ownMain != NULL);
+  QScopedPointer<CMedIOHeader> ownMainHeader(ownMain);
+  const QString name = m_tmp.filePath(QString("oblique-own-matrix-%1-%2%3").arg(s.name, t.name, t.suffix));
+  QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, t.format));
+  QVERIFY(out.isNull() == false && out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
+  for(short f = 1; f <= 2; f++)
+  {
+    QByteArray* data = NULL;
+    CMedIOHeader* subHeader = NULL;
+    QVERIFY(in->readMatrix(data, subHeader, f) && data != NULL && subHeader != NULL);
+    QVERIFY(in->wasResampled() == false);
+    const bool written = out->writeMatrix(*data, *subHeader, f, ownMainHeader.data());
+    delete data;
+    delete subHeader;
+    QVERIFY(written);
+    QCOMPARE(out->wasResampled(), stored == false);
+  }
+  out->close();
+  QScopedPointer<CMedIOData> written(openFile(name));
+  QVERIFY(written.isNull() == false);
+  CMedIOVolume w;
+  QVERIFY(written->readVolume(w, written->frameNumbers().value(1, -1)));
+  if(stored)
+    compareObliquePositions(w);
   else
   {
-    QScopedPointer<CMedIOData> written(CMedIODataFactory::create(name));
-    if(written.isNull() == false && written->open(QIODevice::ReadOnly))
-      QVERIFY(written->frameNumbers().isEmpty());
+    QVERIFY(w.hasObliqueAxes() == false && w.reorient("LPI"));
+    compareAffine(w, ResampledAffine, t.format);
+    for(qint64 i = 0; i < w.voxelCount(); i++)
+      QVERIFY(std::fabs(w.value(i) - expected.value(i)) < 1e-4);
   }
+}
+
+// the settings new files start with, also used by mainHeaderFromVolume() without settings
+void TestConversions::obliqueDefaults()
+{
+  QCOMPARE(CMedIOData::defaultObliqueHandling(), CMedIOData::ResampleIfNeeded);
+  QCOMPARE(CMedIOData::defaultResampleInterpolation(), CMedIOVolume::Trilinear);
+  QCOMPARE(CMedIOData::defaultObliqueTolerance(), 0.1);
+
+  CMedIOData::setDefaultObliqueHandling(CMedIOData::FailOnOblique);
+  CMedIOData::setDefaultResampleInterpolation(CMedIOVolume::NearestNeighbor);
+  CMedIOData::setDefaultObliqueTolerance(0.5);
+  CMedIOData::setDefaultObliqueTolerance(-2.0);   // ignored
+  QScopedPointer<CMedIOData> file(CMedIODataFactory::createForWriting(m_tmp.filePath("defaults.v"), CMedIOData::ECAT));
+  const CMedIOData::ObliqueHandling handling = file.isNull() ? CMedIOData::ResampleIfNeeded : file->obliqueHandling();
+  const CMedIOVolume::Interpolation interpolation = file.isNull() ? CMedIOVolume::Trilinear : file->resampleInterpolation();
+  const double tolerance = file.isNull() ? 0.0 : file->obliqueTolerance();
+  const double defaultTolerance = CMedIOData::defaultObliqueTolerance();
+  CMedIOHeader* header = NULL;
+  const bool refused = (CMedIOData::mainHeaderFromVolume(testVolume(ObliqueAffine), CMedIOData::ECAT, 1, header) == false);
+  delete header;
+
+  // (restored before anything is verified: the other tests use the defaults)
+  CMedIOData::setDefaultObliqueHandling(CMedIOData::ResampleIfNeeded);
+  CMedIOData::setDefaultResampleInterpolation(CMedIOVolume::Trilinear);
+  CMedIOData::setDefaultObliqueTolerance(0.1);
+
+  QCOMPARE(handling, CMedIOData::FailOnOblique);
+  QCOMPARE(interpolation, CMedIOVolume::NearestNeighbor);
+  QCOMPARE(tolerance, 0.5);
+  QCOMPARE(defaultTolerance, 0.5);
+  QVERIFY(refused);
+
+  // with the defaults: the header of the resampled volume (5 x 5 x 2 voxels)
+  QVERIFY(CMedIOData::mainHeaderFromVolume(testVolume(ObliqueAffine), CMedIOData::ECAT, 1, header) && header != NULL);
+  QVERIFY(dynamic_cast<const CECAT7MainHeader*>(header) != NULL);
+  QCOMPARE(int(static_cast<const CECAT7MainHeader*>(header)->num_Planes()), 2);
+  delete header;
+  header = NULL;
+  // an invalid tolerance is refused
+  QVERIFY(CMedIOData::mainHeaderFromVolume(testVolume(ObliqueAffine), CMedIOData::ECAT, 1, header, CMedIOData::ResampleIfNeeded,
+                                           CMedIOVolume::Trilinear, -1.0) == false);
+  QVERIFY(header == NULL);
 }
 
 // The NIfTI header of an oblique volume: sform and qform as the NIfTI-1 standard defines

@@ -323,30 +323,146 @@ def test_save_oblique_nibabel(tmp_path, suffix):
     assert_same_voxels(pmedio.load(path), image)
 
 
+# The oblique image resampled onto the patient axes, by hand: the centers of its voxels
+# lie in x = -6..1.8 (4 steps of 2 mm), y = -2.5..5.1 (4 steps of 2.5 mm) and z = 7..10,
+# which gives 5 x 5 x 2 voxels around the same center (-2.1, 1.3, 8.5). Its axes are 1.05
+# voxels off the patient axes (the corner 1.5 and 1 voxels from the center is moved by
+# 0.4 x 1.5 + 1.5 x 1 = 2.1 mm along x); taken as the patient axes without resampling,
+# the image keeps its center. The closest axes of the formats without rotation keep the
+# position of voxel (0, 0, 0) instead.
+RESAMPLED_AFFINE = np.array([[2.0, 0.0, 0.0, -6.1], [0.0, 2.5, 0.0, -3.7], [0.0, 0.0, -3.0, 10.0]])
+CENTERED_AFFINE = np.array([[2.0, 0.0, 0.0, -5.1], [0.0, 2.5, 0.0, -1.2], [0.0, 0.0, -3.0, 10.0]])
+CLOSEST_AFFINE = np.array([[2.0, 0.0, 0.0, -3.0], [0.0, 2.5, 0.0, -2.5], [0.0, 0.0, -3.0, 10.0]])
+
+
+def assert_affine(affine, expected, suffix):
+    # Philips files store no position within the planes
+    columns = slice(0, 3) if suffix in (".img", ".syn") else slice(0, 4)
+    assert np.allclose(affine[:, columns], expected[:, columns], atol=1e-4)
+    assert affine[2, 3] == pytest.approx(expected[2, 3], abs=1e-4)
+
+
 @pytest.mark.parametrize("suffix", [".v", ".img", ".syn", ".hv"])
 def test_save_oblique_without_rotation(tmp_path, suffix):
-    # ECAT7, Philips and Interfile files cannot store a rotation: nothing is written
+    # ECAT7, Philips and Interfile files cannot store a rotation: the image is resampled
     image = oblique_image()
+    assert image.volume(0).oblique_deviation == pytest.approx(1.05)
+
     path = tmp_path / ("oblique" + suffix)
+    image.save(path)
+    back = pmedio.load(path, orientation="LPI")
+    assert not back.oblique and back.shape == (5, 5, 2, 2)
+    assert_affine(back.affine, RESAMPLED_AFFINE, suffix)
+    for frame in range(2):
+        assert np.allclose(back.data[..., frame], reference_resample(image.data[..., frame], OBLIQUE_AFFINE, "linear")[0],
+                           atol=1e-4)
+    assert back.frame_start == pytest.approx(FRAME_START[:2], abs=1e-3)
+
+    # the closest voxels instead of the linear interpolation
+    image.save(path, overwrite=True, interpolation="nearest")
+    back = pmedio.load(path, orientation="LPI")
+    assert np.allclose(back.data[..., 1], reference_resample(image.data[..., 1], OBLIQUE_AFFINE, "nearest")[0], atol=1e-4)
+
+    # within the tolerance: the voxels of the image on the closest axes, around its center
+    image.save(path, overwrite=True, oblique_tolerance=1.1)
+    back = pmedio.load(path, orientation="LPI")
+    assert back.shape == image.shape and np.array_equal(back.data, image.data)
+    assert_affine(back.affine, CENTERED_AFFINE, suffix)
+    image.save(path, overwrite=True, oblique="error", oblique_tolerance=1.1)
+    assert np.array_equal(pmedio.load(path, orientation="LPI").data, image.data)
+
+    # the closest axes, as before libmedio resampled: the voxels at other positions
+    image.save(path, overwrite=True, oblique="closest")
+    back = pmedio.load(path, orientation="LPI")
+    assert np.array_equal(back.data, image.data)
+    assert_affine(back.affine, CLOSEST_AFFINE, suffix)
+
+    # switched off: nothing is written
+    for name in tmp_path.iterdir():
+        name.unlink()
     with pytest.raises(ValueError, match="oblique"):
-        image.save(path)
+        image.save(path, oblique="error")
+    assert list(tmp_path.iterdir()) == []
+    with pytest.raises(ValueError, match="invalid handling"):
+        image.save(path, oblique="never")
+    with pytest.raises(ValueError, match="invalid interpolation"):
+        image.save(path, interpolation="cubic")
+    with pytest.raises(ValueError, match="tolerance"):
+        image.save(path, oblique_tolerance=-1.0)
     assert list(tmp_path.iterdir()) == []
 
-    # neither into a file made like one without rotation
-    aligned = oblique_image(affine=np.array([[2.0, 0.0, 0.0, -3.0], [0.0, 2.5, 0.0, -2.5], [0.0, 0.0, -3.0, 10.0]]))
-    template = tmp_path / ("aligned" + suffix)
-    aligned.save(template)
-    files = sorted(tmp_path.iterdir())
-    with pmedio.open(template) as like, pytest.raises(ValueError, match="oblique"):
-        image.save(path, like=like)
-    assert sorted(tmp_path.iterdir()) == files
-
-    # and a NIfTI file with other axes does not take it either
+    # a NIfTI file with other axes does not take the image
+    aligned = oblique_image(affine=CLOSEST_AFFINE)
     nifti = tmp_path / "aligned.nii"
     aligned.save(nifti)
     with pmedio.open(nifti) as like, pytest.raises(RuntimeError, match="unable to write frame"):
         image.save(tmp_path / "other.nii", like=like)
     assert not (tmp_path / "other.nii").exists()
+
+
+def test_file_oblique_settings(tmp_path):
+    image = oblique_image()
+    path = tmp_path / "oblique.nii"
+    image.save(path)
+
+    # the defaults, and the settings of a file read
+    with pmedio.open(path) as f:
+        assert (f.oblique, f.interpolation, f.oblique_tolerance, f.resampled) == ("resample", "linear", 0.1, False)
+        volume = f.read_volume(1)
+        assert volume.oblique and not f.resampled and volume.shape == OBLIQUE_SHAPE
+
+        f.oblique = "always"
+        f.interpolation = "nearest"
+        volume = f.read_volume(2)
+        assert f.resampled and not volume.oblique and volume.shape == (5, 5, 2)
+        volume.reorient("LPI")
+        assert np.allclose(volume.affine, RESAMPLED_AFFINE, atol=1e-5)
+        assert np.allclose(volume.values(), reference_resample(image.data[..., 1], OBLIQUE_AFFINE, "nearest")[0], atol=1e-4)
+
+        f.oblique_tolerance = 2.0
+        assert f.oblique_tolerance == 2.0
+        volume = f.read_volume(1)
+        assert not f.resampled and not volume.oblique and volume.shape == OBLIQUE_SHAPE
+        volume.reorient("LPI")
+        assert np.allclose(volume.affine, CENTERED_AFFINE, atol=1e-5)
+
+        with pytest.raises(ValueError, match="invalid handling"):
+            f.oblique = "never"
+        with pytest.raises(ValueError, match="invalid interpolation"):
+            f.interpolation = "cubic"
+        with pytest.raises(ValueError, match="tolerance"):
+            f.oblique_tolerance = -0.5
+        assert (f.oblique, f.interpolation, f.oblique_tolerance) == ("always", "nearest", 2.0)
+
+    # as arguments of open() and load()
+    with pmedio.open(path, oblique="always", interpolation="nearest", oblique_tolerance=0.0) as f:
+        assert (f.oblique, f.interpolation, f.oblique_tolerance) == ("always", "nearest", 0.0)
+    loaded = pmedio.load(path)
+    assert loaded.oblique and loaded.shape == image.shape
+    aligned = pmedio.load(path, oblique="always", orientation="LPI")
+    assert not aligned.oblique and aligned.shape == (5, 5, 2, 2)
+    assert np.allclose(aligned.affine, RESAMPLED_AFFINE, atol=1e-5)
+    for frame in range(2):
+        assert np.allclose(aligned.data[..., frame], reference_resample(image.data[..., frame], OBLIQUE_AFFINE, "linear")[0],
+                           atol=1e-4)
+    assert np.array_equal(pmedio.load(path, oblique="always", oblique_tolerance=1.1, orientation="LPI").data, image.data)
+
+    # a file created: the volumes written are resampled, and the file tells it
+    with pmedio.create(tmp_path / "out.v", frames=2, interpolation="nearest") as out:
+        assert (out.oblique, out.interpolation) == ("resample", "nearest")
+        out.write_volume(image.volume(0), 1)
+        assert out.resampled
+        out.write_volume(image.volume(1), 2)
+    back = pmedio.load(tmp_path / "out.v", orientation="LPI")
+    assert back.shape == (5, 5, 2, 2)
+    assert np.allclose(back.data[..., 0], reference_resample(image.data[..., 0], OBLIQUE_AFFINE, "nearest")[0], atol=1e-4)
+
+    # NIfTI keeps the affine, unless everything is to be resampled
+    image.save(tmp_path / "always.nii", oblique="always")
+    assert not pmedio.load(tmp_path / "always.nii").oblique
+    with pmedio.create(tmp_path / "error.v", oblique="error") as out, pytest.raises(ValueError, match="oblique"):
+        out.write_volume(image.volume(0))
+    assert not (tmp_path / "error.v").exists()
 
 
 #=============================================================================================

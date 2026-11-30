@@ -129,12 +129,36 @@ void setVolumeGeometry(CMedIOFrame& frame);
 //! ECAT7 representation of a volume without headers (CMedIOData::writeVolume())
 bool frameFromVolume(const CMedIOVolume& volume, CMedIOFrame& frame);
 
-//! false (with an error message) for a volume with oblique voxel axes and a format
-//! that cannot store a rotation (ECAT7, Philips, Interfile as STIR writes it): such a
-//! volume is not written, as its voxels would get other positions (the ECAT7
-//! representation, which has voxel sizes and offsets only, describes it with its
-//! closest axes). NIfTI and HDF5 files store the affine of the volume.
-bool storableAxes(const CMedIOVolume& volume, CMedIOData::Format format);
+//! ECAT7 geometry (dimensions, voxel sizes, offsets, bed position) of a volume in the
+//! ECAT7 voxel order; for oblique axes that of its closest axes
+void setEcatGeometry(const CMedIOVolume& volume, CECAT7MainHeader& mainHeader, CECAT7SubHeaderImage& subHeader);
+
+//! how volumes with oblique voxel axes are brought onto the patient axes (the settings
+//! of a file, see CMedIOData::setObliqueHandling())
+struct ObliqueOptions
+{
+  ObliqueOptions();                            //!< the defaults of CMedIOData
+  explicit ObliqueOptions(const CMedIOData* file);
+
+  CMedIOData::ObliqueHandling handling;
+  CMedIOVolume::Interpolation interpolation;
+  double tolerance;
+};
+
+//! true if a volume has to be brought onto the patient axes for the format: it has
+//! oblique axes, and the format cannot store them (ECAT7, Philips, Interfile as STIR
+//! writes it) or everything is to be resampled (ResampleAlways)
+bool needsPatientAxes(const CMedIOVolume& volume, CMedIOData::Format format, const ObliqueOptions& options);
+
+//! bring a volume with oblique axes onto the patient axes: within the tolerance by
+//! giving it the closest axes, beyond it by resampling (resampled is set to true) or,
+//! with FailOnOblique, not at all (false with an error message). ClosestAxes leaves
+//! the volume as it is, with a warning.
+bool alignVolume(CMedIOVolume& volume, const ObliqueOptions& options, bool* resampled = NULL);
+
+//! alignVolume() of the volume of a frame if needsPatientAxes(), with the ECAT7 geometry
+//! of its headers
+bool alignFrame(CMedIOFrame& frame, CMedIOData::Format format, const ObliqueOptions& options, bool* resampled = NULL);
 
 //! CMedIOVolume data type of an ECAT7 data type and vice versa
 CMedIOVolume::DataType volumeType(CECATSubHeader::Data_Type type);
@@ -164,7 +188,7 @@ bool readFrame(CMedIOData* file, short frame, CMedIOFrame& f);
 bool frameFromMatrix(const QByteArray& data, const CMedIOHeader& header, const CMedIOHeader* mainHeader, CMedIOFrame& f);
 bool matrixFromFrame(const CMedIOFrame& f, CMedIOData::Format format, QByteArray& data, CMedIOHeader*& header);
 bool mainHeaderFromFrame(const CMedIOFrame& f, CMedIOData::Format format, CMedIOData* source, CMedIOHeader*& header);
-bool writeFrame(CMedIOData* file, short frame, const CMedIOFrame& f);
+bool writeFrame(CMedIOData* file, short frame, const CMedIOFrame& f, bool* resampled = NULL);
 
 //! matrices and main header in the format of the file itself
 bool readNativeMatrix(CMedIOData* file, short frame, QByteArray& data, CMedIOHeader*& header);

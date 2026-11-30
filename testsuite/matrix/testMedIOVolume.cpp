@@ -71,6 +71,7 @@ class TestMedIOVolume : public QObject
     void largeVolume();
     void sameGeometry();
     void obliqueAxes();
+    void obliqueDeviation();
     void resample();
     void resampleScaledValues();
     void resampleUnchanged();
@@ -293,6 +294,55 @@ void TestMedIOVolume::obliqueAxes()
   QVERIFY(makeVolume(rotated).hasObliqueAxes());
   QVERIFY(makeVolume(sheared).hasObliqueAxes());
   QVERIFY(CMedIOVolume().hasObliqueAxes() == false);
+}
+
+// How far oblique axes are off the patient axes, and the closest axes without resampling.
+//
+// The volume of resample() below (4 x 3 x 2 voxels of 5 x 5 x 2 mm): its voxel axes are
+// (4, 3, 0), (-3, 4, 0) and (0, 0, -2) mm, the closest patient axes (5, 0, 0), (0, 5, 0) and
+// (0, 0, -2). A corner is (1.5, 1, 0.5) voxels from the center; the axes differ by
+// (-1, 3, 0) and (-3, -1, 0), which moves it by up to 1.5 + 3 = 4.5 mm along x and
+// 4.5 + 1 = 5.5 mm along y, i.e. 1.1 voxels. The center (voxel (1.5, 1, 0.5): position
+// (3, 8.5, 9)) keeps its position on the closest axes: x = -4.5 + 5 i, y = 3.5 + 5 j,
+// z = 10 - 2 k.
+void TestMedIOVolume::obliqueDeviation()
+{
+  const double m[3][4] = { { 4, -3, 0, 0 }, { 3, 4, 0, 0 }, { 0, 0, -2, 10 } };
+  CMedIOVolume v = makeVolume(m);
+  QVERIFY(std::fabs(v.obliqueDeviation() - 1.1) < 1e-12);
+
+  const CMedIOVolume before(v);
+  QVERIFY(v.alignToPatientAxes());
+  QVERIFY(v.hasObliqueAxes() == false);
+  QCOMPARE(v.obliqueDeviation(), 0.0);
+  QCOMPARE(v.orientation(), QString("LPI"));
+  const double expected[3][4] = { { 5, 0, 0, -4.5 }, { 0, 5, 0, 3.5 }, { 0, 0, -2, 10 } };
+  for(int i=0; i < 3; i++)
+    for(int j=0; j < 4; j++)
+      QVERIFY2(std::fabs(v.affine(i, j) - expected[i][j]) < 1e-12, qPrintable(QString("affine[%1][%2]").arg(i).arg(j)));
+  // the voxel data is not touched
+  QCOMPARE(v.dataType(), CMedIOVolume::Int16);
+  QCOMPARE(v.data(), before.data());
+  for(int a=0; a < 3; a++)
+    QCOMPARE(v.dimension(a), before.dimension(a));
+
+  // no deviation without oblique axes, whatever the order and direction of the axes
+  const double aligned[3][4] = { { 0, -2.5, 0, 10 }, { 2, 0, 0, -20 }, { 0, 0, -3, -30 } };
+  CMedIOVolume a = makeVolume(aligned);
+  QCOMPARE(a.obliqueDeviation(), 0.0);
+  QVERIFY(a.alignToPatientAxes());
+  for(int i=0; i < 3; i++)
+    for(int j=0; j < 4; j++)
+      QCOMPARE(a.affine(i, j), aligned[i][j]);
+  QCOMPARE(CMedIOVolume().obliqueDeviation(), 0.0);
+
+  // a rotation by a small angle: the x axis (2, 0.02, 0), the y axis (-0.025, 2.5, 0) mm.
+  // The corner (1.5, 1) voxels from the center moves by 0.025 mm along x (and 0.0001 x 1.5
+  // from the length of the x axis, 2.0001 mm) and 0.02 x 1.5 mm along y: 0.0126 voxels
+  const double small[3][4] = { { 2, -0.025, 0, 0 }, { 0.02, 2.5, 0, 0 }, { 0, 0, 3, 0 } };
+  const CMedIOVolume slightly = makeVolume(small);
+  QVERIFY(slightly.hasObliqueAxes());
+  QVERIFY(std::fabs(slightly.obliqueDeviation() - 0.0126) < 1e-4);
 }
 
 // Resampling onto the patient axes, with values computed by hand.

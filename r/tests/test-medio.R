@@ -399,16 +399,11 @@ kept <- readMedio(out, orientation = "LPI")
 stopifnot(near(kept$affine, obliqueAffine, 1e-5), near(kept$data, obliqueData))
 unlink(out)
 
-for(extension in c(".v", ".img", ".hv")) {
-  out <- tempfile(fileext = extension)
-  fails(writeMedio(oblique, out), "oblique")
-  stopifnot(!file.exists(out))
-}
-
 resampled <- medioResample(oblique)
+resampledAffine <- rbind(c(2, 0, 0, -6.1), c(0, 2.5, 0, -3.7), c(0, 0, -3, 10))
 stopifnot(inherits(resampled, "medioImage"),
           identical(dim(resampled$data), c(5L, 5L, 2L, 2L)),
-          near(resampled$affine, rbind(c(2, 0, 0, -6.1), c(0, 2.5, 0, -3.7), c(0, 0, -3, 10))),
+          near(resampled$affine, resampledAffine),
           near(resampled$frame_start, c(0, 20)), near(resampled$frame_duration, c(20, 20)),
           identical(resampled$attributes, oblique$attributes),
           # voxel (2, 2, c) of frame f: the mean of the old voxels (1, 1, c) and (2, 1, c)
@@ -419,16 +414,48 @@ nearest <- medioResample(oblique, "nearest")
 stopifnot(all(nearest$data %in% c(0, obliqueData)), any(nearest$data > 0),
           identical(dim(nearest$data), c(5L, 5L, 2L, 2L)))
 
-# the formats without rotation take the resampled image
+# The formats without rotation: writeMedio() resamples the image. Its axes are 1.05 voxels
+# off the patient axes (the corner 1.5 and 1 voxels from the center is moved by
+# 0.4 * 1.5 + 1.5 * 1 = 2.1 mm along x); within a tolerance above that it keeps its
+# voxels and its center (x = -5.1 + 2 i, y = -1.2 + 2.5 j), and the closest axes keep
+# the position of voxel (0, 0, 0).
+centeredAffine <- rbind(c(2, 0, 0, -5.1), c(0, 2.5, 0, -1.2), c(0, 0, -3, 10))
+closestAffine <- rbind(c(2, 0, 0, -3), c(0, 2.5, 0, -2.5), c(0, 0, -3, 10))
 for(extension in c(".v", ".img", ".hv")) {
   out <- tempfile(fileext = extension)
-  writeMedio(resampled, out)
+  position <- extension != ".img"   # Philips files store no position within the planes
+  sameAffine <- function(a, b) if (position) near(a, b, 1e-5) else near(a[, 1:3], b[, 1:3], 1e-5)
+
+  writeMedio(oblique, out)
   back <- readMedio(out, orientation = "LPI")
-  stopifnot(near(back$data, resampled$data, 1e-5), near(back$attributes$PatientWeight, 72.5))
-  if (extension != ".img")   # Philips files store no position within the planes
-    stopifnot(near(back$affine, resampled$affine, 1e-5))
+  stopifnot(near(back$data, resampled$data, 1e-5), sameAffine(back$affine, resampledAffine),
+            near(back$attributes$PatientWeight, 72.5))
+  writeMedio(oblique, out, overwrite = TRUE, interpolation = "nearest")
+  stopifnot(near(readMedio(out, orientation = "LPI")$data, nearest$data, 1e-5))
+  writeMedio(oblique, out, overwrite = TRUE, tolerance = 1.1)
+  back <- readMedio(out, orientation = "LPI")
+  stopifnot(near(back$data, obliqueData), sameAffine(back$affine, centeredAffine))
+  writeMedio(oblique, out, overwrite = TRUE, oblique = "closest")
+  back <- readMedio(out, orientation = "LPI")
+  stopifnot(near(back$data, obliqueData), sameAffine(back$affine, closestAffine))
   unlink(c(out, sub("\\.hv$", ".v", out)))
+
+  fails(writeMedio(oblique, out, oblique = "error"), "oblique")
+  stopifnot(!file.exists(out))
 }
+
+# read on the patient axes
+out <- tempfile(fileext = ".nii")
+writeMedio(oblique, out)
+always <- readMedio(out, orientation = "LPI", oblique = "always")
+stopifnot(near(always$data, resampled$data, 1e-5), near(always$affine, resampledAffine, 1e-5),
+          near(readMedio(out, orientation = "LPI", oblique = "always", interpolation = "nearest")$data, nearest$data, 1e-5),
+          near(readMedio(out, orientation = "LPI", oblique = "always", tolerance = 1.1)$affine, centeredAffine, 1e-5),
+          near(readMedio(out, orientation = "LPI", oblique = "error")$affine, obliqueAffine, 1e-5))
+fails(readMedio(out, oblique = "never"), "should be one of")
+fails(readMedio(out, tolerance = -1), "number of voxels")
+fails(writeMedio(oblique, out, overwrite = TRUE, tolerance = NA), "number of voxels")
+unlink(out)
 
 # an image without oblique axes is not changed, and arrays are taken as images
 stopifnot(near(medioResample(image)$data, image$data), near(medioResample(image)$affine, image$affine),

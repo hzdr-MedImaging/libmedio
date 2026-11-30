@@ -29,10 +29,13 @@ writeMedio(image, "image.v", like = "source.v", overwrite = TRUE)  # main header
   behind if writing fails.
 - An image with oblique voxel axes (an affine with a rotation) keeps its
   affine in NIfTI and HDF5 files. ECAT7, Philips and Interfile files cannot
-  store a rotation: `writeMedio()` fails for them, and
-  `medioResample(image, interpolation = "linear")` (or `"nearest"`) returns
-  the image resampled onto axes parallel to the patient axes, which changes
-  the values and usually the dimensions.
+  store a rotation: `writeMedio()` resamples the image onto axes parallel to
+  the patient axes for them, which changes the values and usually the
+  dimensions (`oblique = "resample"`, `"always"`, `"closest"` or `"error"`,
+  `interpolation = "linear"` or `"nearest"`, and `tolerance`, the deviation
+  in voxels up to which the closest axes are taken without interpolation).
+  `readMedio(..., oblique = "always")` reads an image that way, and
+  `medioResample(image)` resamples one in memory.
 
 `readEcat()` and `writeEcat()` are the older interface for ECAT files only,
 kept for existing scripts:
