@@ -146,7 +146,7 @@ because librtdebug or COREG were not available).
 - **Do not hand-edit generated files:** the expected values `testsuite/data/**/<file>.json`
   are generated with `testsuite/data/tools/make_expected.py` (except those marked
   `"generator": "manual"`), the NIfTI fixtures in `testsuite/nifti/data/` with
-  `generate_fixtures.py`, the HDF5 fixtures and `expected.json` in `testsuite/hdf5/data/`
+  `generate_fixtures.py`, the HDF5 fixtures and `expected.json` in `testsuite/hdf5/data/`,
   `testsuite/hdf5/data/itk/` and `testsuite/hdf5/data/minc/` with their `generate_fixtures.py`, `testsuite/attributes/data/dicom_dictionary.json` with
   `generate_dictionary.py`. Change the script or the data and regenerate.
 - **Expected values come from independent implementations** (nibabel, numpy,
