@@ -194,7 +194,7 @@ CMedIOData::Format targetFormat(const QString& fileName, SEXP format)
     result = CMedIODataFactory::formatOfFileName(fileName);
     if(result == CMedIOData::Unknown)
       fail("unknown file format of '" + fileName + "' (.v: ECAT7, .nii/.nii.gz/.hdr: NIfTI, "
-           ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5); give the format explicitly");
+           ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give the format explicitly");
   }
 
   if(result != CMedIOData::ECAT && result != CMedIOData::NIFTI && result != CMedIOData::Philips &&
@@ -319,15 +319,15 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
   if(newFile == nullptr)
     fail(QString("files of format '%1' cannot be written").arg(CMedIODataFactory::formatName(target)));
 
-  // the layout of an HDF5 file: "medio" (the default) or "itk"
+  // the layout of an HDF5 file: "medio" (the default), "itk" or "minc"
   if(Rf_isNull(layout) == false) {
     const QString layoutName = stringOf(layout).toLower();
-    if(layoutName != "medio" && layoutName != "itk")
-      fail("unknown layout '" + stringOf(layout) + "' (\"medio\" or \"itk\")");
+    if(layoutName != "medio" && layoutName != "itk" && layoutName != "minc")
+      fail("unknown layout '" + stringOf(layout) + "' (\"medio\", \"itk\" or \"minc\")");
     if(newFile->dataFormat() != CMedIOData::HDF5)
       fail("only HDF5 files have a layout");
-    static_cast<CHDF5File*>(newFile.get())->setNewFileLayout(layoutName == "itk" ? CHDF5File::ITKImage
-                                                                                : CHDF5File::MedioImage);
+    static_cast<CHDF5File*>(newFile.get())->setNewFileLayout(
+      layoutName == "itk" ? CHDF5File::ITKImage : (layoutName == "minc" ? CHDF5File::MINC2Image : CHDF5File::MedioImage));
   }
   if(Rcpp::as<bool>(overwrite) == false) {
     const QStringList names = newFile->fileNames();

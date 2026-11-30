@@ -93,7 +93,7 @@ class CHDF5FilePrivate;
 //! positions are converted from the coordinates of MINC into LPS, and the attributes of
 //! the file are the native fields of the section "MINC" (docs/hdf5.md). layout() tells
 //! which layout an open file has, and setNewFileLayout() makes the object write
-//! images of ITK.
+//! images of ITK or MINC 2 files.
 //!
 //! The HDF5 library is used by one thread at a time (all objects of this class
 //! share one lock).
@@ -136,14 +136,17 @@ class CHDF5File : public CMedIOData
     enum Layout { NoLayout = 0,   //!< no file is open
                   MedioImage,     //!< MEDIO-IMAGE, the layout of libmedio (docs/hdf5.md)
                   ITKImage,       //!< an image written by ITK (itk::HDF5ImageIO)
-                  MINC2Image      //!< a MINC 2 file (read only)
+                  MINC2Image      //!< a MINC 2 file
                 };
     //! @brief the layout of the open file (NoLayout if none is open)
     Layout layout() const;
 
-    //! @brief the layout of the files this object writes: MedioImage (the default) or
-    //!        ITKImage, to be set before open(QIODevice::WriteOnly)
+    //! @brief the layout of the files this object writes: MedioImage, ITKImage or
+    //!        MINC2Image, to be set before open(QIODevice::WriteOnly)
     //! @return false for another value
+    //!
+    //! Without it a file with the extension ".mnc" (any letter case) is written as MINC 2
+    //! file and every other file in the layout MedioImage.
     //!
     //! An image of ITK (itk::HDF5ImageIO) holds the frames 1..n of one gate and bed
     //! position, written in their order and all with the same position of the voxels: an
@@ -151,7 +154,16 @@ class CHDF5File : public CMedIOData
     //! written as float32 or float64 like those of the own layout. ITK has no place for
     //! the frame times and the attributes: libmedio writes them as entries of the
     //! metadata of the image, which other programs show or ignore (docs/hdf5.md).
+    //!
+    //! A MINC 2 file holds the frames in the same way (the dimensions xspace, yspace and
+    //! zspace, after time for several frames; the axes of the volumes have to be
+    //! independent of each other). The values are written as float32 or float64, which
+    //! are the real values of MINC. The frame times are the dimension time and the
+    //! variable time-width, the attributes MINC has a place for are attributes of the
+    //! variables patient and acquisition, the native fields of the section "MINC" those
+    //! of their variables, and all attributes are stored as JSON object (docs/hdf5.md).
     bool setNewFileLayout(Layout layout);
+    //! @brief the layout the file of this object is written in (see setNewFileLayout())
     Layout newFileLayout() const;
 
     //! @brief number of volumes: all frames, gates and bed positions (0 if the file is not open)

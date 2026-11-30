@@ -26,7 +26,10 @@
 
 import importlib.util
 import json
+import os
 import pathlib
+import shutil
+import subprocess
 
 import numpy as np
 import pytest
@@ -610,7 +613,7 @@ def test_layout_of_hdf5_files(tmp_path):
     with pytest.raises(ValueError, match="only HDF5 files have a layout"):
         regular.save(tmp_path / "image.nii", layout="itk")
     with pytest.raises(ValueError, match="unknown layout"):
-        regular.save(tmp_path / "other.h5", layout="minc")
+        regular.save(tmp_path / "other.h5", layout="nexus")
     with pytest.raises(TypeError):
         regular.save(tmp_path / "other.h5", layout=1)
     assert not (tmp_path / "image.nii").exists() and not (tmp_path / "other.h5").exists()
@@ -672,9 +675,257 @@ def test_minc2_files(tmp_path):
         assert converted.attributes.get("MINC") == image.attributes.get("MINC")
     assert compared >= 5
 
-    # MINC 2 files are read only: there is no layout "minc" for new files
-    with pytest.raises(ValueError, match="unknown layout"):
-        pmedio.save(tmp_path / "new.h5", np.zeros((4, 3, 2), dtype=np.float32), layout="minc")
+
+def minc_tools_affine(path):
+    """3 x 4 affine (LPS, the last dimension of the file first) from what mincinfo tells
+    about the dimensions of a MINC 2 file, and the number of frames (0: no dimension time)"""
+    def mincinfo(*arguments):
+        return subprocess.run(["mincinfo"] + list(arguments) + [str(path)], check=True, capture_output=True, text=True).stdout.split()
+    names = mincinfo("-vardims", "image")
+    frames = int(mincinfo("-dimlength", "time")[0]) if names[0] == "time" else 0
+    ras = np.zeros((3, 4))
+    for axis, name in enumerate(reversed(names[-3:])):
+        step = float(mincinfo("-attvalue", name + ":step")[0])
+        start = float(mincinfo("-attvalue", name + ":start")[0])
+        cosines = np.array([float(v) for v in mincinfo("-attvalue", name + ":direction_cosines")])
+        ras[:, axis] = cosines * step
+        ras[:, 3] += cosines * start
+    return np.diag([-1.0, -1.0, 1.0]) @ ras, frames
+
+
+def assert_same_voxels(values, affine, data, source_affine):
+    """The values [frame][z][y][x] of a file with the positions of affine (3 x 4, x first)
+    are the values data[x][y][z][frame] at the positions of source_affine, whatever the
+    order and direction of the voxel axes of the file are."""
+    values = values.transpose(3, 2, 1, 0)
+    assert values.shape[3] == data.shape[3] and values.dtype == data.dtype
+    index = np.indices(values.shape[:3]).reshape(3, -1)
+    world = affine[:, :3] @ index + affine[:, 3:]
+    source = np.linalg.solve(source_affine[:, :3], world - source_affine[:, 3:])
+    np.testing.assert_allclose(source, np.rint(source), atol=1e-6)
+    source = np.rint(source).astype(int)
+    assert source.min() >= 0 and (source.max(axis=1) < np.array(data.shape[:3])).all()
+    assert len(np.unique(np.ravel_multi_index(source, data.shape[:3]))) == data[..., 0].size
+    np.testing.assert_array_equal(values.reshape(-1, data.shape[3]), data[tuple(source)])
+
+
+def check_minc_file(path, data, affine, frame_start, frame_duration):
+    """What other programs read from a MINC 2 file libmedio wrote: h5py (the file as it
+    is), nibabel and, if they are installed, the MINC tools. data is [x][y][z][frame] at
+    the positions of affine; returns True if the MINC tools were there."""
+    nibabel = pytest.importorskip("nibabel")
+    frames = data.shape[3]
+    regular = frames > 1 and frame_duration[0] > 0 and all(
+        d == frame_duration[0] and s == frame_start[0] + k * frame_duration[0]
+        for k, (s, d) in enumerate(zip(frame_start, frame_duration)))
+    finite = np.where(np.isfinite(data), data, np.nan)
+
+    with h5py.File(path, "r") as f:
+        assert "Format" not in f.attrs and "image" not in f and "ITKImage" not in f
+        image = f["minc-2.0/image/0/image"]
+        names = image.attrs["dimorder"].decode().split(",")
+        assert sorted(names[-3:]) == ["xspace", "yspace", "zspace"] and len(names) == image.ndim
+        assert (names[0] == "time") == (frames > 1)
+        in_file = image[...] if frames > 1 else image[...][np.newaxis]
+        ras = np.zeros((3, 4))
+        for index, name in enumerate(names[-3:]):
+            dimension = f["minc-2.0/dimensions"][name]
+            assert dimension.attrs["length"] == image.shape[image.ndim - 3 + index]
+            assert dimension.attrs["spacing"] == b"regular__" and dimension.shape == ()
+            # the dimension is the axis it mostly runs along, and its direction is the positive one
+            cosines = dimension.attrs["direction_cosines"]
+            assert np.argmax(np.abs(cosines)) == "xyz".index(name[0]) and cosines.max() == np.abs(cosines).max()
+            np.testing.assert_allclose(np.linalg.norm(cosines), 1.0, rtol=1e-12)
+            ras[:, 2 - index] = cosines * dimension.attrs["step"]
+            ras[:, 3] += cosines * dimension.attrs["start"]
+        file_affine = np.diag([-1.0, -1.0, 1.0]) @ ras
+        assert_same_voxels(in_file, file_affine, data, affine)
+
+        assert image.attrs["valid_range"].tolist() == [np.nanmin(finite), np.nanmax(finite)]
+        if frames > 1:
+            time, width = f["minc-2.0/dimensions/time"], f["minc-2.0/info/time-width"]
+            assert time[...].tolist() == frame_start and width[...].tolist() == frame_duration
+            assert time.attrs["spacing"] == width.attrs["spacing"] == (b"regular__" if regular else b"irregular")
+            assert f["minc-2.0/image/0/image-min"][...].tolist() == np.nanmin(finite, axis=(0, 1, 2)).tolist()
+            assert f["minc-2.0/image/0/image-max"][...].tolist() == np.nanmax(finite, axis=(0, 1, 2)).tolist()
+            if regular:
+                assert time.attrs["start"] == frame_start[0] and time.attrs["step"] == frame_duration[0]
+        else:
+            assert "time" not in f["minc-2.0/dimensions"] and "time-width" not in f["minc-2.0/info"]
+            assert f["minc-2.0/image/0/image-min"][()] == np.nanmin(finite)
+            assert f["minc-2.0/image/0/image-max"][()] == np.nanmax(finite)
+        # every attribute is a number or a text of fixed length, as the MINC library writes it
+        def attributes(name, item):
+            for key in item.attrs:
+                text = h5py.h5a.open(item.id, key.encode()).get_type()
+                assert not isinstance(text, h5py.h5t.TypeStringID) or not text.is_variable_str(), (name, key)
+        f.visititems(attributes)
+
+    # nibabel (RAS, the voxel axes in the order of the file) reads frames at regular times only
+    if frames == 1 or regular:
+        reference = nibabel.load(str(path))
+        values = np.asarray(reference.dataobj)
+        lps = (np.diag([-1.0, -1.0, 1.0, 1.0]) @ reference.affine)[:3]
+        assert_same_voxels(values if frames > 1 else values[np.newaxis],
+                           lps[:, [-2, -3, -4, -1]] if frames > 1 else lps[:, [2, 1, 0, 3]], data, affine)
+    else:
+        with pytest.raises(ValueError, match="Irregular spacing"):
+            nibabel.load(str(path))
+
+    # the MINC library: the real values and the description of the dimensions
+    if shutil.which("mincextract") and shutil.which("mincinfo"):
+        single = data.dtype == np.float32
+        extracted = subprocess.run(["mincextract", "-float" if single else "-double", "-little-endian", str(path)],
+                                   check=True, capture_output=True).stdout
+        tools_affine, tools_frames = minc_tools_affine(path)
+        assert tools_frames == (frames if frames > 1 else 0)
+        assert_same_voxels(np.frombuffer(extracted, dtype="<f4" if single else "<f8").reshape(in_file.shape),
+                           tools_affine, data, affine)
+        return True
+    return False
+
+
+@needs_data
+@pytest.mark.parametrize("path, key, json_name", READABLE)
+def test_other_programs_read_the_minc_files_libmedio_writes(path, key, json_name, tmp_path):
+    """Every test dataset written as MINC 2 file (the extension .mnc or layout="minc") is
+    read by h5py, nibabel and the MINC tools with the values and positions of the source,
+    and by libmedio with all it had."""
+    if not hdf5_support(tmp_path):
+        pytest.skip("libmedio was built without HDF5 support")
+    source = pmedio.load(DATA_DIR / path, orientation="LPI")
+    target = tmp_path / "image.mnc"
+    source.save(target)
+    check_minc_file(target, source.data, source.affine, source.frame_start, source.frame_duration)
+
+    # the attributes MINC has a place for, as the MINC library names them
+    attributes = source.attributes
+    with h5py.File(target, "r") as f:
+        patient = f["minc-2.0/info/patient"].attrs if "patient" in f["minc-2.0/info"] else {}
+        for name, field in (("PatientName", "full_name"), ("PatientID", "identification")):
+            assert (patient[field].decode() if field in patient else None) == attributes.get(name)
+        assert patient.get("weight") == attributes.get("PatientWeight")
+        if "PatientBirthDate" in attributes:
+            assert patient["birthdate"].decode() == attributes["PatientBirthDate"].replace("-", "")
+        if "PatientSex" in attributes:
+            assert patient["sex"] == {"M": b"male__", "F": b"female", "O": b"other_"}[attributes["PatientSex"]]
+        stored = json.loads(f["minc-2.0/info/medio"].attrs["json"].decode())
+        assert stored["FrameTimesStart"] == source.frame_start and stored["FrameDuration"] == source.frame_duration
+        assert f["minc-2.0"].attrs["history"].decode().startswith("libmedio ")
+
+    # libmedio reads the file with its frame times and attributes
+    with pmedio.open(target) as f:
+        assert f.format == pmedio.Format.HDF5 and f.layout == "minc"
+    back = pmedio.load(target, orientation="LPI")
+    np.testing.assert_array_equal(back.data, source.data.astype(back.data.dtype))
+    np.testing.assert_allclose(back.affine, source.affine, rtol=1e-6, atol=1e-3)
+    assert back.frame_start == source.frame_start and back.frame_duration == source.frame_duration
+    for name, value in attributes.items():
+        if name not in ("NIfTI", "FrameTimesStart", "FrameDuration"):
+            assert back.attributes[name] == value, name
+
+
+def test_writing_minc2_files(tmp_path):
+    """MINC 2 files of images at any position: axes in another order, in the other
+    direction and oblique ones, frames at regular and at other times."""
+    if not hdf5_support(tmp_path):
+        pytest.skip("libmedio was built without HDF5 support")
+    rng = np.random.default_rng(5)
+    c, s = np.cos(0.3), np.sin(0.3)
+    plain = np.array([[2.0, 0, 0, -4], [0, 2.5, 0, -3], [0, 0, 3.0, 10]])
+    turn = np.array([[1.0, 0, 0], [0, c, -s], [0, s, c]])
+    affines = {
+        "plain": plain,
+        "mirrored": np.array([[-2.0, 0, 0, 4], [0, 2.5, 0, -3], [0, 0, -3.0, 10]]),
+        "sagittal": np.array([[0, 0, 2.0, -4], [-2.5, 0, 0, 3], [0, -3.0, 0, 10]]),     # x of the voxels is y of the world
+        "oblique": turn @ plain,
+        "sheared": np.array([[2.0, 0.5, 0, -4], [0, 2.5, 0.25, -3], [0.1, 0, 3.0, 10]]),
+        "oblique-sagittal": turn @ np.array([[0, 0, -2.0, -4], [2.5, 0, 0, 3], [0, -3.0, 0, 10]]),
+    }
+    attributes = {"PatientWeight": 72.5, "PatientName": "Müller^Hans", "PatientID": "4711", "PatientSex": "F",
+                  "PatientBirthDate": "1926-06-03", "Units": "BQML", "SeriesNumber": 7,
+                  "Radiopharmaceutical": "FDG", "RadionuclideHalfLife": 6586.2, "RadionuclideTotalDose": 3.0e8,
+                  "CorrectedImage": ["DECY", "ATTN"],
+                  "RadionuclideCodeSequence": {"CodeValue": "C-111A1", "CodingSchemeDesignator": "SRT"}}
+    tools = False
+    for name, affine in affines.items():
+        for kind, dtype, start, duration in (("static", np.float32, [20.0], [600.0]),
+                                             ("regular", np.float64, [10.0, 40.0, 70.0], [30.0, 30.0, 30.0]),
+                                             ("irregular", np.float32, [0.0, 30.5, 90.5], [30.5, 60.0, 120.25])):
+            data = (rng.normal(size=(4, 3, 2, len(start))) * 1000.0).astype(dtype)
+            image = pmedio.Image(data, affine=affine, frame_start=start, frame_duration=duration, attributes=attributes)
+            path = tmp_path / (name + "-" + kind + ".mnc")
+            image.save(path, layout="minc")
+            tools = check_minc_file(path, data, affine, start, duration) or tools
+
+            back = pmedio.load(path, orientation=image.volume(0).orientation)
+            np.testing.assert_array_equal(back.data, data)
+            assert back.data.dtype == dtype
+            np.testing.assert_allclose(back.affine, affine, rtol=1e-9, atol=1e-9)
+            assert back.frame_start == start and back.frame_duration == duration
+            read = back.attributes
+            assert [frame["ActualFrameDuration"] for frame in read.pop("Frames")] == [d * 1000 for d in duration]
+            assert read.pop("MINC") == {
+                "patient": {"full_name": "Müller^Hans", "identification": "4711", "sex": "female", "birthdate": "19260603",
+                            "weight": 72.5},
+                "acquisition": {"tracer": "FDG", "radionuclide_halflife": 6586.2, "injection_dose": 3.0e8, "dose_units": "Bq"}}
+            assert read == image.attributes
+    if os.environ.get("MEDIO_REQUIRE_MINC_TOOLS"):
+        assert tools, "the MINC tools (mincinfo, mincextract) were not found"
+
+    # the layout is that of the file name unless it is given
+    image = pmedio.Image(data, affine=plain, frame_start=start, frame_duration=duration, attributes=attributes)
+    for name, layout, expected in (("a.mnc", None, "minc"), ("b.MNC", None, "minc"), ("c.mnc", "medio", "medio"),
+                                   ("d.mnc", "itk", "itk"), ("e.h5", "minc", "minc"), ("f.h5", "MINC", "minc")):
+        image.save(tmp_path / name, layout=layout)
+        with pmedio.open(tmp_path / name) as f:
+            assert f.layout == expected, name
+    with pmedio.create(tmp_path / "created.mnc") as out:
+        assert out.layout == "minc"
+        out.write_volume(image.volume(0), 1)
+
+    # A program that changes a field of the file changes the attribute, and the fields
+    # of the file are written again: those of the attributes with their values.
+    path = tmp_path / "plain-irregular.mnc"
+    with h5py.File(path, "r+") as f:
+        f["minc-2.0/info/patient"].attrs["weight"] = 80.25
+        f["minc-2.0/info/acquisition"].attrs["injection_dose"] = 5.0
+        f["minc-2.0/info/acquisition"].attrs["dose_units"] = np.bytes_(b"mCurie")
+        study = f["minc-2.0/info"].create_dataset("study", (), "i4")
+        study.attrs["study_id"] = np.bytes_(b"S-17")
+        study.attrs["field_value"] = 3.0
+        study.attrs["position"] = np.array([1.5, 2.5])
+    changed = pmedio.load(path)
+    assert changed.attributes["PatientWeight"] == 80.25 and changed.attributes["RadionuclideTotalDose"] == 1.85e8
+    assert changed.attributes["MINC"]["study"] == {"study_id": "S-17", "field_value": 3.0, "position": [1.5, 2.5]}
+    attributes = dict(changed.attributes, PatientWeight=81.5)
+    again = pmedio.Image(changed.data, affine=changed.affine, frame_start=changed.frame_start,
+                         frame_duration=changed.frame_duration, attributes=attributes)
+    again.save(tmp_path / "again.mnc")
+    with h5py.File(tmp_path / "again.mnc", "r") as f:
+        info = f["minc-2.0/info"]
+        assert info["patient"].attrs["weight"] == 81.5 and info["patient"].attrs["full_name"].decode() == "Müller^Hans"
+        assert info["acquisition"].attrs["injection_dose"] == 1.85e8 and info["acquisition"].attrs["dose_units"] == b"Bq"
+        assert info["study"].attrs["study_id"] == b"S-17" and info["study"].attrs["field_value"] == 3.0
+        assert info["study"].attrs["position"].tolist() == [1.5, 2.5]
+        assert "MINC" not in json.loads(info["medio"].attrs["json"].decode())
+
+    # A MINC 2 file has one position of the voxels, frames in their order and independent
+    # axes: other volumes are refused, and no file is left behind.
+    with pmedio.create(tmp_path / "moved.mnc") as out:
+        out.write_volume(image.volume(0), 1)
+        moved = image.volume(1)
+        moved.affine = plain + np.array([[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 50.0]])
+        with pytest.raises(RuntimeError):
+            out.write_volume(moved, 2)
+        with pytest.raises(RuntimeError):
+            out.write_volume(image.volume(2), 3)
+    flat = image.volume(0)
+    flat.affine = np.array([[2.0, 4.0, 0, -4], [0, 0, 2.5, -3], [0, 0, 3.0, 10]])
+    with pytest.raises(RuntimeError):
+        with pmedio.create(tmp_path / "flat.mnc") as out:
+            out.write_volume(flat, 1)
+    assert not (tmp_path / "flat.mnc").exists()
 
 
 @needs_data

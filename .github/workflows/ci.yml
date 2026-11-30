@@ -234,7 +234,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $APT_PACKAGES
+          sudo apt-get install -y --no-install-recommends $APT_PACKAGES minc-tools
           python -m pip install --upgrade pip
           python -m pip install nanobind pytest numpy nibabel pydicom h5py SimpleITK
           echo "PETLIB=$RUNNER_TEMP/petlib" >> "$GITHUB_ENV"
@@ -312,6 +312,9 @@ jobs:
                 -DCMAKE_CXX_FLAGS="-I$PETLIB/include/rtdebug"
           cmake --build build-python -j"$(nproc)"
           PYTHONPATH="$PWD/build-python" python -m pytest -v python/tests
+        env:
+          # the MINC 2 files libmedio writes are read with the MINC tools (minc-tools)
+          MEDIO_REQUIRE_MINC_TOOLS: 1
 
       # Clang warns about some problems at once that GCC only reports for code it
       # emits (e.g. a missing return in an unused inline function); the bindings

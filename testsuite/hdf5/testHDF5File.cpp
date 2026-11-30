@@ -36,7 +36,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <cmath>
 #include <cstring>
+#include <limits>
 
 #include "CHDF5File.h"
 #include "CHDF5FrameHeader.h"
@@ -69,6 +71,8 @@ class TestHDF5File : public QObject
     void writeGeneric();
     void writeItk();
     void writeItkErrors();
+    void writeMinc();
+    void writeMincErrors();
     void fileNames();
 };
 
@@ -1110,17 +1114,248 @@ void TestHDF5File::writeItkErrors()
   QCOMPARE(QDir(tmpDir.path()).entryList(QDir::Files), QStringList() << "image.h5");
 }
 
+// MINC 2 files are written on request or for the extension .mnc: one frame as image with
+// three dimensions, several frames with the dimension time, at any position of the voxels.
+// (That the MINC library, nibabel and h5py read these files is checked by the Python tests.)
+void TestHDF5File::writeMinc()
+{
+  if(CHDF5File::hasSupport() == false)
+    QSKIP("no HDF5 support");
+
+  QTemporaryDir tmpDir;
+  QVERIFY(tmpDir.isValid());
+
+  QJsonObject attributes;
+  attributes["PatientName"] = QString::fromUtf8("M\xc3\xbcller^Hans");
+  attributes["PatientID"] = QString("4711");
+  attributes["PatientSex"] = QString("M");
+  attributes["PatientBirthDate"] = QString("1926-06-03");
+  attributes["PatientWeight"] = 72.5;
+  attributes["Radiopharmaceutical"] = QString("FDG");
+  attributes["RadionuclideHalfLife"] = 6586.2;
+  attributes["RadionuclideTotalDose"] = 3.0e8;
+  attributes["SeriesNumber"] = 4;
+  attributes["Units"] = QString("BQML");
+  attributes["AcquisitionDateTime"] = QString("2026-06-03T17:04:56+02:00");
+  attributes["CorrectedImage"] = QJsonArray() << "DECY" << "ATTN";
+  attributes["RadionuclideCodeSequence"] = QJsonObject{{"CodeValue", "C-111A1"}, {"CodingSchemeDesignator", "SRT"}};
+  attributes["ECAT7"] = QJsonObject{{"Study_Type", "DYNAMIC"}};
+  // The native fields of a MINC 2 file. Those the attributes give are written with the
+  // values of the attributes; what is no text and no number has no place in the file.
+  attributes["MINC"] = QJsonObject{
+    {"patient", QJsonObject{{"full_name", "another name"}, {"age", 61.0}}},
+    {"study", QJsonObject{{"study_id", "S-17"}, {"position", QJsonArray() << 1.5 << 2.5}, {"other", QJsonArray() << "a" << 1},
+                          {"varid", "no field"}}},
+    {"medio", QJsonObject{{"json", "{}"}}},
+    {"a/b", QJsonObject{{"field", 1.0}}}};
+  CHDF5MainHeader mainHeader;
+  QVERIFY(mainHeader.updateAttributes(attributes));
+  QJsonObject expected = mainHeader.attributes();
+  expected["MINC"] = QJsonObject{
+    {"patient", QJsonObject{{"full_name", QString::fromUtf8("M\xc3\xbcller^Hans")}, {"identification", "4711"}, {"sex", "male__"},
+                            {"birthdate", "19260603"}, {"weight", 72.5}, {"age", 61.0}}},
+    {"acquisition", QJsonObject{{"tracer", "FDG"}, {"radionuclide_halflife", 6586.2}, {"injection_dose", 3.0e8},
+                                {"dose_units", "Bq"}}},
+    {"study", QJsonObject{{"study_id", "S-17"}, {"position", QJsonArray() << 1.5 << 2.5}}}};
+
+  // the positions of the voxels (LPS): axes along x, y and z, in another order and
+  // direction, turned, and not at right angles
+  const double c = std::cos(0.3), s = std::sin(0.3);
+  const double affines[5][3][4] = {
+    { { 2.0, 0.0, 0.0, -3.0 }, { 0.0, 2.5, 0.0, -2.5 }, { 0.0, 0.0, -3.0, 10.0 } },
+    { { 0.0, 0.0, 3.0, -3.0 }, { -2.0, 0.0, 0.0, 2.5 }, { 0.0, -2.5, 0.0, 10.0 } },
+    { { 0.0, 2.5, 0.0, -3.0 }, { 0.0, 0.0, 3.0, 2.5 }, { 2.0, 0.0, 0.0, 10.0 } },
+    { { 2.0, 0.0, 0.0, -3.0 }, { 0.0, 2.5 * c, 3.0 * s, -2.5 }, { 0.0, 2.5 * s, -3.0 * c, 10.0 } },
+    { { 0.0, 0.5, 3.0, -3.0 }, { -2.0, 0.0, 0.25, 2.5 }, { 0.1, -2.5, 0.0, 10.0 } } };
+
+  // frames: 1 (an image with three dimensions), 3 with equal durations, 3 with others
+  const double starts[3][3] = { { 5.0, 0.0, 0.0 }, { 10.0, 40.0, 70.0 }, { 0.0, 30.5, 90.5 } };
+  const double durations[3][3] = { { 20.0, 0.0, 0.0 }, { 30.0, 30.0, 30.0 }, { 30.5, 60.0, 120.25 } };
+  const int counts[3] = { 1, 3, 3 };
+  for(int a = 0; a < 5; a++)
+  {
+    for(int n = 0; n < 3; n++)
+    {
+      const QString fileName = tmpDir.filePath(QString("minc-%1-%2.mnc").arg(a).arg(n));
+      // (a volume with values that are no numbers: they are no part of the range of the values)
+      QByteArray special = floatVolume(24, 0.5f);
+      const float noNumbers[2] = { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() };
+      memcpy(special.data() + 8, noNumbers, 8);
+      QVERIFY(writeFile(fileName, "an existing file"));
+      {
+        CHDF5File file(fileName);
+        QCOMPARE(file.newFileLayout(), CHDF5File::MINC2Image);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.layout(), CHDF5File::MINC2Image);
+        QVERIFY(file.writeMainHeader(mainHeader));
+        for(int k = 0; k < counts[n]; k++)
+        {
+          CHDF5FrameHeader header = frameHeaderOf(static_cast<short>(k + 1), 1, 0, starts[n][k], durations[n][k], 10.0);
+          header.setAffine(affines[a]);
+          QVERIFY(header.updateAttributes(QJsonObject{{"DecayFactor", 1.0 + 0.01 * k}}));
+          QVERIFY(file.writeMatrix(floatVolume(24, 100.0f * k), header));
+        }
+        // a frame written again replaces the one written before
+        CHDF5FrameHeader again = frameHeaderOf(1, 1, 0, starts[n][0], durations[n][0], 10.0);
+        again.setAffine(affines[a]);
+        QVERIFY(again.updateAttributes(QJsonObject{{"DecayFactor", 1.0}}));
+        QVERIFY(file.writeMatrix(special, again));
+        QCOMPARE(file.numVolumes(), counts[n]);
+        // the existing file is replaced when the new one is complete
+        QCOMPARE(CHDF5File(fileName).isOfType(fileName), false);
+        QVERIFY(file.finish());
+      }
+
+      CHDF5File file(fileName);
+      QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+      QCOMPARE(file.layout(), CHDF5File::MINC2Image);
+      QCOMPARE(file.numVolumes(), counts[n]);
+
+      // all attributes are read again, also those MINC has no field for
+      CHDF5MainHeader* read = NULL;
+      QVERIFY(file.readMainHeader(read) && read != NULL);
+      QScopedPointer<CHDF5MainHeader> readGuard(read);
+      QCOMPARE(jsonText(read->attributes()), jsonText(expected));
+
+      for(int k = 0; k < counts[n]; k++)
+      {
+        QByteArray* data = NULL;
+        CHDF5FrameHeader* header = NULL;
+        QVERIFY(file.readVolumeMatrix(data, header, k) && data != NULL && header != NULL);
+        QScopedPointer<QByteArray> dataGuard(data);
+        QScopedPointer<CHDF5FrameHeader> headerGuard(header);
+        QCOMPARE(*data, k == 0 ? special : floatVolume(24, 100.0f * k));
+        QCOMPARE(static_cast<int>(header->frame()), k + 1);
+        QCOMPARE(header->dataType(), CMedIOVolume::Float32);
+        QCOMPARE(header->units(), QString("BQML"));
+        QCOMPARE(header->frameStart(), starts[n][k]);
+        QCOMPARE(header->frameDuration(), durations[n][k]);
+        QCOMPARE(header->attribute("DecayFactor").toDouble(), 1.0 + 0.01 * k);
+        double m[3][4];
+        header->affine(m);
+        for(int i = 0; i < 12; i++)
+          QVERIFY2(std::fabs(m[i / 4][i % 4] - affines[a][i / 4][i % 4]) <= 1e-9,
+                   qPrintable(QString("affine %1, element %2: %3").arg(a).arg(i).arg(m[i / 4][i % 4], 0, 'g', 17)));
+      }
+    }
+  }
+
+  // values of 64 bits are written as they are, and a layout that was set is the one written
+  const QString fileName = tmpDir.filePath("double.h5");
+  QByteArray wide(24 * 8, '\0');
+  for(int i = 0; i < 24; i++)
+  {
+    const double value = 1.0 / 3.0 + i;
+    memcpy(wide.data() + i * 8, &value, 8);
+  }
+  {
+    CHDF5File file(fileName);
+    QVERIFY(file.setNewFileLayout(CHDF5File::MINC2Image));
+    CHDF5FrameHeader header = frameHeaderOf(1, 1, 0, 0.0, 60.0, 10.0);
+    header.setDataType(CMedIOVolume::Float64);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(CHDF5MainHeader()) && file.writeMatrix(wide, header));
+    QVERIFY(file.finish());
+    QCOMPARE(file.newFileLayout(), CHDF5File::MINC2Image);
+  }
+  CHDF5File file(fileName);
+  QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+  QCOMPARE(file.layout(), CHDF5File::MINC2Image);
+  QByteArray* data = NULL;
+  CHDF5FrameHeader* header = NULL;
+  QVERIFY(file.readVolumeMatrix(data, header, 0) && data != NULL && header != NULL);
+  QScopedPointer<QByteArray> dataGuard(data);
+  QScopedPointer<CHDF5FrameHeader> headerGuard(header);
+  QCOMPARE(header->dataType(), CMedIOVolume::Float64);
+  QCOMPARE(*data, wide);
+  QCOMPARE(header->frameDuration(), 60.0);
+
+  // a file named .mnc is written in the layout that was set
+  const QString other = tmpDir.filePath("own-layout.mnc");
+  {
+    CHDF5File own(other);
+    QVERIFY(own.setNewFileLayout(CHDF5File::MedioImage));
+    QVERIFY(own.open(QIODevice::WriteOnly) && own.writeMainHeader(CHDF5MainHeader()) &&
+            own.writeMatrix(floatVolume(24, 0.0f), frameHeaderOf(1, 1, 0, 0.0, 60.0, 10.0)));
+    QVERIFY(own.finish());
+  }
+  CHDF5File own(other);
+  QVERIFY(own.open(QIODevice::ReadOnly));
+  QCOMPARE(own.layout(), CHDF5File::MedioImage);
+}
+
+// what a MINC 2 file cannot hold is refused, and no file is left behind
+void TestHDF5File::writeMincErrors()
+{
+  if(CHDF5File::hasSupport() == false)
+    QSKIP("no HDF5 support");
+
+  QTemporaryDir tmpDir;
+  QVERIFY(tmpDir.isValid());
+  const QString fileName = tmpDir.filePath("image.mnc");
+  const QByteArray data = floatVolume(24, 0.0f);
+  CHDF5MainHeader mainHeader;
+
+  CHDF5File file(fileName);
+  QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader));
+
+  // no gates and bed positions
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(1, 2, 0, 0.0, 60.0, 10.0)) == false);
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(1, 1, 1, 0.0, 60.0, 10.0)) == false);
+  // the frames in their order, starting with 1
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(2, 1, 0, 0.0, 60.0, 10.0)) == false);
+  // an axis without direction, and axes that are not independent of each other
+  CHDF5FrameHeader flat = frameHeaderOf(1, 1, 0, 0.0, 60.0, 10.0);
+  double m[3][4];
+  flat.affine(m);
+  m[0][2] = m[1][2] = m[2][2] = 0.0;
+  flat.setAffine(m);
+  QVERIFY(file.writeMatrix(data, flat) == false);
+  m[0][2] = 4.0;      // the direction of the first axis
+  flat.setAffine(m);
+  QVERIFY(file.writeMatrix(data, flat) == false);
+  QCOMPARE(file.numVolumes(), 0);
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(1, 1, 0, 0.0, 60.0, 10.0)));
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(3, 1, 0, 60.0, 60.0, 10.0)) == false);
+  // one position of the voxels for all frames
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(2, 1, 0, 60.0, 60.0, 20.0)) == false);
+  QCOMPARE(file.numVolumes(), 1);
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(2, 1, 0, 60.0, 60.0, 10.0)));
+  QCOMPARE(file.numVolumes(), 2);
+  QVERIFY(file.finish());
+  QVERIFY(QFileInfo::exists(fileName));
+
+  // a file without a volume is not written
+  const QString empty = tmpDir.filePath("empty.mnc");
+  CHDF5File none(empty);
+  QVERIFY(none.open(QIODevice::WriteOnly) && none.writeMainHeader(mainHeader));
+  QVERIFY(none.finish() == false);
+  QVERIFY(QFileInfo::exists(empty) == false);
+  QCOMPARE(QDir(tmpDir.path()).entryList(QDir::Files), QStringList() << "image.mnc");
+}
+
 void TestHDF5File::fileNames()
 {
-  foreach(const QString& name, QStringList() << "image.h5" << "image.hdf5" << "image.hdf" << "IMAGE.H5" << "/a/b.c/image.Hdf5")
+  foreach(const QString& name, QStringList() << "image.h5" << "image.hdf5" << "image.hdf" << "IMAGE.H5" << "/a/b.c/image.Hdf5"
+                                             << "image.mnc" << "IMAGE.MNC")
     QCOMPARE(CMedIODataFactory::formatOfFileName(name), CMedIOData::HDF5);
-  foreach(const QString& name, QStringList() << "image.h5.gz" << "image.h" << "h5" << "image.hdf5.v")
+  foreach(const QString& name, QStringList() << "image.h5.gz" << "image.h" << "h5" << "image.hdf5.v" << "image.mnc.gz" << "mnc")
     QVERIFY2(CMedIODataFactory::formatOfFileName(name) != CMedIOData::HDF5, qPrintable(name));
 
   QScopedPointer<CMedIOData> file(CMedIODataFactory::createForWriting("image.h5"));
   QVERIFY(file.isNull() == false && file->dataFormat() == CMedIOData::HDF5);
   QScopedPointer<CMedIOData> explicitFormat(CMedIODataFactory::createForWriting("image.dat", CMedIOData::HDF5));
   QVERIFY(explicitFormat.isNull() == false && explicitFormat->dataFormat() == CMedIOData::HDF5);
+
+  // a file with the extension of MINC is written as MINC 2 file unless a layout is set
+  QScopedPointer<CMedIOData> minc(CMedIODataFactory::createForWriting("/a/b/Image.MNC"));
+  QVERIFY(minc.isNull() == false && minc->dataFormat() == CMedIOData::HDF5);
+  CHDF5File* const hdf5 = static_cast<CHDF5File*>(minc.data());
+  QCOMPARE(hdf5->newFileLayout(), CHDF5File::MINC2Image);
+  QVERIFY(hdf5->setNewFileLayout(CHDF5File::MedioImage));
+  QCOMPARE(hdf5->newFileLayout(), CHDF5File::MedioImage);
+  QCOMPARE(static_cast<CHDF5File*>(file.data())->newFileLayout(), CHDF5File::MedioImage);
+  QVERIFY(static_cast<CHDF5File*>(file.data())->setNewFileLayout(CHDF5File::MINC2Image));
+  QCOMPARE(static_cast<CHDF5File*>(file.data())->newFileLayout(), CHDF5File::MINC2Image);
 }
 
 QTEST_GUILESS_MAIN(TestHDF5File)
