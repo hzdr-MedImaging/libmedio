@@ -311,6 +311,29 @@ if (is.na(version)) {
   stopifnot(identical(readMedio(file.path(dir, "image.dat"))$format, "hdf5"))
   unlink(file.path(dir, "image.dat"))
 
+  # an image of ITK (layout = "itk") is read with the same values, positions, frame times
+  # and attributes; other formats have no layout
+  path <- file.path(dir, "itk.h5")
+  image <- medioImage(array(as.double(1:120) / 8, dim = c(5, 4, 3, 2)),
+                      affine = rbind(c(2, 0, 0, -4), c(0, 2.5, 0, -3), c(0, 0, -3, 10)),
+                      frame_start = c(0, 60), frame_duration = c(60, 120),
+                      attributes = list(PatientWeight = 72.5, Units = "BQML", PatientName = "Doe^Jane"))
+  writeMedio(image, path, layout = "itk")
+  back <- readMedio(path)
+  stopifnot(identical(back$format, "hdf5"),
+            isTRUE(all.equal(back$data, image$data, tolerance = 1e-7, check.attributes = FALSE)),
+            isTRUE(all.equal(back$affine, image$affine, check.attributes = FALSE)),
+            identical(back$frame_start, c(0, 60)), identical(back$frame_duration, c(60, 120)),
+            identical(back$attributes$PatientWeight, 72.5), identical(back$attributes$Units, "BQML"),
+            identical(back$attributes$PatientName, "Doe^Jane"))
+  writeMedio(image, path, layout = "medio", overwrite = TRUE)
+  stopifnot(isTRUE(all.equal(readMedio(path)$data, image$data, tolerance = 1e-7, check.attributes = FALSE)))
+  unlink(path)
+  fails(writeMedio(image, path, layout = "minc"), "unknown layout")
+  fails(writeMedio(image, path, layout = 1), "layout")
+  fails(writeMedio(image, file.path(dir, "image.nii"), layout = "itk"), "only HDF5 files have a layout")
+  stopifnot(length(list.files(dir)) == 0L)
+
   # the test files of the other formats converted into HDF5 and back: the same values,
   # positions, timing and attributes
   for (name in list.files(system.file("extdata", package = "Rmedio"), pattern = "\\.(v|gz|img|hdr)$", full.names = TRUE)) {

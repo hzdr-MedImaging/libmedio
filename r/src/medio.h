@@ -33,7 +33,7 @@ RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation);
 // writes the frames of an image into an ECAT7, NIfTI, Philips, Interfile or HDF5 file; the
 // arguments are checked by writeMedio() in R
 RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStart, SEXP frameDuration,
-                           SEXP attributes, SEXP like, SEXP format, SEXP overwrite);
+                           SEXP attributes, SEXP like, SEXP format, SEXP overwrite, SEXP layout);
 
 // version of the HDF5 library Rmedio was built with, NA without HDF5 support
 RcppExport SEXP medioHDF5();

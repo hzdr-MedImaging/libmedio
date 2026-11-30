@@ -416,7 +416,6 @@ def test_other_hdf5_files_are_refused(tmp_path):
         pmedio.load(path)
 
 
-@needs_data
 def test_images_written_by_itk(tmp_path):
     """libmedio reads the HDF5 files ITK writes (itk::HDF5ImageIO): the values and the
     position of every voxel are those ITK itself gives for the file."""
@@ -490,6 +489,145 @@ def test_images_written_by_itk(tmp_path):
         pmedio.open(tmp_path / "vector.h5")
 
 
+def itk_affine(image):
+    """3 x 4 affine of the first three axes from the positions ITK gives"""
+    n = image.GetDimension()
+    zero = np.array(image.TransformIndexToPhysicalPoint((0,) * n))[:3]
+    steps = []
+    for axis in range(3):
+        index = [0] * n
+        index[axis] = 1
+        steps.append(np.array(image.TransformIndexToPhysicalPoint(tuple(index)))[:3] - zero)
+    return np.column_stack(steps + [zero])
+
+
+@needs_data
+@pytest.mark.parametrize("path, key, json_name", READABLE)
+def test_itk_reads_the_images_libmedio_writes(path, key, json_name, tmp_path):
+    """Every test dataset written as image of ITK (layout="itk") is read by ITK with the
+    values and positions of the source, and by libmedio with all it had."""
+    sitk = pytest.importorskip("SimpleITK")
+    if not hdf5_support(tmp_path):
+        pytest.skip("libmedio was built without HDF5 support")
+    source = pmedio.load(DATA_DIR / path, orientation="LPI")
+    target = tmp_path / "image.h5"
+    source.save(target, layout="itk")
+
+    # what ITK reads: the values [t][z][y][x] and the position of every voxel
+    image = sitk.ReadImage(str(target))
+    frames = len(source)
+    assert image.GetDimension() == (3 if frames == 1 else 4)
+    assert image.GetSize()[:3] == source.data.shape[:3]
+    values = sitk.GetArrayFromImage(image)
+    values = values[np.newaxis] if frames == 1 else values
+    np.testing.assert_array_equal(values.transpose(3, 2, 1, 0), source.data.astype(values.dtype))
+    np.testing.assert_allclose(itk_affine(image), source.affine, rtol=1e-6, atol=1e-3)
+
+    # the attributes of the dictionary as text entries of the metadata, as ITK gives them
+    attributes = source.attributes
+    for name in ("PatientName", "PatientID", "Units", "AcquisitionDateTime"):
+        if name in attributes:
+            assert image.GetMetaData(name) == attributes[name]
+    if "PatientWeight" in attributes:
+        assert float(image.GetMetaData("PatientWeight")) == attributes["PatientWeight"]
+    stored = json.loads(image.GetMetaData("MEDIO_JSON"))
+    assert stored["FrameTimesStart"] == source.frame_start and stored["FrameDuration"] == source.frame_duration
+
+    # the file itself, as ITK writes its own: strings of one element declared as ASCII
+    with h5py.File(target, "r") as f:
+        group = f["ITKImage/0"]
+        assert "Format" not in f.attrs and "image" not in f
+        assert group["Dimension"][()].tolist() == list(source.data.shape[:3]) + ([frames] if frames > 1 else [])
+        assert group["VoxelData"].shape == ((frames,) if frames > 1 else ()) + source.data.shape[2::-1]
+        assert group["VoxelType"][0] in (b"FLOAT", b"DOUBLE")
+        for name, entry in group["MetaData"].items():
+            assert entry.shape == (1,) and h5py.check_string_dtype(entry.dtype).encoding == "ascii", name
+
+    # libmedio reads the image with its frame times and attributes
+    with pmedio.open(target) as f:
+        assert f.format == pmedio.Format.HDF5 and f.layout == "itk"
+    back = pmedio.load(target, orientation="LPI")
+    np.testing.assert_array_equal(back.data, source.data.astype(back.data.dtype))
+    np.testing.assert_allclose(back.affine, source.affine, rtol=1e-6, atol=1e-3)
+    assert back.frame_start == source.frame_start and back.frame_duration == source.frame_duration
+    for name, value in attributes.items():
+        if name not in ("NIfTI", "FrameTimesStart", "FrameDuration"):
+            assert back.attributes[name] == value, name
+
+
+def test_layout_of_hdf5_files(tmp_path):
+    """The layout is an option of new HDF5 files: the default is the layout of libmedio."""
+    sitk = pytest.importorskip("SimpleITK")
+    if not hdf5_support(tmp_path):
+        pytest.skip("libmedio was built without HDF5 support")
+    rng = np.random.default_rng(3)
+    data = rng.random((4, 3, 2, 3)).astype(np.float32)
+    affine = np.array([[2.0, 0, 0, -4], [0, 2.5, 0, -3], [0, 0, -3.0, 10]])
+    attributes = {"PatientWeight": 72.5, "PatientName": "Müller^Hans", "Units": "BQML", "SeriesNumber": 7,
+                  "CorrectedImage": ["DECY", "ATTN"],
+                  "RadionuclideCodeSequence": {"CodeValue": "C-111A1", "CodingSchemeDesignator": "SRT"}}
+    regular = pmedio.Image(data, affine=affine, frame_start=[10, 40, 70], frame_duration=[30, 30, 30], attributes=attributes)
+    irregular = pmedio.Image(data, affine=affine, frame_start=[0, 30, 90], frame_duration=[30, 60, 120], attributes=attributes)
+
+    for name, layout, expected in (("default.h5", None, "medio"), ("medio.h5", "medio", "medio"), ("itk.h5", "itk", "itk"),
+                                   ("upper.h5", "ITK", "itk")):
+        regular.save(tmp_path / name, layout=layout)
+        with pmedio.open(tmp_path / name) as f:
+            assert f.layout == expected
+    pmedio.save(tmp_path / "function.h5", regular, layout="itk")
+    with pmedio.create(tmp_path / "created.h5", layout="itk") as out:
+        assert out.layout == "itk"
+        out.write_volume(regular.volume(0), 1)
+    with pmedio.open(tmp_path / "function.h5") as a, pmedio.open(tmp_path / "created.h5") as b:
+        assert a.layout == "itk" and b.layout == "itk" and len(b.frame_numbers()) == 1
+
+    # the fourth axis of ITK: start of the first frame and duration of equally long frames
+    # that follow each other, otherwise origin 0 and spacing 1; the times are in the JSON
+    image = sitk.ReadImage(str(tmp_path / "itk.h5"))
+    assert image.GetOrigin()[3] == 10.0 and image.GetSpacing()[3] == 30.0
+    irregular.save(tmp_path / "irregular.h5", layout="itk")
+    image = sitk.ReadImage(str(tmp_path / "irregular.h5"))
+    assert image.GetOrigin()[3] == 0.0 and image.GetSpacing()[3] == 1.0
+    assert pmedio.load(tmp_path / "irregular.h5").frame_start == [0.0, 30.0, 90.0]
+    assert pmedio.load(tmp_path / "irregular.h5").frame_duration == [30.0, 60.0, 120.0]
+    # several values of a key are one text separated by backslashes, a code is in the JSON only
+    assert image.GetMetaData("CorrectedImage") == "DECY\\ATTN"
+    assert image.GetMetaData("PatientWeight") == "72.5" and image.GetMetaData("SeriesNumber") == "7"
+    assert image.GetMetaData("PatientName") == "Müller^Hans"
+    assert not image.HasMetaDataKey("RadionuclideCodeSequence")
+    read = pmedio.load(tmp_path / "irregular.h5").attributes
+    assert [frame["ActualFrameDuration"] for frame in read.pop("Frames")] == [30000, 60000, 120000]
+    assert read == irregular.attributes
+
+    # a program that changes an entry changes the attribute: the entries are the valid ones
+    with h5py.File(tmp_path / "irregular.h5", "r+") as f:
+        del f["ITKImage/0/MetaData/PatientWeight"]
+        f["ITKImage/0/MetaData"].create_dataset("PatientWeight", data=np.array([b"80.25"], dtype=object),
+                                                dtype=h5py.string_dtype("ascii"))
+    assert pmedio.load(tmp_path / "irregular.h5").attributes["PatientWeight"] == 80.25
+
+    # the layout is no property of other formats, and there are no other layouts
+    with pytest.raises(ValueError, match="only HDF5 files have a layout"):
+        regular.save(tmp_path / "image.nii", layout="itk")
+    with pytest.raises(ValueError, match="unknown layout"):
+        regular.save(tmp_path / "other.h5", layout="minc")
+    with pytest.raises(TypeError):
+        regular.save(tmp_path / "other.h5", layout=1)
+    assert not (tmp_path / "image.nii").exists() and not (tmp_path / "other.h5").exists()
+    regular.save(tmp_path / "image.nii")
+    with pmedio.open(tmp_path / "image.nii") as f:
+        assert f.layout is None
+
+    # an image of ITK has one position of the voxels: frames at other positions are refused
+    with pmedio.create(tmp_path / "moved.h5", layout="itk") as out:
+        out.write_volume(regular.volume(0), 1)
+        moved = regular.volume(1)
+        moved.affine = affine + np.array([[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 50.0]])
+        with pytest.raises(RuntimeError):
+            out.write_volume(moved, 2)
+
+
+@needs_data
 def test_no_file_is_left_behind(tmp_path, medio2hdf5):
     with pytest.raises(Exception):
         medio2hdf5.convert(DATA_DIR / "datasets.json", tmp_path / "image.h5")

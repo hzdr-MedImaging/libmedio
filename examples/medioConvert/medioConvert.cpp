@@ -110,6 +110,49 @@ QString programName(const char* argv0)
   return name;
 }
 
+// the layout of a new HDF5 file (--layout)
+CHDF5File::Layout newFileLayout = CHDF5File::MedioImage;
+bool layoutGiven = false;
+
+// the option --layout <medio|itk> or --layout=<medio|itk> at argv[i]: 0 if the argument
+// is another one, 1 if the layout was taken (i is at its last argument), -1 after an error
+int layoutOption(int argc, char* argv[], int& i)
+{
+  const QString arg = QString::fromLocal8Bit(argv[i]);
+  if(arg != "--layout" && arg.startsWith("--layout=") == false)
+    return 0;
+
+  QString value = arg.mid(9);
+  if(arg == "--layout")
+  {
+    if(i + 1 >= argc)
+    {
+      cerr << "Error: --layout needs a layout (medio, itk)" << endl;
+      return -1;
+    }
+    value = QString::fromLocal8Bit(argv[++i]);
+  }
+  if(value.toLower() != "medio" && value.toLower() != "itk")
+  {
+    cerr << "Error: '" << local(value).constData() << "' is no layout of HDF5 files (medio, itk)" << endl;
+    return -1;
+  }
+  newFileLayout = (value.toLower() == "itk") ? CHDF5File::ITKImage : CHDF5File::MedioImage;
+  layoutGiven = true;
+  return 1;
+}
+
+// false and a message if --layout was given for a file that is no HDF5 file
+bool layoutFits(CMedIOData::Format target)
+{
+  if(layoutGiven && target != CMedIOData::HDF5)
+  {
+    cerr << "Error: the option --layout is for HDF5 files only" << endl;
+    return false;
+  }
+  return true;
+}
+
 void usage(const char* name)
 {
   cout << "Usage: " << name << " [options] <input> <output>" << endl
@@ -121,6 +164,9 @@ void usage(const char* name)
        << "  -f, --format <format>  format of the output: ecat, nifti, philips, interfile or" << endl
        << "                         hdf5. Default: the format of the output file name (.v," << endl
        << "                         .nii, .nii.gz, .hdr, .img, .syn, .hv, .h5, .hdf5, .hdf)" << endl
+       << "      --layout <layout>  layout of an HDF5 file: medio (MEDIO-IMAGE, the layout of" << endl
+       << "                         libmedio, default) or itk (an image as ITK reads and" << endl
+       << "                         writes it)" << endl
        << "  -h, --help             show this help" << endl
        << endl
        << "Options for ECAT7 and Philips files converted into NIfTI:" << endl
@@ -140,12 +186,18 @@ void usage(const char* name)
 
 void usageOfAlias(const char* name, const FormatName& source, const FormatName& target)
 {
-  cout << "Usage: " << name << " <input> [output]" << endl
+  const bool hdf5 = (target.format == CMedIOData::HDF5);
+  cout << "Usage: " << name << (hdf5 ? " [--layout medio|itk]" : "") << " <input> [output]" << endl
        << endl
        << "Converts an image file of the format " << source.name << " into the format " << target.name << "." << endl
        << "The output defaults to the input file name with the extension " << target.extension << "; an" << endl
-       << "existing output file is replaced." << endl
-       << endl
+       << "existing output file is replaced." << endl;
+  if(hdf5)
+  {
+    cout << "--layout itk writes an image as ITK reads and writes it instead of the layout of" << endl
+         << "libmedio (medio, the default)." << endl;
+  }
+  cout << endl
        << "The program is medioConvert under another name, see medioConvert --help." << endl;
 }
 
@@ -362,6 +414,8 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
     error = QString("files of the format of '%1' cannot be written").arg(output);
     return false;
   }
+  if(out->dataFormat() == CMedIOData::HDF5)
+    static_cast<CHDF5File*>(out.data())->setNewFileLayout(newFileLayout);
 
   // the output must not be one of the files of the input (e.g. the data file .v of an
   // Interfile header .hv)
@@ -466,6 +520,8 @@ int runAny(const QString& input, const QString& output, CMedIOData::Format forma
   const bool toNifti = (target == CMedIOData::NIFTI && (source == CMedIOData::ECAT || source == CMedIOData::Philips));
   const bool fromNifti = (source == CMedIOData::NIFTI && (target == CMedIOData::ECAT || target == CMedIOData::Philips));
 
+  if(layoutFits(target) == false)
+    return 1;
   if(hasOptions && toNifti == false)
   {
     cerr << "Error: the options -2, --float, --sidecar and --no-extension are for ECAT7 and "
@@ -507,6 +563,11 @@ int runAlias(int argc, char* argv[], const FormatName& source, const FormatName&
       usageOfAlias(argv[0], source, target);
       return 0;
     }
+    const int layout = layoutOption(argc, argv, i);
+    if(layout < 0 || (layout > 0 && layoutFits(target.format) == false))
+      return 1;
+    if(layout > 0)
+      continue;
     if(arg.startsWith("-"))
     {
       cerr << "Error: unknown option " << argv[i] << endl;
@@ -607,6 +668,11 @@ int main(int argc, char* argv[])
         return 1;
       }
       format = given->format;
+    }
+    else if(arg == "--layout" || arg.startsWith("--layout="))
+    {
+      if(layoutOption(argc, argv, i) < 0)
+        return 1;
     }
     else if(arg.startsWith("-"))
     {
