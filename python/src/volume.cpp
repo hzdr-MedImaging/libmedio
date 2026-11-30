@@ -429,10 +429,25 @@ void applyObliqueSettings(CMedIOData* data, const py::object& oblique, const py:
     setObliqueTolerance(data, py::cast<double>(tolerance));
 }
 
+// the layout of a new HDF5 file given as "medio" or "itk" (None: the default layout)
+void setLayout(CMedIOData* file, const py::object& layout)
+{
+  if(layout.is_none())
+    return;
+  if(py::isinstance<py::str>(layout) == false)
+    raise(PyExc_TypeError, "the layout has to be a str (\"medio\" or \"itk\")");
+  const QString name = py::cast<QString>(layout).toLower();
+  if(name != "medio" && name != "itk")
+    raise(PyExc_ValueError, "unknown layout '" + py::cast<QString>(layout) + "' (\"medio\" or \"itk\")");
+  if(file->dataFormat() != CMedIOData::HDF5)
+    raise(PyExc_ValueError, "only HDF5 files have a layout");
+  static_cast<CHDF5File*>(file)->setNewFileLayout(name == "itk" ? CHDF5File::ITKImage : CHDF5File::MedioImage);
+}
+
 std::unique_ptr<MedIOFile> createFile(const py::object& path, const py::object& likeObject, const py::object& format,
                                       Flag overwrite, const py::object& framesObject, const py::object& attributesObject,
-                                      const py::object& oblique = py::none(), const py::object& interpolation = py::none(),
-                                      const py::object& tolerance = py::none())
+                                      const py::object& layout, const py::object& oblique = py::none(),
+                                      const py::object& interpolation = py::none(), const py::object& tolerance = py::none())
 {
   const MedIOFile* like = nullptr;
   if(likeObject.is_none() == false) {
@@ -467,6 +482,7 @@ std::unique_ptr<MedIOFile> createFile(const py::object& path, const py::object& 
                                    : CMedIODataFactory::createForWriting(fileName, target));
   if(file == nullptr)
     raise(PyExc_ValueError, QString("files of data format %1 cannot be written").arg(static_cast<int>(target)));
+  setLayout(file.get(), layout);
   applyObliqueSettings(file.get(), oblique, interpolation, tolerance);
 
   // the new file replaces all of its files, e.g. also the image file of a NIfTI header/image pair
@@ -942,7 +958,8 @@ Image resampleImage(const Image& image, const QString& interpolation)
 
 // pmedio.save() and Image.save(): nothing is left behind if writing fails
 void saveImage(const py::object& path, const Image& image, const py::object& like, const py::object& format, Flag overwrite,
-               const py::object& oblique, const py::object& interpolation, const py::object& tolerance)
+               const py::object& layout, const py::object& oblique, const py::object& interpolation,
+               const py::object& tolerance)
 {
   const size_t frames = imageFrames(image);
   if(frames < 1 || frames > SHRT_MAX)
@@ -956,7 +973,7 @@ void saveImage(const py::object& path, const Image& image, const py::object& lik
     volumes.push_back(imageVolume(image, k));
 
   const py::object number = like.is_none() ? py::object(py::int_(static_cast<long>(frames))) : py::none();
-  std::unique_ptr<MedIOFile> file = createFile(path, like, format, overwrite, number, image.attributes,
+  std::unique_ptr<MedIOFile> file = createFile(path, like, format, overwrite, number, image.attributes, layout,
                                                oblique, interpolation, tolerance);
   try {
     for(size_t k=0; k < frames; k++)
@@ -1164,6 +1181,16 @@ with ``pmedio.create()`` for writing. It can be used as context manager.
     .def_prop_ro("format", [](const MedIOFile& self) {
       return self.data()->dataFormat();
     }, "data format of the file (pmedio.Format)")
+    .def_prop_ro("layout", [](const MedIOFile& self) -> py::object {
+      if(self.data()->dataFormat() != CMedIOData::HDF5)
+        return py::none();
+      switch(static_cast<const CHDF5File*>(self.data())->layout()) {
+        case CHDF5File::MedioImage: return py::str("medio");
+        case CHDF5File::ITKImage:   return py::str("itk");
+        default:                    return py::none();
+      }
+    }, py::sig("def layout(self, /) -> str | None"),
+       "layout of an HDF5 file: \"medio\" (MEDIO-IMAGE, the layout of libmedio) or \"itk\" (an image of ITK); None for other formats")
     .def_prop_ro("filename", &MedIOFile::fileName, "absolute file name")
     .def_prop_ro("writable", &MedIOFile::writable, "True for files created with pmedio.create()")
     .def_prop_rw("oblique",
@@ -1326,11 +1353,12 @@ HDF5 support: without it, open() and create() fail for them with an error saying
 
   m.def("create", &createFile, py::arg("path"), py::arg("like").none() = py::none(),
         py::arg("format").none() = py::none(), py::arg("overwrite").none() = Flag{false},
-        py::arg("frames").none() = py::none(), py::arg("attributes").none() = py::none(), py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
+        py::arg("frames").none() = py::none(), py::arg("attributes").none() = py::none(),
+        py::arg("layout").none() = py::none(), py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
         py::arg("oblique_tolerance").none() = py::none(),
         py::sig("def create(path: str | os.PathLike[str], like: File | None = None, format: str | None = None, "
                 "overwrite: bool | None = False, frames: int | None = None, "
-                "attributes: dict[str, typing.Any] | None = None, oblique: str | None = None, "
+                "attributes: dict[str, typing.Any] | None = None, layout: str | None = None, oblique: str | None = None, "
                 "interpolation: str | None = None, oblique_tolerance: float | None = None) -> File"), R"doc(
 Create a file for writing. The format is taken from the file name (.v: ECAT7,
 .nii/.nii.gz/.hdr: NIfTI-1, .img/.syn: Philips image/Syntegra, .hv: Interfile as written by
@@ -1348,6 +1376,11 @@ STIR, with the data file .v, .h5/.hdf5/.hdf: HDF5 if libmedio has HDF5 support) 
 ``attributes`` are header attributes to set, as returned by ``File.attributes()``: DICOM
 keywords (e.g. ``{"PatientWeight": 72.5}``) or native fields in the section of the format.
 Invalid values raise a ValueError before the file is created.
+
+``layout`` selects the layout of an HDF5 file: ``"medio"`` (the default: MEDIO-IMAGE, the
+layout of libmedio) or ``"itk"``, an image as ITK and SimpleITK write and read it. An image
+of ITK holds the frames 1..n, written in this order and all with the same position of the
+voxels; frame times and attributes are stored as metadata of the image.
 
 Frames with oblique voxel axes (an affine with a rotation, e.g. of a NIfTI file) are brought
 onto axes parallel to the patient axes where the format cannot store them, see
@@ -1446,14 +1479,16 @@ An image without oblique axes is returned as a copy with float32/float64 data.
     .def("volume", [](const Image& self, size_t frame) { return imageVolume(self, frame); }, py::arg("frame"),
       "frame (0-based) as pmedio.Volume")
     .def("save", [](const Image& self, const py::object& path, const py::object& like, const py::object& format, Flag overwrite,
-                    const py::object& oblique, const py::object& interpolation, const py::object& tolerance) {
-        saveImage(path, self, like, format, overwrite, oblique, interpolation, tolerance);
+                    const py::object& layout, const py::object& oblique, const py::object& interpolation,
+                    const py::object& tolerance) {
+        saveImage(path, self, like, format, overwrite, layout, oblique, interpolation, tolerance);
       }, py::arg("path"), py::arg("like").none() = py::none(), py::arg("format").none() = py::none(),
-      py::arg("overwrite").none() = Flag{false}, py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
+      py::arg("overwrite").none() = Flag{false}, py::arg("layout").none() = py::none(),
+        py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
         py::arg("oblique_tolerance").none() = py::none(),
       py::sig("def save(self, path: str | os.PathLike[str], like: File | None = None, format: str | None = None, "
-              "overwrite: bool | None = False, oblique: str | None = None, "
-                "interpolation: str | None = None, oblique_tolerance: float | None = None) -> None"), "write the image, see pmedio.save()")
+              "overwrite: bool | None = False, layout: str | None = None, oblique: str | None = None, "
+              "interpolation: str | None = None, oblique_tolerance: float | None = None) -> None"), "write the image, see pmedio.save()")
     .def("to_nibabel", &imageToNibabel,
       py::sig("def to_nibabel(self) -> nibabel.nifti1.Nifti1Image"), R"doc(
 The image as nibabel image (``nibabel.Nifti1Image``), e.g. to save it with nibabel or to
@@ -1502,25 +1537,27 @@ patient axes (see ``File.oblique``, ``File.interpolation``, ``File.oblique_toler
 )doc");
 
   m.def("save", [](const py::object& path, const py::object& image, const py::object& like,
-                   const py::object& format, Flag overwrite, const py::object& oblique,
+                   const py::object& format, Flag overwrite, const py::object& layout, const py::object& oblique,
                    const py::object& interpolation, const py::object& tolerance) {
         if(py::isinstance<Image>(image))
-          saveImage(path, py::cast<const Image&>(image), like, format, overwrite, oblique, interpolation, tolerance);
+          saveImage(path, py::cast<const Image&>(image), like, format, overwrite, layout, oblique, interpolation, tolerance);
         else
           saveImage(path, makeImage(image, py::none(), py::none(), py::none(), py::none()), like, format, overwrite,
-                    oblique, interpolation, tolerance);
+                    layout, oblique, interpolation, tolerance);
       }, py::arg("path"), py::arg("image"), py::arg("like").none() = py::none(), py::arg("format").none() = py::none(),
-      py::arg("overwrite").none() = Flag{false}, py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
+      py::arg("overwrite").none() = Flag{false}, py::arg("layout").none() = py::none(),
+        py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
         py::arg("oblique_tolerance").none() = py::none(),
       py::sig("def save(path: str | os.PathLike[str], image: Image | numpy.typing.ArrayLike, like: File | None = None, "
-              "format: str | None = None, overwrite: bool | None = False, oblique: str | None = None, "
-                "interpolation: str | None = None, oblique_tolerance: float | None = None) -> None"), R"doc(
+              "format: str | None = None, overwrite: bool | None = False, layout: str | None = None, oblique: str | None = None, "
+              "interpolation: str | None = None, oblique_tolerance: float | None = None) -> None"), R"doc(
 Write an image (pmedio.Image, or an array with identity affine) into an ECAT7, NIfTI, Philips or
 Interfile file; the format is taken from the file name unless ``format`` is given. The main header is
 made from the image (see pmedio.create()) or converted from ``like``; the attributes of the
 image are set in it. Integer data is stored as integers, float data as float (NIfTI files of
 several frames: float32/float64). Nothing is written if the image is invalid, and no file is
 left behind if writing fails; an existing file is replaced only with ``overwrite=True``.
+``layout="itk"`` writes an HDF5 file as image of ITK (see pmedio.create()).
 An image with oblique voxel axes (an affine with a rotation) keeps its affine in NIfTI and
 HDF5 files. ECAT7, Philips and Interfile files cannot store a rotation: the image is
 resampled onto axes parallel to the patient axes when it is saved into them, which changes

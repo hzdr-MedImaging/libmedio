@@ -91,14 +91,15 @@ def test_stubs_are_precise():
         "def open(path: str | os.PathLike[str], oblique: str | None = None, interpolation: str | None = None, oblique_tolerance: float | None = None) -> File:",
         "def create(path: str | os.PathLike[str], like: File | None = None, format: str | None = None, "
         "overwrite: bool | None = False, frames: int | None = None, "
-        "attributes: dict[str, Any] | None = None, oblique: str | None = None, interpolation: str | None = None, "
-        "oblique_tolerance: float | None = None) -> File:",
+        "attributes: dict[str, Any] | None = None, layout: str | None = None, oblique: str | None = None, "
+        "interpolation: str | None = None, oblique_tolerance: float | None = None) -> File:",
         "def dictionary_entry(keyword_or_tag: str) -> dict[str, Any] | None:",
         "def hdf5_version() -> str | None:",
         "def load(path: str | os.PathLike[str], frames: Sequence[int] | None = None, "
         "orientation: str | None = None, oblique: str | None = None, interpolation: str | None = None, oblique_tolerance: float | None = None) -> Image:",
         "def save(path: str | os.PathLike[str], image: Image | numpy.typing.ArrayLike, like: File | None = None, "
-        "format: str | None = None, overwrite: bool | None = False, oblique: str | None = None, interpolation: str | None = None, oblique_tolerance: float | None = None) -> None:",
+        "format: str | None = None, overwrite: bool | None = False, layout: str | None = None, oblique: str | None = None, interpolation: str | None = None, oblique_tolerance: float | None = None) -> None:",
+        "def layout(self, /) -> str | None:",
         "def oblique(self, handling: str, /) -> None:",
         "def oblique_tolerance(self, /) -> float:",
         "def resample(self, interpolation: str = 'linear') -> Image:",

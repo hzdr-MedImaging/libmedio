@@ -374,8 +374,8 @@ RcppExport SEXP resampleMedio(SEXP data, SEXP affine, SEXP interpolation)
 // writeMedio()
 
 RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStart, SEXP frameDuration,
-                           SEXP attributes, SEXP like, SEXP format, SEXP overwrite, SEXP oblique, SEXP interpolation,
-                           SEXP tolerance)
+                           SEXP attributes, SEXP like, SEXP format, SEXP overwrite, SEXP layout, SEXP oblique,
+                           SEXP interpolation, SEXP tolerance)
 {
   BEGIN_RCPP
 
@@ -388,6 +388,17 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
   if(newFile == nullptr)
     fail(QString("files of format '%1' cannot be written").arg(CMedIODataFactory::formatName(target)));
   applyObliqueSettings(newFile.get(), oblique, interpolation, tolerance);
+
+  // the layout of an HDF5 file: "medio" (the default) or "itk"
+  if(Rf_isNull(layout) == false) {
+    const QString layoutName = stringOf(layout).toLower();
+    if(layoutName != "medio" && layoutName != "itk")
+      fail("unknown layout '" + stringOf(layout) + "' (\"medio\" or \"itk\")");
+    if(newFile->dataFormat() != CMedIOData::HDF5)
+      fail("only HDF5 files have a layout");
+    static_cast<CHDF5File*>(newFile.get())->setNewFileLayout(layoutName == "itk" ? CHDF5File::ITKImage
+                                                                                : CHDF5File::MedioImage);
+  }
   if(Rcpp::as<bool>(overwrite) == false) {
     const QStringList names = newFile->fileNames();
     for(int i=0; i < names.size(); i++) {

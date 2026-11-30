@@ -78,6 +78,17 @@ class CHDF5FilePrivate;
 //! fails. HDF5 files of other layouts are identified, but cannot be opened;
 //! openError() gives the reason.
 //!
+//! Images written by ITK (itk::HDF5ImageIO, group /ITKImage/0) are read as well:
+//! images with three dimensions as one volume, images with four dimensions as the
+//! frames 1..n. Their values are returned as float32 (integers of up to 16 bits,
+//! float32) or float64 (wider integers, float64), their geometry is that of the
+//! origin, spacing and directions of ITK, which uses LPS coordinates like libmedio.
+//! The entries of the metadata of the image are the attributes of the main header;
+//! see docs/hdf5.md for the frame times and for what libmedio stores there.
+//! Images with several components per voxel are not supported. layout() tells
+//! which layout an open file has, and setNewFileLayout() makes the object write
+//! images of ITK.
+//!
 //! The HDF5 library is used by one thread at a time (all objects of this class
 //! share one lock).
 class CHDF5File : public CMedIOData
@@ -98,7 +109,7 @@ class CHDF5File : public CMedIOData
     //! @brief version of the HDF5 library used, e.g. "1.10.10" (empty without HDF5 support)
     static QString libraryVersion();
 
-    //! @brief open an image file of the layout MEDIO-IMAGE for reading
+    //! @brief open an image file of the layout MEDIO-IMAGE or of ITK for reading
     //!        (QIODevice::ReadOnly) or a new file for writing (QIODevice::WriteOnly)
     //! @return false if the file cannot be opened, openError() gives the reason
     bool open(QIODevice::OpenModeFlag mode);
@@ -114,6 +125,27 @@ class CHDF5File : public CMedIOData
 
     //! @brief the reason why the last open() or finish() failed (empty if it did not)
     QString openError() const;
+
+    //! @enum the layouts of HDF5 files
+    enum Layout { NoLayout = 0,   //!< no file is open
+                  MedioImage,     //!< MEDIO-IMAGE, the layout of libmedio (docs/hdf5.md)
+                  ITKImage        //!< an image written by ITK (itk::HDF5ImageIO)
+                };
+    //! @brief the layout of the open file (NoLayout if none is open)
+    Layout layout() const;
+
+    //! @brief the layout of the files this object writes: MedioImage (the default) or
+    //!        ITKImage, to be set before open(QIODevice::WriteOnly)
+    //! @return false for another value
+    //!
+    //! An image of ITK (itk::HDF5ImageIO) holds the frames 1..n of one gate and bed
+    //! position, written in their order and all with the same position of the voxels: an
+    //! image with three dimensions for one frame, with four for several. The values are
+    //! written as float32 or float64 like those of the own layout. ITK has no place for
+    //! the frame times and the attributes: libmedio writes them as entries of the
+    //! metadata of the image, which other programs show or ignore (docs/hdf5.md).
+    bool setNewFileLayout(Layout layout);
+    Layout newFileLayout() const;
 
     //! @brief number of volumes: all frames, gates and bed positions (0 if the file is not open)
     int numVolumes() const;

@@ -28,7 +28,7 @@
 }
 \usage{
 writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
-           oblique = c("resample", "always", "closest", "error"),
+           layout = NULL, oblique = c("resample", "always", "closest", "error"),
            interpolation = c("linear", "nearest"), tolerance = 0.1)
 }
 \arguments{
@@ -57,6 +57,13 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
   }
   \item{overwrite}{
     if \code{TRUE}, an existing file is replaced, otherwise it is an error.
+  }
+  \item{layout}{
+    layout of an HDF5 file: \code{"medio"} (the default, also for
+    \code{NULL}: the layout of libmedio) or \code{"itk"}, an image as ITK
+    and SimpleITK read and write it. An image of ITK has one position of
+    the voxels for all frames; the frame times and the attributes are stored
+    as metadata of the image. An error for files of other formats.
   }
   \item{oblique}{
     what is done with an image with oblique voxel axes (an affine with a

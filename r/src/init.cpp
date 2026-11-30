@@ -32,7 +32,7 @@ static const R_CallMethodDef callMethods[] =
   { "readEcat",  (DL_FUNC)&readEcat,  5 },
   { "writeEcat", (DL_FUNC)&writeEcat, 4 },
   { "readMedio",  (DL_FUNC)&readMedio,  6 },
-  { "writeMedio", (DL_FUNC)&writeMedio, 12 },
+  { "writeMedio", (DL_FUNC)&writeMedio, 13 },
   { "resampleMedio", (DL_FUNC)&resampleMedio, 3 },
   { "medioHDF5",  (DL_FUNC)&medioHDF5,  0 },
   { NULL, NULL, 0 }

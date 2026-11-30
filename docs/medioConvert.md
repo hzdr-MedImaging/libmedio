@@ -3,14 +3,16 @@ The command line tool `medioConvert` converts a complete image file of any
 format libmedio reads (ECAT7, NIfTI, Philips, Interfile, microPET, HDF5) into
 any format it writes (ECAT7, NIfTI, Philips, Interfile, HDF5):
 ```bash
-medioConvert [-f|--format ecat|nifti|philips|interfile|hdf5]
+medioConvert [-f|--format ecat|nifti|philips|interfile|hdf5] [--layout medio|itk]
              [--resample[=linear|nearest] | --no-resample] [--oblique-tolerance=<voxels>]
              [-2] [--float] [--sidecar] [--no-extension] <input> <output>
 ```
 The format of the output is the one of its file name (`.v`, `.nii`,
 `.nii.gz`, `.hdr`, `.img`, `.syn`, `.hv`, `.h5`, `.hdf5`, `.hdf`) unless
 `--format` gives it. HDF5 files need a libmedio built with HDF5 support
-(`medioConvert --help` says whether it has it). `-2`, `--float`, `--sidecar`
+(`medioConvert --help` says whether it has it); `--layout itk` writes them as
+images of ITK instead of the layout of libmedio, see [HDF5](hdf5.md#images-of-itk)
+(also `ecat2hdf5 --layout itk pet.v`). `-2`, `--float`, `--sidecar`
 and `--no-extension` are the options for ECAT7 and Philips files converted into
 NIfTI, see [NIfTI](nifti.md); other conversions refuse them.
 
