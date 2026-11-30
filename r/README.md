@@ -79,8 +79,9 @@ export PKG_CONFIG_PATH="$(brew --prefix qt@5)/lib/pkgconfig"
 HDF5 support is optional: if the serial HDF5 library (C API, 1.10 or newer;
 Debian/Ubuntu: `libhdf5-dev`, Homebrew: `hdf5`) is found with `pkg-config`
 when the package is installed, images of the layout of
-[docs/hdf5.md](../docs/hdf5.md) are read and written like the other formats,
-and `medioHDF5()` returns the version of the library; otherwise it returns
+[docs/hdf5.md](../docs/hdf5.md) are read and written like the other formats
+(also the images ITK and SimpleITK write; `writeMedio(..., layout = "itk")`
+writes them), and `medioHDF5()` returns the version of the library; otherwise it returns
 `NA`, and HDF5 files are refused with an error saying so. The environment
 variable `RMEDIO_HDF5=yes` requires the library (the installation fails
 without it), `RMEDIO_HDF5=no` builds without it, and `HDF5_CFLAGS`/`HDF5_LIBS`

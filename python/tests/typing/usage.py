@@ -110,6 +110,10 @@ def load_save(source: str, target: pathlib.Path) -> float:
     volume.attributes = {"DecayFactor": 1.25}
     volume.attributes = None
     image.save(target, format=pmedio.Format.NIFTI, overwrite=True)
+    image.save(target, format=pmedio.Format.HDF5, overwrite=True, layout="itk")
+    pmedio.save(target, image, overwrite=True, layout=None)
+    with pmedio.create(target, overwrite=True, layout="medio") as created:
+        layout: str | None = created.layout
     pmedio.save(target, image, overwrite=True)
     pmedio.save(target, np.zeros((4, 4, 2), dtype=np.int16), overwrite=True)
     with pmedio.open(source) as like:

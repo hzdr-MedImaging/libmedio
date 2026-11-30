@@ -31,8 +31,8 @@ The image side of PET uses DICOM, NIfTI with BIDS sidecars, Interfile and
 ECAT. libmedio therefore defines a small, versioned layout and borrows the
 names and units of the metadata from DICOM and BIDS instead of inventing
 them. For the exchange with other tools libmedio also reads the HDF5 files of
-ITK (see [Images of ITK](#images-of-itk)); writing them and MINC 2 are planned
-(phase 5).
+ITK and writes them on request (see [Images of ITK](#images-of-itk)); MINC 2
+is planned (phase 5).
 
 ## Design principles
 
@@ -394,7 +394,8 @@ and writes it like this:
 ITK (`itk::HDF5ImageIO`, also SimpleITK and the programs built on them) stores
 an image in the group `/ITKImage/0`. libmedio reads these files with the same
 class and format (`CHDF5File`, `CMedIOData::HDF5`); `CHDF5File::layout()` tells
-which layout an open file has. Writing them is phase 5b.
+which layout an open file has. New files have the layout of libmedio unless the
+layout of ITK is asked for, see [Writing images of ITK](#writing-images-of-itk).
 
 ```text
 /ITKVersion, /HDFVersion             string [1]
@@ -440,6 +441,41 @@ which layout an open file has. Writing them is phase 5b.
 - ITK declares its strings with the character set ASCII, whatever bytes they
   hold, and cannot read strings declared as UTF-8; libmedio reads both and
   takes the bytes as UTF-8.
+
+### Writing images of ITK
+
+The layout of a new HDF5 file is an option; the default is always
+MEDIO-IMAGE. An image of ITK is written with
+`CHDF5File::setNewFileLayout(CHDF5File::ITKImage)` before the file is opened,
+in Python with `pmedio.create(..., layout="itk")` and `save(..., layout="itk")`,
+in R with `writeMedio(..., layout = "itk")`, and on the command line with
+`medioConvert --layout itk` (also with the names `<source>2hdf5`).
+
+- The image has the frames 1..n of one gate and bed position, written in
+  this order: one frame is an image with three dimensions, several frames an
+  image with four. All frames have the same position of the voxels. Volumes
+  that do not fit (gates, bed positions, frames out of order or at another
+  position) are refused, and no file is left behind.
+- The values are the physical values as float32 or float64 (`VoxelType`
+  `FLOAT` or `DOUBLE`), as in the layout of libmedio, with the same chunks and
+  filters.
+- `Origin`, `Spacing` and `Directions` are those of the affine of the volumes
+  (LPS, mm). For the fourth axis, origin and spacing are the start of the
+  first frame and the duration of the frames in seconds if all frames have
+  the same duration and follow each other without a gap, otherwise 0 and 1.
+- The attributes of the dictionary are entries of `MetaData`, each as one
+  text: numbers as text (`PatientWeight` = `72.5`), several values of a key
+  separated by a backslash as in DICOM (`CorrectedImage` = `DECY\ATTN`). ITK
+  reads a file only if every entry is a dataset of one string or of numbers,
+  and programs like SimpleITK show strings only. Code sequences, the native
+  fields of the source format and other keys are in `MEDIO_JSON` only, with
+  the frame attributes and the frame times of every frame.
+- libmedio reads such a file with everything it wrote: values, positions,
+  frame times and all attributes. Another program that reads and writes the
+  image again keeps what it knows: the values and the geometry, usually the
+  entries of the metadata, but not necessarily `MEDIO_JSON`.
+- `ITKVersion` and `HDFVersion` are not written, as the file is not written
+  by ITK; ITK does not need them.
 
 ## Identification
 
@@ -490,7 +526,8 @@ which layout an open file has. Writing them is phase 5b.
 | 4 (done) | reading and writing (C++, Python and R) and the conversion from and into all writable formats, on the command line with [`medioConvert`](medioConvert.md) (`ecat2hdf5`, `hdf52nifti`, ...) | fixtures of `testsuite/hdf5/data` with the values `h5py` reads (`generate_fixtures.py`), files of the prototype compared with `h5py`; `testConversions` with HDF5 as target, files written by libmedio checked with `check_hdf5.py` and read with `h5py` |
 | 4d (done) | version 1.0 of the layout: definitions compared with the DICOM standard and UCUM, unit table, open points decided | see [Verification](#verification) |
 | 5a (done) | reading the images of ITK (`/ITKImage/0`) | fixtures written as ITK writes them, with the values and positions SimpleITK reads from them (`testsuite/hdf5/data/itk`); files written by SimpleITK read with pmedio |
-| 5b | writing the images of ITK (option `layout`); MINC 2 with libminc as further optional dependency | comparison with SimpleITK and the MINC tools |
+| 5b (done) | writing the images of ITK on request (option `layout` of the library, pmedio, Rmedio and `medioConvert`) | every test dataset written as image of ITK and read with SimpleITK (values, positions, metadata) and with h5py (structure) |
+| 5c | MINC 2 with libminc as further optional dependency | comparison with the MINC tools |
 
 ## Decisions
 

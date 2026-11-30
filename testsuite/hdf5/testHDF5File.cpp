@@ -67,6 +67,8 @@ class TestHDF5File : public QObject
     void writeNewFile();
     void writeErrors();
     void writeGeneric();
+    void writeItk();
+    void writeItkErrors();
     void fileNames();
 };
 
@@ -956,6 +958,156 @@ void TestHDF5File::writeGeneric()
 }
 
 // the names of HDF5 files
+// images of ITK are written on request: one frame as image with three dimensions, several
+// frames as image with four, with the frame times and attributes as metadata. (That ITK
+// reads these files is checked with SimpleITK by the Python tests.)
+void TestHDF5File::writeItk()
+{
+  if(CHDF5File::hasSupport() == false)
+    QSKIP("no HDF5 support");
+
+  QTemporaryDir tmpDir;
+  QVERIFY(tmpDir.isValid());
+
+  // the layout of new files is a property of the object
+  {
+    CHDF5File file(tmpDir.filePath("layout.h5"));
+    QCOMPARE(file.newFileLayout(), CHDF5File::MedioImage);
+    QCOMPARE(file.layout(), CHDF5File::NoLayout);
+    QVERIFY(file.setNewFileLayout(CHDF5File::NoLayout) == false);
+    QCOMPARE(file.newFileLayout(), CHDF5File::MedioImage);
+    QVERIFY(file.setNewFileLayout(CHDF5File::ITKImage));
+    QCOMPARE(file.newFileLayout(), CHDF5File::ITKImage);
+    QCOMPARE(file.layout(), CHDF5File::NoLayout);
+  }
+
+  QJsonObject attributes;
+  attributes["PatientName"] = QString::fromUtf8("M\xc3\xbcller^Hans");
+  attributes["PatientWeight"] = 72.5;
+  attributes["SeriesNumber"] = 4;
+  attributes["Units"] = QString("BQML");
+  attributes["AcquisitionDateTime"] = QString("2026-06-03T17:04:56+02:00");
+  attributes["CorrectedImage"] = QJsonArray() << "DECY" << "ATTN";
+  attributes["RadionuclideCodeSequence"] = QJsonObject{{"CodeValue", "C-111A1"}, {"CodingSchemeDesignator", "SRT"}};
+  attributes["ECAT7"] = QJsonObject{{"Study_Type", "DYNAMIC"}};
+  CHDF5MainHeader mainHeader;
+  QVERIFY(mainHeader.updateAttributes(attributes));
+
+  // frames: 1 (one image with three dimensions), 3 with equal durations, 3 with others
+  const double starts[3][3] = { { 5.0, 0.0, 0.0 }, { 10.0, 40.0, 70.0 }, { 0.0, 30.5, 90.5 } };
+  const double durations[3][3] = { { 20.0, 0.0, 0.0 }, { 30.0, 30.0, 30.0 }, { 30.5, 60.0, 120.25 } };
+  const int counts[3] = { 1, 3, 3 };
+  for(int c = 0; c < 3; c++)
+  {
+    const QString fileName = tmpDir.filePath(QString("itk-%1.h5").arg(c));
+    QVERIFY(writeFile(fileName, "an existing file"));
+    {
+      CHDF5File file(fileName);
+      QVERIFY(file.setNewFileLayout(CHDF5File::ITKImage));
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      QCOMPARE(file.layout(), CHDF5File::ITKImage);
+      QVERIFY(file.writeMainHeader(mainHeader));
+      for(int k = 0; k < counts[c]; k++)
+      {
+        CHDF5FrameHeader header = frameHeaderOf(static_cast<short>(k + 1), 1, 0, starts[c][k], durations[c][k], 10.0);
+        QVERIFY(header.updateAttributes(QJsonObject{{"DecayFactor", 1.0 + 0.01 * k}}));
+        QVERIFY(file.writeMatrix(floatVolume(24, 100.0f * k), header));
+      }
+      // a frame written again replaces the one written before
+      CHDF5FrameHeader again = frameHeaderOf(1, 1, 0, starts[c][0], durations[c][0], 10.0);
+      QVERIFY(again.updateAttributes(QJsonObject{{"DecayFactor", 1.0}}));
+      QVERIFY(file.writeMatrix(floatVolume(24, 0.5f), again));
+      QCOMPARE(file.numVolumes(), counts[c]);
+      // the existing file is replaced when the new one is complete
+      QCOMPARE(CHDF5File(fileName).isOfType(fileName), false);
+      QVERIFY(file.finish());
+      // the object keeps its layout for the next file
+      QCOMPARE(file.newFileLayout(), CHDF5File::ITKImage);
+    }
+
+    CHDF5File file(fileName);
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+    QCOMPARE(file.layout(), CHDF5File::ITKImage);
+    QCOMPARE(file.numVolumes(), counts[c]);
+
+    // all attributes are read again, also those ITK has no entry for
+    CHDF5MainHeader* read = NULL;
+    QVERIFY(file.readMainHeader(read) && read != NULL);
+    QScopedPointer<CHDF5MainHeader> readGuard(read);
+    QCOMPARE(jsonText(read->attributes()), jsonText(mainHeader.attributes()));
+
+    for(int k = 0; k < counts[c]; k++)
+    {
+      QByteArray* data = NULL;
+      CHDF5FrameHeader* header = NULL;
+      QVERIFY(file.readVolumeMatrix(data, header, k) && data != NULL && header != NULL);
+      QScopedPointer<QByteArray> dataGuard(data);
+      QScopedPointer<CHDF5FrameHeader> headerGuard(header);
+      QCOMPARE(*data, floatVolume(24, k == 0 ? 0.5f : 100.0f * k));
+      QCOMPARE(static_cast<int>(header->frame()), k + 1);
+      QCOMPARE(header->dataType(), CMedIOVolume::Float32);
+      QCOMPARE(header->units(), QString("BQML"));
+      QCOMPARE(header->frameStart(), starts[c][k]);
+      QCOMPARE(header->frameDuration(), durations[c][k]);
+      QCOMPARE(header->attribute("DecayFactor").toDouble(), 1.0 + 0.01 * k);
+      double written[3][4], m[3][4];
+      frameHeaderOf(1, 1, 0, 0.0, 0.0, 10.0).affine(written);
+      header->affine(m);
+      for(int i = 0; i < 12; i++)
+        QCOMPARE(m[i / 4][i % 4], written[i / 4][i % 4]);
+    }
+  }
+}
+
+// what an image of ITK cannot hold is refused, and no file is left behind
+void TestHDF5File::writeItkErrors()
+{
+  if(CHDF5File::hasSupport() == false)
+    QSKIP("no HDF5 support");
+
+  QTemporaryDir tmpDir;
+  QVERIFY(tmpDir.isValid());
+  const QString fileName = tmpDir.filePath("image.h5");
+  const QByteArray data = floatVolume(24, 0.0f);
+  CHDF5MainHeader mainHeader;
+
+  CHDF5File file(fileName);
+  QVERIFY(file.setNewFileLayout(CHDF5File::ITKImage));
+  QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader));
+
+  // no gates and bed positions
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(1, 2, 0, 0.0, 60.0, 10.0)) == false);
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(1, 1, 1, 0.0, 60.0, 10.0)) == false);
+  // the frames in their order, starting with 1
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(2, 1, 0, 0.0, 60.0, 10.0)) == false);
+  QCOMPARE(file.numVolumes(), 0);
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(1, 1, 0, 0.0, 60.0, 10.0)));
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(3, 1, 0, 60.0, 60.0, 10.0)) == false);
+  // one position of the voxels for all frames
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(2, 1, 0, 60.0, 60.0, 20.0)) == false);
+  // an axis without direction
+  CHDF5FrameHeader flat = frameHeaderOf(2, 1, 0, 60.0, 60.0, 10.0);
+  double m[3][4];
+  flat.affine(m);
+  m[0][2] = m[1][2] = m[2][2] = 0.0;
+  flat.setAffine(m);
+  QVERIFY(file.writeMatrix(data, flat) == false);
+  QCOMPARE(file.numVolumes(), 1);
+  QVERIFY(file.writeMatrix(data, frameHeaderOf(2, 1, 0, 60.0, 60.0, 10.0)));
+  QCOMPARE(file.numVolumes(), 2);
+  QVERIFY(file.finish());
+  QVERIFY(QFileInfo::exists(fileName));
+
+  // a file without a volume is not written
+  const QString empty = tmpDir.filePath("empty.h5");
+  CHDF5File none(empty);
+  QVERIFY(none.setNewFileLayout(CHDF5File::ITKImage));
+  QVERIFY(none.open(QIODevice::WriteOnly) && none.writeMainHeader(mainHeader));
+  QVERIFY(none.finish() == false);
+  QVERIFY(QFileInfo::exists(empty) == false);
+  QCOMPARE(QDir(tmpDir.path()).entryList(QDir::Files), QStringList() << "image.h5");
+}
+
 void TestHDF5File::fileNames()
 {
   foreach(const QString& name, QStringList() << "image.h5" << "image.hdf5" << "image.hdf" << "IMAGE.H5" << "/a/b.c/image.Hdf5")

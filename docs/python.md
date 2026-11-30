@@ -110,7 +110,9 @@ an entry of the dictionary, see [Format independent header attributes](header-at
 ## HDF5
 HDF5 files (`.h5`, `.hdf5`, `.hdf`, see [hdf5.md](hdf5.md)) are read and
 written like the other formats if libmedio was built with the HDF5 library;
-the images ITK and SimpleITK write into HDF5 files are read as well:
+the images ITK and SimpleITK write into HDF5 files are read as well, and
+`create()` and `save()` write them with `layout="itk"` (`File.layout` tells the
+layout of an HDF5 file, `"medio"` or `"itk"`):
 `pmedio.hdf5_version()` returns the version of that library, or `None` without
 HDF5 support, where `open()` and `create()` fail for HDF5 files with an error
 saying so. A new HDF5 file gets its name when it is closed; `close()` raises

@@ -86,7 +86,8 @@ class CHDF5FilePrivate;
 //! The entries of the metadata of the image are the attributes of the main header;
 //! see docs/hdf5.md for the frame times and for what libmedio stores there.
 //! Images with several components per voxel are not supported. layout() tells
-//! which layout an open file has.
+//! which layout an open file has, and setNewFileLayout() makes the object write
+//! images of ITK.
 //!
 //! The HDF5 library is used by one thread at a time (all objects of this class
 //! share one lock).
@@ -132,6 +133,19 @@ class CHDF5File : public CMedIOData
                 };
     //! @brief the layout of the open file (NoLayout if none is open)
     Layout layout() const;
+
+    //! @brief the layout of the files this object writes: MedioImage (the default) or
+    //!        ITKImage, to be set before open(QIODevice::WriteOnly)
+    //! @return false for another value
+    //!
+    //! An image of ITK (itk::HDF5ImageIO) holds the frames 1..n of one gate and bed
+    //! position, written in their order and all with the same position of the voxels: an
+    //! image with three dimensions for one frame, with four for several. The values are
+    //! written as float32 or float64 like those of the own layout. ITK has no place for
+    //! the frame times and the attributes: libmedio writes them as entries of the
+    //! metadata of the image, which other programs show or ignore (docs/hdf5.md).
+    bool setNewFileLayout(Layout layout);
+    Layout newFileLayout() const;
 
     //! @brief number of volumes: all frames, gates and bed positions (0 if the file is not open)
     int numVolumes() const;

@@ -178,6 +178,7 @@ class TestMedioConvert : public QObject
     void niftiOptionsOfOtherConversions();
     void defaultOutput();
     void formatOption();
+    void layoutOption();
     void existingOutput();
     void errors();
     void inputIsKept();
@@ -423,6 +424,69 @@ void TestMedioConvert::defaultOutput()
     QCOMPARE(run(tool("hdf52ecat"), QStringList() << m_tmp.filePath("default/image.h5")).exitCode, 0);
     QCOMPARE(difference(input, m_tmp.filePath("default/image.v"), CMedIOData::ECAT), QString());
   }
+}
+
+// --layout gives the layout of an HDF5 file: an image of ITK instead of the layout of libmedio
+void TestMedioConvert::layoutOption()
+{
+  if(m_data == false)
+    QSKIP("no test data");
+  if(CHDF5File::hasSupport() == false)
+    QSKIP("no HDF5 support");
+
+  QDir(m_tmp.path()).mkdir("layout");
+  const QDir dir(m_tmp.filePath("layout"));
+  const QString input = sourceOf(Formats[0]);
+
+  struct Case { const char* program; QStringList options; CHDF5File::Layout layout; };
+  const Case cases[] = {
+    { "medioConvert", QStringList(), CHDF5File::MedioImage },
+    { "medioConvert", QStringList() << "--layout" << "medio", CHDF5File::MedioImage },
+    { "medioConvert", QStringList() << "--layout" << "itk", CHDF5File::ITKImage },
+    { "medioConvert", QStringList() << "--layout=ITK", CHDF5File::ITKImage },
+    { "ecat2hdf5", QStringList(), CHDF5File::MedioImage },
+    { "ecat2hdf5", QStringList() << "--layout" << "itk", CHDF5File::ITKImage },
+    { "ecat2hdf5", QStringList() << "--layout=itk", CHDF5File::ITKImage }
+  };
+  for(unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+  {
+    const QString output = dir.filePath(QString("layout-%1.h5").arg(i));
+    const Result result = run(tool(cases[i].program), cases[i].options + (QStringList() << input << output));
+    QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+    CHDF5File file(output);
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+    QCOMPARE(file.layout(), cases[i].layout);
+    file.close();
+    QCOMPARE(difference(input, output, CMedIOData::HDF5), QString());
+
+    // an image of ITK is converted like any other file
+    const QString back = dir.filePath(QString("back-%1.v").arg(i));
+    QCOMPARE(run(tool("hdf52ecat"), QStringList() << output << back).exitCode, 0);
+    QCOMPARE(difference(input, back, CMedIOData::ECAT), QString());
+    QVERIFY(QFile::remove(output) && QFile::remove(back));
+  }
+
+  // the option is for HDF5 files, and there are two layouts
+  struct Error { const char* program; QStringList arguments; const char* message; };
+  const Error errors[] = {
+    { "medioConvert", QStringList() << "--layout" << "itk" << input << dir.filePath("a.nii"), "for HDF5 files only" },
+    { "medioConvert", QStringList() << "--layout" << "minc" << input << dir.filePath("a.h5"), "is no layout of HDF5 files" },
+    { "medioConvert", QStringList() << input << dir.filePath("a.h5") << "--layout", "needs a layout" },
+    { "ecat2interfile", QStringList() << "--layout" << "itk" << input << dir.filePath("a.hv"), "for HDF5 files only" },
+    { "ecat2hdf5", QStringList() << "--layout=nexus" << input << dir.filePath("a.h5"), "is no layout of HDF5 files" }
+  };
+  for(unsigned i = 0; i < sizeof(errors) / sizeof(errors[0]); i++)
+  {
+    const Result result = run(tool(errors[i].program), errors[i].arguments);
+    QVERIFY2(result.exitCode == 1, qPrintable(errors[i].arguments.join(' ')));
+    QVERIFY2(result.error.contains(errors[i].message), qPrintable(result.error));
+  }
+  QCOMPARE(dir.entryList(QDir::Files), QStringList());
+
+  // the help names the option
+  QVERIFY(run(tool("medioConvert"), QStringList() << "--help").output.contains("--layout <layout>"));
+  QVERIFY(run(tool("ecat2hdf5"), QStringList() << "--help").output.contains("[--layout medio|itk]"));
+  QVERIFY(run(tool("ecat2interfile"), QStringList() << "--help").output.contains("--layout") == false);
 }
 
 // --format gives the format of a name without known extension

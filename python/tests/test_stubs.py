@@ -91,13 +91,14 @@ def test_stubs_are_precise():
         "def open(path: str | os.PathLike[str]) -> File:",
         "def create(path: str | os.PathLike[str], like: File | None = None, format: str | None = None, "
         "overwrite: bool | None = False, frames: int | None = None, "
-        "attributes: dict[str, Any] | None = None) -> File:",
+        "attributes: dict[str, Any] | None = None, layout: str | None = None) -> File:",
         "def dictionary_entry(keyword_or_tag: str) -> dict[str, Any] | None:",
         "def hdf5_version() -> str | None:",
         "def load(path: str | os.PathLike[str], frames: Sequence[int] | None = None, "
         "orientation: str | None = None) -> Image:",
         "def save(path: str | os.PathLike[str], image: Image | numpy.typing.ArrayLike, like: File | None = None, "
-        "format: str | None = None, overwrite: bool | None = False) -> None:",
+        "format: str | None = None, overwrite: bool | None = False, layout: str | None = None) -> None:",
+        "def layout(self, /) -> str | None:",
         "def frame_start(self, values: Sequence[float], /) -> None:",
         "def to_nibabel(self) -> nibabel.nifti1.Nifti1Image:",
         "def from_nibabel(image: nibabel.spatialimages.SpatialImage, frame_start: Sequence[float] | None = None, "
