@@ -31,8 +31,8 @@ The image side of PET uses DICOM, NIfTI with BIDS sidecars, Interfile and
 ECAT. libmedio therefore defines a small, versioned layout and borrows the
 names and units of the metadata from DICOM and BIDS instead of inventing
 them. For the exchange with other tools libmedio also reads the HDF5 files of
-ITK and writes them on request (see [Images of ITK](#images-of-itk)); MINC 2
-is planned (phase 5).
+ITK and writes them on request (see [Images of ITK](#images-of-itk)), and
+reads MINC 2 files (see [MINC 2 files](#minc-2-files)).
 
 ## Design principles
 
@@ -343,7 +343,8 @@ libmedio reads the layout as follows (`CHDF5File`, `src/hdf5/`):
 
 - A file is opened if its root attribute `Format` is `MEDIO-IMAGE` and the
   major version of `FormatVersion` is 1, or if it is an image of ITK (see
-  [Images of ITK](#images-of-itk)). A file that violates the layout is
+  [Images of ITK](#images-of-itk)) or a MINC 2 file (see
+  [MINC 2 files](#minc-2-files)). A file that violates the layout is
   refused, with the reason in `CHDF5File::openError()`; objects that are not
   part of the layout are ignored.
 - The format independent interface (`frameNumbers()`, `readVolume()`,
@@ -477,6 +478,57 @@ in R with `writeMedio(..., layout = "itk")`, and on the command line with
 - `ITKVersion` and `HDFVersion` are not written, as the file is not written
   by ITK; ITK does not need them.
 
+## MINC 2 files
+
+MINC 2 files (`.mnc`, written by the MINC tools, libminc and the programs built
+on them) are HDF5 files with the group `/minc-2.0`. libmedio reads them with
+the HDF5 library alone, without libminc, like the other HDF5 files:
+`CHDF5File::layout()` is `MINC2Image`. Writing them is not supported yet.
+
+```text
+/minc-2.0                            @minc_version, @ident, @history
+/minc-2.0/image/0/image              the voxels, @dimorder = "time,zspace,yspace,xspace", @valid_range
+/minc-2.0/image/0/image-min, -max    the real range of the image or of its first one or two dimensions
+/minc-2.0/dimensions/xspace, ...     @step, @start, @direction_cosines, @length
+/minc-2.0/dimensions/time            the start times of the frames
+/minc-2.0/info/time-width            the durations of the frames
+/minc-2.0/info/patient, study, ...   the attributes of the file
+```
+
+- **Dimensions**: `xspace`, `yspace` and `zspace` in any order, after `time`
+  if the image has frames. The voxels are returned in the order of the file:
+  the last dimension is the first voxel axis. Images with a vector dimension,
+  with other dimensions, or with dimensions in space at other than regular
+  steps are refused.
+- **Values**: floating point values are the real values. Integers are scaled
+  as MINC defines it: a stored value of the valid range (`valid_range`, by
+  default the range of the data type) is mapped linearly onto the real range
+  given by `image-min` and `image-max` for the part of the image it belongs to
+  (the image, or every index of its first one or two dimensions, e.g. every
+  plane of every frame); values outside of the valid range are taken as its
+  limits. libmedio returns float32 (integers of up to 16 bits, float32) or
+  float64. MINC has no unit of the values.
+- **Geometry**: voxel index i of a dimension is at `start + i × step` along the
+  direction cosines of the dimension (default: the axis of its name). The
+  world coordinates of MINC have x towards the right, y towards anterior and z
+  towards superior; libmedio uses LPS, so x and y are negated. Oblique axes
+  are kept.
+- **Frame times**: the values of the dimension `time` are the start times of
+  the frames and those of `time-width` their durations (s); a dimension with
+  a regular step gives start + k × step and the step as duration. Without
+  them the times are 0.
+- **Attributes**: the attributes of the variables of `/minc-2.0/info` are the
+  native fields of the file, in the section `MINC` by variable (e.g.
+  `MINC.patient.full_name`). Those with one meaning and unit are attributes of
+  the dictionary: `patient:full_name` (`PatientName`), `identification`
+  (`PatientID`), `birthdate` (`PatientBirthDate`), `sex` (`PatientSex`) and
+  `weight` (`PatientWeight`, kg); `acquisition:tracer`
+  (`Radiopharmaceutical`), `radionuclide_halflife` (`RadionuclideHalfLife`, s)
+  and `injection_dose` (`RadionuclideTotalDose`, Bq) if `dose_units` is one of
+  Bq, kBq, MBq, GBq, mCurie/mCi or uCurie/uCi. Dates and times of the study
+  and of the injection are not converted, as their notation differs between
+  the programs that write them; they are in the section `MINC`.
+
 ## Identification
 
 1. An HDF5 file starts with the signature `\x89HDF\r\n\x1a\n`, at offset 0 or,
@@ -484,9 +536,9 @@ in R with `writeMedio(..., layout = "itk")`, and on the command line with
    the HDF5 library, so that a build without HDF5 support can still report
    "HDF5 file, but this build has no HDF5 support".
 2. The root attribute `Format` identifies the layout. A file without it that
-   has the group `/ITKImage/0` is an image of ITK. Other HDF5 files are
-   reported as HDF5 files of an unknown layout (group `/minc-2.0`: MINC 2,
-   phase 5).
+   has the group `/ITKImage/0` is an image of ITK, one with the group
+   `/minc-2.0` a MINC 2 file. Other HDF5 files are reported as HDF5 files of an
+   unknown layout.
 
 ## Implementation
 
@@ -527,7 +579,8 @@ in R with `writeMedio(..., layout = "itk")`, and on the command line with
 | 4d (done) | version 1.0 of the layout: definitions compared with the DICOM standard and UCUM, unit table, open points decided | see [Verification](#verification) |
 | 5a (done) | reading the images of ITK (`/ITKImage/0`) | fixtures written as ITK writes them, with the values and positions SimpleITK reads from them (`testsuite/hdf5/data/itk`); files written by SimpleITK read with pmedio |
 | 5b (done) | writing the images of ITK on request (option `layout` of the library, pmedio, Rmedio and `medioConvert`) | every test dataset written as image of ITK and read with SimpleITK (values, positions, metadata) and with h5py (structure) |
-| 5c | MINC 2 with libminc as further optional dependency | comparison with the MINC tools |
+| 5c (done) | reading MINC 2 files with the HDF5 library alone | files written by the MINC tools, with the real values the MINC library gives (mincextract) and the positions of mincinfo and nibabel (`testsuite/hdf5/data/minc`) |
+| 5d | writing MINC 2 files | comparison with the MINC tools and nibabel |
 
 ## Decisions
 
@@ -546,6 +599,7 @@ in R with `writeMedio(..., layout = "itk")`, and on the command line with
 | Matrix index | frame, gate and bed position; no column for the fifth part of the ECAT matrix index (data), which images do not use |
 | Number of volumes | not fixed in advance: the dataset grows by the volumes written |
 | Further layouts | ITK and MINC 2 in phase 5; written on request only (option `layout`), the default stays MEDIO-IMAGE |
+| MINC 2 | read with the HDF5 library alone, no libminc: MINC 2 works wherever HDF5 does; reading first, writing separately |
 | Metadata in ITK files | the attributes of the dictionary as entries of `MetaData`, and the complete attributes as JSON in the entry `MEDIO_JSON` |
 | Dynamic images in ITK files | images with four dimensions |
 | Unit notation | the UCUM codes of DICOM with the litre written `L` (`Bq/mL`), as in the other formats of libmedio |

@@ -627,6 +627,56 @@ def test_layout_of_hdf5_files(tmp_path):
             out.write_volume(moved, 2)
 
 
+MINC_FIXTURES = pathlib.Path(__file__).resolve().parents[2] / "testsuite" / "hdf5" / "data" / "minc"
+
+
+@pytest.mark.skipif(not (MINC_FIXTURES / "expected.json").is_file(), reason="testsuite/hdf5/data/minc is not available")
+def test_minc2_files(tmp_path):
+    """libmedio reads MINC 2 files (written by the MINC tools) like nibabel does: the real
+    values and the position of every voxel."""
+    nibabel = pytest.importorskip("nibabel")
+    if not hdf5_support(tmp_path):
+        pytest.skip("libmedio was built without HDF5 support")
+    expected = json.loads((MINC_FIXTURES / "expected.json").read_text(encoding="utf-8"))["files"]
+    compared = 0
+    for name, entry in expected.items():
+        path = MINC_FIXTURES / name
+        if not entry["valid"]:
+            with pytest.raises(ValueError, match="is an HDF5 file"):
+                pmedio.open(path)
+            continue
+        with pmedio.open(path) as f:
+            assert f.format == pmedio.Format.HDF5 and f.layout == "minc"
+        image = pmedio.load(path)
+        assert image.frame_start == [v["start"] for v in entry["volumes"]]
+        assert image.frame_duration == [v["duration"] for v in entry["volumes"]]
+
+        try:
+            reference = nibabel.load(str(path))
+        except ValueError:
+            continue        # nibabel does not read frames at other than regular times
+        values = np.asarray(reference.dataobj)                       # the axes in the order of the file
+        values = values[np.newaxis] if values.ndim == 3 else values
+        np.testing.assert_allclose(image.data.transpose(3, 2, 1, 0), values, rtol=1e-6)
+        # nibabel: RAS, voxel axes in the order of the file; libmedio: LPS, the last axis first
+        lps = (np.diag([-1.0, -1.0, 1.0, 1.0]) @ reference.affine)[:3]
+        spatial = lps[:, [-2, -3, -4, -1]] if lps.shape[1] == 4 else lps
+        np.testing.assert_allclose(image.affine, spatial, rtol=1e-9, atol=1e-9)
+        compared += 1
+
+        # converted into the own layout and into NIfTI, the values keep their positions
+        image.save(tmp_path / (name + ".h5"))
+        converted = pmedio.load(tmp_path / (name + ".h5"), orientation=image.volume(0).orientation)
+        np.testing.assert_allclose(converted.data, image.data, rtol=1e-6)
+        np.testing.assert_allclose(converted.affine, image.affine, rtol=1e-6, atol=1e-3)
+        assert converted.attributes.get("MINC") == image.attributes.get("MINC")
+    assert compared >= 5
+
+    # MINC 2 files are read only: there is no layout "minc" for new files
+    with pytest.raises(ValueError, match="unknown layout"):
+        pmedio.save(tmp_path / "new.h5", np.zeros((4, 3, 2), dtype=np.float32), layout="minc")
+
+
 @needs_data
 def test_no_file_is_left_behind(tmp_path, medio2hdf5):
     with pytest.raises(Exception):

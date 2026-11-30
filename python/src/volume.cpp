@@ -1055,10 +1055,11 @@ with ``pmedio.create()`` for writing. It can be used as context manager.
       switch(static_cast<const CHDF5File*>(self.data())->layout()) {
         case CHDF5File::MedioImage: return py::str("medio");
         case CHDF5File::ITKImage:   return py::str("itk");
+        case CHDF5File::MINC2Image: return py::str("minc");
         default:                    return py::none();
       }
     }, py::sig("def layout(self, /) -> str | None"),
-       "layout of an HDF5 file: \"medio\" (MEDIO-IMAGE, the layout of libmedio) or \"itk\" (an image of ITK); None for other formats")
+       "layout of an HDF5 file: \"medio\" (MEDIO-IMAGE, the layout of libmedio), \"itk\" (an image of ITK) or \"minc\" (a MINC 2 file); None for other formats")
     .def_prop_ro("filename", &MedIOFile::fileName, "absolute file name")
     .def_prop_ro("writable", &MedIOFile::writable, "True for files created with pmedio.create()")
     .def_prop_ro("closed", &MedIOFile::closed)
