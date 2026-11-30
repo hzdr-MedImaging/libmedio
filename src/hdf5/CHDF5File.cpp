@@ -65,6 +65,11 @@ const char* const layoutName = "MEDIO-IMAGE";
 const int layoutMajorVersion = 1;
 const char* const layoutVersion = "1.0";
 
+// the layout of ITK (itk::HDF5ImageIO): the first image of the file, and the entry of its
+// metadata with the attributes of libmedio as JSON object (docs/hdf5.md)
+const char* const itkImage = "ITKImage/0";
+const char* const itkJsonEntry = "MEDIO_JSON";
+
 #ifdef MEDIO_HAVE_HDF5
 
 // a chunk of the voxels holds whole planes of one volume with at most this much data
@@ -432,6 +437,80 @@ bool writeNumbers(hid_t location, const char* name, hid_t fileType, const QVecto
 
 // true if the two affines (12 values) give the same position of the voxels, as
 // CMedIOVolume::hasSameGeometry() compares them
+// the numbers of a dataset with one dimension of at most max values (ITK: Dimension,
+// Origin, Spacing, whose length is the number of dimensions of the image)
+bool readVector(hid_t location, const char* name, int max, QVector<double>& numbers)
+{
+  HDF5Id dataset(HDF5Id::Dataset, H5Dopen2(location, name, H5P_DEFAULT));
+  HDF5Id space(HDF5Id::Space, dataset.isValid() ? H5Dget_space(dataset) : -1);
+  hsize_t size = 0;
+  if(space.isValid() == false || H5Sget_simple_extent_type(space) != H5S_SIMPLE ||
+     H5Sget_simple_extent_ndims(space) != 1 || H5Sget_simple_extent_dims(space, &size, NULL) != 1 ||
+     size < 1 || size > static_cast<hsize_t>(max))
+    return false;
+  return readNumbers(location, name, QVector<hsize_t>() << size, numbers) && allFinite(numbers);
+}
+
+// value of a dataset of strings or numbers: the value itself for a scalar and for one
+// element (as ITK stores the entries of its metadata), an array for more elements of
+// one dimension, Undefined for anything else
+QJsonValue datasetValue(hid_t location, const char* name)
+{
+  HDF5Id dataset(HDF5Id::Dataset, H5Dopen2(location, name, H5P_DEFAULT));
+  HDF5Id type(HDF5Id::Type, dataset.isValid() ? H5Dget_type(dataset) : -1);
+  HDF5Id space(HDF5Id::Space, dataset.isValid() ? H5Dget_space(dataset) : -1);
+  bool scalar = false;
+  const qint64 count = (type.isValid() && space.isValid()) ? valueCount(space, scalar) : -1;
+  if(count < 1)
+    return QJsonValue(QJsonValue::Undefined);
+
+  QJsonArray values;
+  const H5T_class_t typeClass = H5Tget_class(type);
+  if(typeClass == H5T_STRING)
+  {
+    QStringList strings;
+    const ReadDataset read = { dataset };
+    if(readStrings(type, space, count, read, strings) == false)
+      return QJsonValue(QJsonValue::Undefined);
+    foreach(const QString& string, strings)
+      values.append(string);
+  }
+  else if(typeClass == H5T_INTEGER || typeClass == H5T_FLOAT)
+  {
+    QVector<double> numbers(static_cast<int>(count));
+    if(H5Dread(dataset, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, numbers.data()) < 0 || allFinite(numbers) == false)
+      return QJsonValue(QJsonValue::Undefined);
+    foreach(double number, numbers)
+      values.append(number);
+  }
+  else
+    return QJsonValue(QJsonValue::Undefined);
+
+  if(count == 1)
+    return values.at(0);
+  return values;
+}
+
+// names of the objects of a group
+QList<QByteArray> linkNames(hid_t group)
+{
+  QList<QByteArray> names;
+  H5G_info_t info;
+  if(H5Gget_info(group, &info) < 0)
+    return names;
+  for(hsize_t i = 0; i < info.nlinks; i++)
+  {
+    const ssize_t length = H5Lget_name_by_idx(group, ".", H5_INDEX_NAME, H5_ITER_INC, i, NULL, 0, H5P_DEFAULT);
+    if(length < 0 || length > 4096)
+      continue;
+    QByteArray name(static_cast<int>(length) + 1, '\0');
+    if(H5Lget_name_by_idx(group, ".", H5_INDEX_NAME, H5_ITER_INC, i, name.data(), static_cast<size_t>(name.size()),
+                          H5P_DEFAULT) >= 0)
+      names.append(QByteArray(name.constData()));
+  }
+  return names;
+}
+
 bool sameAffine(const double* a, const double* b)
 {
   for(int i = 0; i < 12; i++)
@@ -457,6 +536,8 @@ class CHDF5FilePrivate
       file = -1;
       dataset = -1;
 #endif
+      layout = CHDF5File::NoLayout;
+      dataRank = 4;
       version.clear();
       for(int i = 0; i < 3; i++)
         dimensions[i] = 0;
@@ -484,6 +565,8 @@ class CHDF5FilePrivate
 #ifdef MEDIO_HAVE_HDF5
     bool read(QString& reason);
     bool readHeader(QString& reason);
+    bool readItk(QString& reason);
+    void readItkMetaData(hid_t image);
     bool create(const QString& fileName, QString& reason);
     bool createDataset();
     bool writeVolume(int volume, const QByteArray& data);
@@ -495,7 +578,9 @@ class CHDF5FilePrivate
 #endif
 
     QString error;                       //!< the reason why open() failed
-    QString version;                     //!< FormatVersion
+    CHDF5File::Layout layout;            //!< the layout of the open file
+    int dataRank;                        //!< dimensions of the dataset of the voxels: 4, ITK images of one volume: 3
+    QString version;                     //!< FormatVersion, ITK: the version of ITK that wrote the file
     int dimensions[3];                   //!< nx, ny, nz
     CMedIOVolume::DataType dataType;     //!< Float32 or Float64
     QString units;                       //!< DICOM Units of the values
@@ -520,7 +605,13 @@ class CHDF5FilePrivate
 // read the description of the image of an open file (the lock is held)
 bool CHDF5FilePrivate::read(QString& reason)
 {
+  // an image of ITK
+  if(H5Aexists(file, "Format") <= 0 && exists(file, itkImage))
+    return readItk(reason);
+
   // the layout and its version
+  layout = CHDF5File::MedioImage;
+  dataRank = 4;
   QString format;
   if(stringAttribute(file, "Format", format) == false || format != QLatin1String(layoutName))
   {
@@ -768,6 +859,226 @@ bool CHDF5FilePrivate::readHeader(QString& reason)
     mainAttributes["Units"] = units;
 
   return true;
+}
+
+// read the description of an image of ITK (group /ITKImage/0, as itk::HDF5ImageIO writes
+// it): the voxels [t][z][y][x] of an image with the dimensions x, y, z[, t], the origin,
+// the spacing and the direction of every axis in LPS coordinates (the lock is held)
+bool CHDF5FilePrivate::readItk(QString& reason)
+{
+  layout = CHDF5File::ITKImage;
+
+  HDF5Id image(HDF5Id::Group, H5Gopen2(file, itkImage, H5P_DEFAULT));
+  if(image.isValid() == false)
+  {
+    reason = "/ITKImage/0 is no group";
+    return false;
+  }
+
+  // the voxels
+  if(exists(image, "VoxelData") == false || (dataset = H5Dopen2(image, "VoxelData", H5P_DEFAULT)) < 0)
+  {
+    reason = "the dataset /ITKImage/0/VoxelData is missing";
+    return false;
+  }
+  HDF5Id type(HDF5Id::Type, H5Dget_type(dataset));
+  HDF5Id space(HDF5Id::Space, H5Dget_space(dataset));
+  hsize_t size[4] = { 0, 0, 0, 0 };
+  const int rank = (space.isValid() && H5Sget_simple_extent_type(space) == H5S_SIMPLE) ? H5Sget_simple_extent_ndims(space) : -1;
+  QVector<double> dimension;
+  if(type.isValid() == false || rank < 1 || exists(image, "Dimension") == false ||
+     readVector(image, "Dimension", 16, dimension) == false)
+  {
+    reason = "/ITKImage/0 has no dataset VoxelData with the dimensions given by the dataset Dimension";
+    return false;
+  }
+  const int n = dimension.size();
+  if(rank == n + 1)
+  {
+    reason = "the ITK image has several components per voxel (vector images are not supported)";
+    return false;
+  }
+  if(rank != n || n < 3 || n > 4 || H5Sget_simple_extent_dims(space, size, NULL) != rank)
+  {
+    reason = QString("the ITK image has %1 dimensions (images with 3 or 4 dimensions are supported)").arg(n);
+    return false;
+  }
+  for(int i = 0; i < n; i++)
+  {
+    // VoxelData has the dimensions in reversed order
+    if(dimension[i] != static_cast<double>(size[n - 1 - i]))
+    {
+      reason = "/ITKImage/0/Dimension does not give the dimensions of VoxelData";
+      return false;
+    }
+  }
+
+  // The values are converted when they are read: integers of up to 16 bits and float32
+  // into float32, wider integers and float64 into float64, which holds integers of 32
+  // bits exactly.
+  const H5T_class_t typeClass = H5Tget_class(type);
+  if(typeClass != H5T_INTEGER && typeClass != H5T_FLOAT)
+  {
+    reason = "the values of /ITKImage/0/VoxelData are no numbers";
+    return false;
+  }
+  dataType = (H5Tget_size(type) <= 2 || (typeClass == H5T_FLOAT && H5Tget_size(type) == 4)) ? CMedIOVolume::Float32
+                                                                                            : CMedIOVolume::Float64;
+  const hsize_t limit = static_cast<hsize_t>(std::numeric_limits<short>::max());
+  bool supported = true;
+  for(int i = 0; i < n; i++)
+    supported = supported && size[i] >= 1 && size[i] <= limit;
+  if(supported == false ||
+     MedIOLimits::fitsByteArray(static_cast<qint64>(dimension[0] * dimension[1] * dimension[2]) *
+                                CMedIOVolume::bytesPerVoxel(dataType)) == false)
+  {
+    reason = "the dimensions of /ITKImage/0/VoxelData are not supported";
+    return false;
+  }
+  dataRank = n;
+  const int count = (n == 4) ? static_cast<int>(dimension[3]) : 1;
+  for(int i = 0; i < 3; i++)
+    dimensions[i] = static_cast<int>(dimension[i]);
+
+  // the position of the voxels: voxel index i of axis a is spacing[a] x i along the
+  // direction of the axis from the origin, in LPS coordinates (mm) as in libmedio
+  QVector<double> origin, spacing, directions;
+  if(exists(image, "Origin") == false || readVector(image, "Origin", n, origin) == false || origin.size() != n ||
+     exists(image, "Spacing") == false || readVector(image, "Spacing", n, spacing) == false || spacing.size() != n ||
+     exists(image, "Directions") == false ||
+     readNumbers(image, "Directions", QVector<hsize_t>() << static_cast<hsize_t>(n) << static_cast<hsize_t>(n), directions) == false ||
+     allFinite(directions) == false)
+  {
+    reason = QString("/ITKImage/0 has no datasets Origin and Spacing of %1 numbers and Directions of %1 x %1 numbers").arg(n);
+    return false;
+  }
+  double m[3][4];
+  for(int row = 0; row < 3; row++)
+  {
+    for(int axis = 0; axis < 3; axis++)
+      m[row][axis] = directions[axis * n + row] * spacing[axis];
+    m[row][3] = origin[row];
+  }
+  const double determinant = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+                             m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                             m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  // (the axes are no directions of their own if the volume they span is nothing
+  // compared with the product of their lengths)
+  double lengths = 1.0;
+  for(int axis = 0; axis < 3; axis++)
+    lengths *= std::sqrt(m[0][axis] * m[0][axis] + m[1][axis] * m[1][axis] + m[2][axis] * m[2][axis]);
+  if(std::isfinite(determinant) == false || std::isfinite(lengths) == false || std::fabs(determinant) <= 1e-9 * lengths)
+  {
+    reason = "the spacing and directions of the ITK image give no position of the voxels";
+    return false;
+  }
+  if(n == 4)
+  {
+    // the fourth axis counts the volumes and is no direction in space
+    bool independent = (directions[15] != 0.0);
+    for(int i = 0; i < 3; i++)
+      independent = independent && directions[i * 4 + 3] == 0.0 && directions[12 + i] == 0.0;
+    if(independent == false)
+    {
+      reason = "the fourth axis of the ITK image is not independent of the axes in space";
+      return false;
+    }
+  }
+
+  // The volumes are the frames 1..n. ITK has no frame times: the origin and the spacing
+  // of the fourth axis are taken as start of the first frame and duration of the frames
+  // in seconds, as toffset and pixdim[4] of a NIfTI file without unit of time.
+  const double step = (n == 4) ? spacing[3] * directions[15] : 0.0;
+  const double first = (n == 4 && origin[3] > 0.0) ? origin[3] : 0.0;
+  for(int k = 0; k < count; k++)
+  {
+    for(int i = 0; i < 12; i++)
+      affines.append(m[i / 4][i % 4]);
+    frames.append(k + 1);
+    gates.append(1);
+    beds.append(0);
+    firstGate.append(k);
+    starts.append(step > 0.0 ? first + k * step : 0.0);
+    durations.append(step > 0.0 ? step : 0.0);
+  }
+
+  // the version of ITK that wrote the file
+  if(exists(file, "ITKVersion"))
+    version = datasetValue(file, "ITKVersion").toString();
+
+  readItkMetaData(image);
+  return true;
+}
+
+// The metadata of an ITK image (group MetaData: one dataset per entry) as attributes. A
+// file written by libmedio has its attributes as JSON object in one entry, with the frame
+// attributes ("Frames") and the frame times (FrameTimesStart, FrameDuration, s), and the
+// attributes of the dictionary once more as entries of their own, which are the valid
+// ones if both give a value: these are the values other programs show and change.
+void CHDF5FilePrivate::readItkMetaData(hid_t image)
+{
+  if(exists(image, "MetaData") == false)
+    return;
+  HDF5Id group(HDF5Id::Group, H5Gopen2(image, "MetaData", H5P_DEFAULT));
+  if(group.isValid() == false)
+    return;
+  const QList<QByteArray> names = linkNames(group);
+  const int count = volumes();
+
+  if(names.contains(itkJsonEntry))
+  {
+    const QJsonDocument document = QJsonDocument::fromJson(datasetValue(group, itkJsonEntry).toString().toUtf8());
+    if(document.isObject())
+    {
+      mainAttributes = document.object();
+      const QJsonArray objects = mainAttributes.take(QString::fromLatin1(CMedIOHeaderDictionary::FramesKey)).toArray();
+      if(objects.size() == count)
+        frameObjects = objects;
+
+      // the frame times, if both are given for every volume
+      const QJsonArray start = mainAttributes.take("FrameTimesStart").toArray();
+      const QJsonArray duration = mainAttributes.take("FrameDuration").toArray();
+      bool valid = (start.size() == count && duration.size() == count);
+      for(int k = 0; valid && k < count; k++)
+        valid = start[k].isDouble() && duration[k].isDouble() && duration[k].toDouble() >= 0.0;
+      for(int k = 0; valid && k < count; k++)
+      {
+        starts[k] = start[k].toDouble();
+        durations[k] = duration[k].toDouble();
+      }
+    }
+  }
+
+  foreach(const QByteArray& name, names)
+  {
+    if(name == itkJsonEntry)
+      continue;
+    QJsonValue value = datasetValue(group, name.constData());
+    if(value.isUndefined())
+      continue;
+
+    // Other programs can often only store text: numbers of the dictionary given as text
+    // are taken as numbers. A value that does not fit its key is left out.
+    const QString key = QString::fromUtf8(name);
+    const CMedIOHeaderDictionary::Entry* entry = CMedIOHeaderDictionary::entry(key);
+    if(entry != NULL)
+    {
+      bool number = false;
+      const double converted = value.isString() ? value.toString().trimmed().toDouble(&number) : 0.0;
+      if(CMedIOHeaderDictionary::isValid(*entry, value) == false && number && std::isfinite(converted))
+        value = converted;
+      if(CMedIOHeaderDictionary::isValid(*entry, value) == false)
+        continue;
+      mainAttributes[QString::fromLatin1(entry->keyword)] = value;
+    }
+    else
+      mainAttributes[key] = value;
+  }
+
+  // the unit of the values, if it is one of the terms of the layout
+  const QString term = mainAttributes.value("Units").toString();
+  if(ucumOfUnits(term) != NULL)
+    units = term;
 }
 
 // create the new file under a temporary name in the directory of fileName (the lock is held)
@@ -1254,6 +1565,11 @@ QString CHDF5File::openError() const
   return m_pData->error;
 }
 
+CHDF5File::Layout CHDF5File::layout() const
+{
+  return m_pData->layout;
+}
+
 int CHDF5File::numVolumes() const
 {
   return m_pData->volumes();
@@ -1369,8 +1685,10 @@ bool CHDF5File::readVolumeMatrix(QByteArray*& data, CHDF5FrameHeader*& frameHead
     const hsize_t nz = static_cast<hsize_t>(m_pData->dimensions[2]);
     const hsize_t ny = static_cast<hsize_t>(m_pData->dimensions[1]);
     const hsize_t nx = static_cast<hsize_t>(m_pData->dimensions[0]);
-    const hsize_t start[4] = { static_cast<hsize_t>(volume), 0, 0, 0 };
-    const hsize_t count[4] = { 1, nz, ny, nx };
+    // (an ITK image of one volume has no dimension for the volumes)
+    const bool volumes = (m_pData->dataRank == 4);
+    const hsize_t start[4] = { volumes ? static_cast<hsize_t>(volume) : 0, 0, 0, 0 };
+    const hsize_t count[4] = { volumes ? 1 : nz, volumes ? nz : ny, volumes ? ny : nx, nx };
     const hsize_t size[3] = { nz, ny, nx };
     const int bytes = static_cast<int>(nz * ny * nx) * CMedIOVolume::bytesPerVoxel(m_pData->dataType);
 
