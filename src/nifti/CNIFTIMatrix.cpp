@@ -188,15 +188,14 @@ bool niftiFrame(const CNIFTIMainHeader* header, const CMedIOVolume& volume, cons
   if(json.contains("Recon_Zoom"))
     frame.subHeader.setRecon_Zoom(json["Recon_Zoom"].toDouble());
 
-  // voxels in ECAT7 voxel order (oblique axes: closest axes, as the geometry of the headers)
+  // voxels in ECAT7 voxel order (oblique axes: closest axes, as the geometry of the
+  // headers; the volume keeps its affine, and matrixFromFrame()/writeFrame() warn or
+  // fail where a target cannot store it)
   frame.volume = volume;
   frame.volume.setFrameStart(start);
   frame.volume.setFrameDuration(duration);
-  bool oblique = false;
-  if(frame.volume.reorient("LPI", &oblique) == false)
+  if(frame.volume.reorient("LPI") == false)
     return false;
-  if(oblique)
-    W("oblique NIfTI orientation, the voxel axes are assigned to the closest patient axes");
 
   for(int a=0; a < 3; a++) {
     if(frame.volume.dimension(a) != g.dims[a]) {
@@ -206,6 +205,112 @@ bool niftiFrame(const CNIFTIMainHeader* header, const CMedIOVolume& volume, cons
   }
 
   return true;
+}
+
+// qform and sform of a header from the LPS affine (mm) of its voxels, for voxel axes
+// the ECAT7 headers cannot describe (see niftiHeader())
+template <class H>
+void setNiftiAffineOf(H* h, const double lps[3][4])
+{
+  // LPS -> RAS
+  double m[3][4];
+  for(int j=0; j < 4; j++) {
+    m[0][j] = -lps[0][j];
+    m[1][j] = -lps[1][j];
+    m[2][j] = lps[2][j];
+  }
+
+  double size[3];
+  for(int a=0; a < 3; a++)
+    size[a] = std::sqrt(m[0][a]*m[0][a] + m[1][a]*m[1][a] + m[2][a]*m[2][a]);
+
+  // sform: the affine itself
+  h->setSform_Code(NIFTI_XFORM_SCANNER_ANAT);
+  for(short j=0; j < 4; j++) {
+    h->setSrow_X(j, m[0][j]);
+    h->setSrow_Y(j, m[1][j]);
+    h->setSrow_Z(j, m[2][j]);
+  }
+  for(short a=0; a < 3; a++)
+    h->setPix_Dim(a + 1, size[a]);
+
+  // qform: a rotation and voxel sizes, i.e. only for orthogonal axes
+  bool orthogonal = true;
+  for(int a=0; a < 3; a++) {
+    const int b = (a + 1) % 3;
+    const double dot = m[0][a]*m[0][b] + m[1][a]*m[1][b] + m[2][a]*m[2][b];
+    if(std::fabs(dot) > 1e-6 * size[a] * size[b])
+      orthogonal = false;
+  }
+  if(orthogonal == false) {
+    // sheared axes: the sform alone describes them
+    h->setQform_Code(NIFTI_XFORM_UNKNOWN);
+    h->setPix_Dim(0, 1.0);
+    h->setQuatern_B(0.0);
+    h->setQuatern_C(0.0);
+    h->setQuatern_D(0.0);
+    h->setQoffset_X(0.0);
+    h->setQoffset_Y(0.0);
+    h->setQoffset_Z(0.0);
+    return;
+  }
+
+  // rotation matrix: the directions of the axes, the third one reversed (qfac -1)
+  // for a left handed system
+  double r[3][3];
+  for(int i=0; i < 3; i++)
+    for(int a=0; a < 3; a++)
+      r[i][a] = m[i][a] / size[a];
+  const double det = r[0][0] * (r[1][1]*r[2][2] - r[1][2]*r[2][1])
+                   - r[0][1] * (r[1][0]*r[2][2] - r[1][2]*r[2][0])
+                   + r[0][2] * (r[1][0]*r[2][1] - r[1][1]*r[2][0]);
+  const double qfac = (det < 0.0) ? -1.0 : 1.0;
+  for(int i=0; i < 3; i++)
+    r[i][2] *= qfac;
+
+  // unit quaternion (a, b, c, d) of the rotation with a >= 0, from its largest component
+  // (the method of nifti_mat44_to_quatern() of the public domain NIfTI reference library)
+  double a = r[0][0] + r[1][1] + r[2][2] + 1.0, b = 0.0, c = 0.0, d = 0.0;
+  if(a > 0.5) {
+    a = 0.5 * std::sqrt(a);
+    b = 0.25 * (r[2][1] - r[1][2]) / a;
+    c = 0.25 * (r[0][2] - r[2][0]) / a;
+    d = 0.25 * (r[1][0] - r[0][1]) / a;
+  } else {
+    const double xd = 1.0 + r[0][0] - (r[1][1] + r[2][2]);
+    const double yd = 1.0 + r[1][1] - (r[0][0] + r[2][2]);
+    const double zd = 1.0 + r[2][2] - (r[0][0] + r[1][1]);
+    if(xd > 1.0) {
+      b = 0.5 * std::sqrt(xd);
+      c = 0.25 * (r[0][1] + r[1][0]) / b;
+      d = 0.25 * (r[0][2] + r[2][0]) / b;
+      a = 0.25 * (r[2][1] - r[1][2]) / b;
+    } else if(yd > 1.0) {
+      c = 0.5 * std::sqrt(yd);
+      b = 0.25 * (r[0][1] + r[1][0]) / c;
+      d = 0.25 * (r[1][2] + r[2][1]) / c;
+      a = 0.25 * (r[0][2] - r[2][0]) / c;
+    } else {
+      d = 0.5 * std::sqrt(zd);
+      b = 0.25 * (r[0][2] + r[2][0]) / d;
+      c = 0.25 * (r[1][2] + r[2][1]) / d;
+      a = 0.25 * (r[1][0] - r[0][1]) / d;
+    }
+    if(a < 0.0) {
+      b = -b;
+      c = -c;
+      d = -d;
+    }
+  }
+
+  h->setQform_Code(NIFTI_XFORM_SCANNER_ANAT);
+  h->setPix_Dim(0, qfac);
+  h->setQuatern_B(b);
+  h->setQuatern_C(c);
+  h->setQuatern_D(d);
+  h->setQoffset_X(m[0][3]);
+  h->setQoffset_Y(m[1][3]);
+  h->setQoffset_Z(m[2][3]);
 }
 
 // NIfTI-1 header of a frame in the NIfTI representation (voxel order of
@@ -221,6 +326,18 @@ CNIFTI1MainHeader* niftiHeader(const CMedIOFrame& f, const CMedIOVolume& v)
   sub.setScale_Factor(1.0f);
   if(convertNIFTIFromECAT(*h, &f.mainHeader, &sub) == false)
     return NULL;
+
+  // oblique voxel axes: the ECAT7 headers describe the closest axes only, so the
+  // header gets the affine of the volume (in the voxel order of the header: "LPS").
+  // Other volumes keep the geometry of the ECAT7 headers, as it was always written.
+  if(v.hasObliqueAxes()) {
+    CMedIOVolume w = v;
+    if(w.reorient("LPS") == false)
+      return NULL;
+    double m[3][4];
+    w.affine(m);
+    setNiftiAffineOf(h.data(), m);
+  }
 
   const short datatype = niftiDatatypeOf(v.dataType());
   h->setDataType(datatype);
@@ -736,6 +853,28 @@ bool writeNiftiFrame(CNIFTIFile* file, short frame, const CMedIOFrame& f)
   }
 
   const NIFTIValues n = niftiValues(h);
+
+  // the main header gives the positions of the voxels. A volume with oblique axes is
+  // only written into a file with these axes (e.g. a header made from the volume):
+  // with other axes its voxels would silently get other directions
+  if(v.hasObliqueAxes()) {
+    double m[3][4];
+    v.affine(m);
+    for(int e=0; e < 3; e++) {
+      // ECAT7 axis e of the volume is voxel axis g.axis[e] of the file (reversed: g.flip[e])
+      const double sign = g.flip[e] ? -1.0 : 1.0;
+      const double tolerance = 1e-5 * v.voxelSize(e);
+      for(int i=0; i < 3; i++) {
+        if(std::fabs(m[i][e] - sign * n.affine[i][g.axis[e]]) > tolerance) {
+          E("the oblique voxel axes of the volume are not those of the NIfTI main header: make the main "
+            "header from the volume (CMedIOData::mainHeaderFromVolume()) or from its source file");
+          RETURN(false);
+          return false;
+        }
+      }
+    }
+  }
+
   const CMedIOVolume::DataType type = volumeTypeOf(n.datatype);
   if(type == CMedIOVolume::UnknownDataType) {
     E("NIfTI datatype %d is not supported", n.datatype);

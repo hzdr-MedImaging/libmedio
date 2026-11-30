@@ -20,6 +20,15 @@ nifti2philips input.nii[.gz]|input.hdr[.gz]|input.img[.gz] [output.img|output.sy
 - ECAT7 voxel (i, j, k) is written as NIfTI voxel (i, j, nz-1-k) with qform
   and sform describing its position. NIfTI files of any orientation are
   reordered into the ECAT7 voxel order.
+- A NIfTI file with oblique voxel axes (a rotated qform/sform), which ECAT7
+  and Philips files cannot store, is resampled onto axes parallel to the
+  patient axes when it is converted into them, which changes the voxel values
+  and usually the dimensions; axes that are off the patient axes by at most
+  0.1 voxels are taken as the patient axes without resampling. The options
+  `--resample=nearest`, `--no-resample` and `--oblique-tolerance=<voxels>`
+  and the defaults of `CMedIOData` (`setDefaultObliqueHandling()` etc.) for
+  `CNIFTIConverter` change that, see
+  [medioConvert](medioConvert.md#images-with-oblique-voxel-axes).
 - The attributes of the source (see [Format independent header attributes](header-attributes.md),
   incl. patient data and all native header fields) and the frame timing are
   stored as JSON header extension with BIDS PET keys (`--sidecar`: also as

@@ -66,8 +66,20 @@ medioImage <- function(data, affine = NULL, frame_start = NULL, frame_duration =
             class = "medioImage")
 }
 
-readMedio <- function(fname, frames = NULL, orientation = NULL)
+# the tolerance for oblique voxel axes (voxels)
+obliqueTolerance <- function(tolerance)
 {
+  if (!is.numeric(tolerance) || length(tolerance) != 1L || !is.finite(tolerance) || tolerance < 0)
+    stop("'tolerance' has to be a number of voxels (0 or more)")
+  as.double(tolerance)
+}
+
+readMedio <- function(fname, frames = NULL, orientation = NULL, oblique = c("resample", "always", "closest", "error"),
+                      interpolation = c("linear", "nearest"), tolerance = 0.1)
+{
+  oblique <- match.arg(oblique)
+  interpolation <- match.arg(interpolation)
+  tolerance <- obliqueTolerance(tolerance)
   if (!is.character(fname) || length(fname) != 1L || is.na(fname))
     stop("'fname' has to be the name of a file")
   if (!is.null(frames)) {
@@ -78,13 +90,18 @@ readMedio <- function(fname, frames = NULL, orientation = NULL)
   if (!is.null(orientation) && (!is.character(orientation) || length(orientation) != 1L || is.na(orientation)))
     stop("'orientation' has to be an orientation code, e.g. \"RAS\"")
 
-  image <- .Call(C_readMedio, path.expand(fname), frames, orientation)
+  image <- .Call(C_readMedio, path.expand(fname), frames, orientation, oblique, interpolation, tolerance)
   class(image) <- "medioImage"
   image
 }
 
-writeMedio <- function(image, fname, like = NULL, format = NULL, overwrite = FALSE, layout = NULL)
+writeMedio <- function(image, fname, like = NULL, format = NULL, overwrite = FALSE, layout = NULL,
+                       oblique = c("resample", "always", "closest", "error"),
+                       interpolation = c("linear", "nearest"), tolerance = 0.1)
 {
+  oblique <- match.arg(oblique)
+  interpolation <- match.arg(interpolation)
+  tolerance <- obliqueTolerance(tolerance)
   if (!is.character(fname) || length(fname) != 1L || is.na(fname))
     stop("'fname' has to be the name of a file")
   if (!is.null(like) && (!is.character(like) || length(like) != 1L || is.na(like)))
@@ -104,8 +121,27 @@ writeMedio <- function(image, fname, like = NULL, format = NULL, overwrite = FAL
 
   written <- .Call(C_writeMedio, path.expand(fname), image$data, image$affine, image$frame_start,
                    image$frame_duration, image$attributes, if (is.null(like)) NULL else path.expand(like),
-                   format, overwrite, layout)
+                   format, overwrite, layout, oblique, interpolation, tolerance)
   invisible(written)
+}
+
+# an image with oblique voxel axes resampled onto axes parallel to the patient axes
+medioResample <- function(image, interpolation = c("linear", "nearest"))
+{
+  interpolation <- match.arg(interpolation)
+
+  # an array, or an image checked again (its elements can have been changed)
+  image <- if (inherits(image, "medioImage"))
+    medioImage(image$data, image$affine, image$frame_start, image$frame_duration, image$attributes)
+  else
+    medioImage(image)
+
+  data <- image$data
+  storage.mode(data) <- "double"
+  resampled <- .Call(C_resampleMedio, data, image$affine, interpolation)
+  image$data <- resampled$data
+  image$affine <- resampled$affine
+  image
 }
 
 # version of the HDF5 library the package was built with, NA without HDF5 support

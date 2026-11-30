@@ -42,6 +42,8 @@
 #include <QByteArray>
 #include <QFile>
 #include <QFileInfo>
+
+#include <cmath>
 #include <QIODevice>
 #include <QSet>
 #include <QJsonDocument>
@@ -384,6 +386,49 @@ void updateAttributes(CMedIOHeader* header, const QJsonObject& attributes)
                             "(see pmedio.dictionary_entry() and File.attributes() of a file of the format)");
 }
 
+// the interpolation of resampling: "linear" or "nearest"
+CMedIOVolume::Interpolation interpolationOf(const QString& name)
+{
+  if(name == "linear")
+    return CMedIOVolume::Trilinear;
+  if(name != "nearest")
+    raise(PyExc_ValueError, "invalid interpolation '" + name + "' (\"linear\" or \"nearest\")");
+  return CMedIOVolume::NearestNeighbor;
+}
+
+// what a file does with frames with oblique voxel axes (CMedIOData::ObliqueHandling)
+const char* const obliqueNames[] = { "resample", "always", "closest", "error" };
+
+CMedIOData::ObliqueHandling obliqueHandlingOf(const QString& name)
+{
+  for(int i=0; i < 4; i++) {
+    if(name == obliqueNames[i])
+      return static_cast<CMedIOData::ObliqueHandling>(i);
+  }
+  raise(PyExc_ValueError, "invalid handling of oblique voxel axes '" + name + "' (\"resample\", \"always\", "
+                          "\"closest\" or \"error\")");
+}
+
+void setObliqueTolerance(CMedIOData* data, double tolerance)
+{
+  if(std::isfinite(tolerance) == false || tolerance < 0.0)
+    raise(PyExc_ValueError, "the tolerance for oblique voxel axes is a number of voxels (0 or more)");
+  data->setObliqueTolerance(tolerance);
+}
+
+// the arguments oblique, interpolation and oblique_tolerance of open(), create(), load()
+// and save(): None keeps the default of libmedio
+void applyObliqueSettings(CMedIOData* data, const py::object& oblique, const py::object& interpolation,
+                          const py::object& tolerance)
+{
+  if(oblique.is_none() == false)
+    data->setObliqueHandling(obliqueHandlingOf(py::cast<QString>(oblique)));
+  if(interpolation.is_none() == false)
+    data->setResampleInterpolation(interpolationOf(py::cast<QString>(interpolation)));
+  if(tolerance.is_none() == false)
+    setObliqueTolerance(data, py::cast<double>(tolerance));
+}
+
 // the layout of a new HDF5 file given as "medio", "itk" or "minc" (None: the default layout)
 void setLayout(CMedIOData* file, const py::object& layout)
 {
@@ -402,7 +447,8 @@ void setLayout(CMedIOData* file, const py::object& layout)
 
 std::unique_ptr<MedIOFile> createFile(const py::object& path, const py::object& likeObject, const py::object& format,
                                       Flag overwrite, const py::object& framesObject, const py::object& attributesObject,
-                                      const py::object& layout)
+                                      const py::object& layout, const py::object& oblique = py::none(),
+                                      const py::object& interpolation = py::none(), const py::object& tolerance = py::none())
 {
   const MedIOFile* like = nullptr;
   if(likeObject.is_none() == false) {
@@ -438,6 +484,7 @@ std::unique_ptr<MedIOFile> createFile(const py::object& path, const py::object& 
   if(file == nullptr)
     raise(PyExc_ValueError, QString("files of data format %1 cannot be written").arg(static_cast<int>(target)));
   setLayout(file.get(), layout);
+  applyObliqueSettings(file.get(), oblique, interpolation, tolerance);
 
   // the new file replaces all of its files, e.g. also the image file of a NIfTI header/image pair
   if(overwrite == false) {
@@ -509,7 +556,10 @@ void writePendingMainHeader(MedIOFile& file, const CMedIOVolume& volume)
     raise(PyExc_ValueError, "the physical values of the volume are larger than 2 GiB");
 
   CMedIOHeader* header = nullptr;
-  if(CMedIOData::mainHeaderFromVolume(representative, pending.format, pending.frames, header) == false || header == nullptr) {
+  // (a volume with oblique axes: the header of the volume as the file stores it)
+  const CMedIOData* data = file.data();
+  if(CMedIOData::mainHeaderFromVolume(representative, pending.format, pending.frames, header, data->obliqueHandling(),
+                                      data->resampleInterpolation(), data->obliqueTolerance()) == false || header == nullptr) {
     delete header;
     file.discard();
     raise(PyExc_RuntimeError, "unable to create the main header of '" + file.fileName() + "' from the volume");
@@ -529,6 +579,17 @@ void writeVolume(MedIOFile& self, const CMedIOVolume& volume, short frame)
 {
   if(self.writable() == false)
     raise(PyExc_ValueError, "the file was opened for reading, use pmedio.create()");
+
+  // ECAT7, Philips and Interfile files cannot store a rotation: a volume with oblique axes
+  // is resampled by the file as its settings say; if they say that it is not to be,
+  // nothing is written and the main header of a new file is not made
+  const CMedIOData* target = self.data();
+  const bool rotation = (target->dataFormat() == CMedIOData::NIFTI || target->dataFormat() == CMedIOData::HDF5);
+  if(rotation == false && target->obliqueHandling() == CMedIOData::FailOnOblique && volume.hasObliqueAxes() &&
+     volume.obliqueDeviation() > target->obliqueTolerance())
+    raise(PyExc_ValueError, QString("the voxel axes are oblique (%1 voxels off the patient axes): '%2' cannot store a "
+                                    "rotation, and resampling is switched off (oblique=\"error\")")
+                            .arg(volume.obliqueDeviation()).arg(self.fileName()));
   if(self.frames() > 0 && (frame > self.frames() || frame < -1 || frame == 0))
     raise(PyExc_ValueError, QString("frame %1 does not exist: the NIfTI file was created for %2 frame(s) (the frames "
                                     "of the source file, or pmedio.create(..., frames=n))").arg(frame).arg(self.frames()));
@@ -563,7 +624,8 @@ py::object fileAttributes(const MedIOFile& self)
 }
 
 // pmedio.open()
-std::unique_ptr<MedIOFile> openFile(const py::object& path)
+std::unique_ptr<MedIOFile> openFile(const py::object& path, const py::object& oblique = py::none(),
+                                    const py::object& interpolation = py::none(), const py::object& tolerance = py::none())
 {
   const QString fileName = pathOf(path);
   if(QFileInfo::exists(fileName) == false)
@@ -574,6 +636,7 @@ std::unique_ptr<MedIOFile> openFile(const py::object& path)
     raise(PyExc_ValueError, "'" + fileName + "' is not a supported image file");
 
   std::unique_ptr<MedIOFile> file(new MedIOFile(data, fileName, false));
+  applyObliqueSettings(data, oblique, interpolation, tolerance);
   if(data->open(QIODevice::ReadOnly) == false) {
     // HDF5 files of another layout, or a build without HDF5 support
     if(data->dataFormat() == CMedIOData::HDF5)
@@ -782,9 +845,10 @@ CMedIOVolume imageVolume(const Image& image, size_t k)
 }
 
 // pmedio.load()
-Image loadImage(const py::object& path, const py::object& frames, const py::object& orientation)
+Image loadImage(const py::object& path, const py::object& frames, const py::object& orientation,
+                const py::object& oblique, const py::object& interpolation, const py::object& tolerance)
 {
-  std::unique_ptr<MedIOFile> file = openFile(path);
+  std::unique_ptr<MedIOFile> file = openFile(path, oblique, interpolation, tolerance);
   const QList<short> numbers = file->data()->frameNumbers();
 
   QList<short> selected = numbers;
@@ -847,9 +911,56 @@ Image loadImage(const py::object& path, const py::object& frames, const py::obje
   return image;
 }
 
+// Volume.resample()
+bool resampleVolume(CMedIOVolume& volume, const QString& interpolation)
+{
+  const CMedIOVolume::Interpolation method = interpolationOf(interpolation);
+  if(volume.isEmpty())
+    raise(PyExc_ValueError, "the volume has no data");
+  const bool oblique = volume.hasObliqueAxes();
+  if(volume.resampleToPatientAxes(method) == false)
+    raise(PyExc_ValueError, "the volume cannot be resampled: its voxel axes cannot be assigned to the patient "
+                            "axes, or the resampled volume is larger than 2 GiB");
+  return oblique;
+}
+
+// Image.resample(): a new image, all frames resampled onto the same grid
+Image resampleImage(const Image& image, const QString& interpolation)
+{
+  const size_t frames = imageFrames(image);
+  std::vector<CMedIOVolume> volumes;
+  bool float64 = false;
+  for(size_t k=0; k < frames; k++) {
+    CMedIOVolume volume = imageVolume(image, k);
+    resampleVolume(volume, interpolation);
+    if(volume.convertToPhysicalValues() == false)
+      raise(PyExc_ValueError, "the physical values of a frame are larger than 2 GiB");
+    float64 = float64 || volume.dataType() == CMedIOVolume::Float64;
+    volumes.push_back(volume);
+  }
+
+  const CMedIOVolume& first = volumes.front();
+  py::object data = numpy().attr("empty")(
+    py::make_tuple(first.dimension(0), first.dimension(1), first.dimension(2), frames),
+    py::arg("dtype") = float64 ? "float64" : "float32", py::arg("order") = "F");
+  for(size_t k=0; k < frames; k++)
+    data.attr("__setitem__")(py::make_tuple(py::ellipsis(), k), storedArray(volumes[k]));
+
+  Image result;
+  result.data = data;
+  result.affine = affineArray(first);
+  result.frameStart = image.frameStart;
+  result.frameDuration = image.frameDuration;
+  result.attributes = py::module_::import_("copy").attr("deepcopy")(image.attributes);
+  result.format = py::none();
+  result.filename = py::none();
+  return result;
+}
+
 // pmedio.save() and Image.save(): nothing is left behind if writing fails
 void saveImage(const py::object& path, const Image& image, const py::object& like, const py::object& format, Flag overwrite,
-               const py::object& layout)
+               const py::object& layout, const py::object& oblique, const py::object& interpolation,
+               const py::object& tolerance)
 {
   const size_t frames = imageFrames(image);
   if(frames < 1 || frames > SHRT_MAX)
@@ -863,7 +974,8 @@ void saveImage(const py::object& path, const Image& image, const py::object& lik
     volumes.push_back(imageVolume(image, k));
 
   const py::object number = like.is_none() ? py::object(py::int_(static_cast<long>(frames))) : py::none();
-  std::unique_ptr<MedIOFile> file = createFile(path, like, format, overwrite, number, image.attributes, layout);
+  std::unique_ptr<MedIOFile> file = createFile(path, like, format, overwrite, number, image.attributes, layout,
+                                               oblique, interpolation, tolerance);
   try {
     for(size_t k=0; k < frames; k++)
       writeVolume(*file, volumes[k], static_cast<short>(k + 1));
@@ -1013,6 +1125,26 @@ orientation code (e.g. "RAS", the nibabel convention, or "LPI"). The affine is a
 every voxel keeps its position. Returns True if oblique axes were assigned to the closest
 patient axis.
 )doc")
+    .def_prop_ro("oblique", [](const CMedIOVolume& self) { return self.hasObliqueAxes(); },
+      "True if a voxel axis is not parallel to a patient axis (an affine with a rotation or shear)")
+    .def_prop_ro("oblique_deviation", [](const CMedIOVolume& self) { return self.obliqueDeviation(); }, R"doc(
+How far the voxel axes are off their closest patient axes: the largest distance, in voxels,
+between a voxel and its position on a grid of the closest patient axes with the same voxel
+sizes and center (reached at the corners of the volume); 0 without oblique axes. Compared
+with ``File.oblique_tolerance``.
+)doc")
+    .def("resample", &resampleVolume, py::arg("interpolation") = "linear",
+      py::sig("def resample(self, interpolation: str = 'linear') -> bool"), R"doc(
+Resample a volume with oblique voxel axes onto voxel axes parallel to the patient axes, so
+that it can be written into a format without rotation (ECAT7, Philips, Interfile). Unlike
+reorient(), this changes the image: the physical values (float32, or float64) are
+interpolated onto a new grid with the closest patient axes and the same voxel sizes, which
+is centered on the old one and encloses the centers of all its voxels (the shape usually
+grows). ``interpolation`` is "linear" (of the 8 surrounding voxels, which smoothes the
+image) or "nearest" (the value of the closest voxel); new voxels whose center lies in none
+of the old voxels are 0. Returns True if the volume was resampled, False if its axes are
+not oblique (it is not changed then).
+)doc")
 
     .def_prop_rw("frame_start", &CMedIOVolume::frameStart, &CMedIOVolume::setFrameStart, "frame start (s)")
     .def_prop_rw("frame_duration", &CMedIOVolume::frameDuration, &CMedIOVolume::setFrameDuration, "frame duration (s)")
@@ -1063,6 +1195,47 @@ with ``pmedio.create()`` for writing. It can be used as context manager.
        "layout of an HDF5 file: \"medio\" (MEDIO-IMAGE, the layout of libmedio), \"itk\" (an image of ITK) or \"minc\" (a MINC 2 file); None for other formats")
     .def_prop_ro("filename", &MedIOFile::fileName, "absolute file name")
     .def_prop_ro("writable", &MedIOFile::writable, "True for files created with pmedio.create()")
+    .def_prop_rw("oblique",
+      [](const MedIOFile& self) { return obliqueNames[static_cast<int>(self.data()->obliqueHandling())]; },
+      [](MedIOFile& self, const QString& name) { self.data()->setObliqueHandling(obliqueHandlingOf(name)); },
+      py::for_getter(py::sig("def oblique(self, /) -> str")),
+      py::for_setter(py::sig("def oblique(self, handling: str, /) -> None")), R"doc(
+What the file does with frames with oblique voxel axes (an affine with a rotation or shear):
+
+- "resample" (default): they are brought onto axes parallel to the patient axes where the
+  format cannot store them, i.e. when volumes are written into an ECAT7, Philips or
+  Interfile file; NIfTI and HDF5 files keep the affine
+- "always": also the volumes read (``read_volume()``, ``pmedio.load()``) and those
+  written into NIfTI and HDF5 files
+- "closest": never; ECAT7, Philips and Interfile files get the closest patient axes, so
+  that the voxels are stored at other positions
+- "error": never; writing such a volume into these files raises ValueError
+
+Axes that are off the patient axes by at most ``oblique_tolerance`` are replaced by the
+closest patient axes without interpolation; beyond it the volume is resampled
+(``Volume.resample()``, with the ``interpolation`` of the file), which changes its values
+and usually its shape. ``resampled`` tells whether that happened.
+)doc")
+    .def_prop_rw("interpolation",
+      [](const MedIOFile& self) {
+        return self.data()->resampleInterpolation() == CMedIOVolume::NearestNeighbor ? "nearest" : "linear";
+      },
+      [](MedIOFile& self, const QString& name) { self.data()->setResampleInterpolation(interpolationOf(name)); },
+      py::for_getter(py::sig("def interpolation(self, /) -> str")),
+      py::for_setter(py::sig("def interpolation(self, interpolation: str, /) -> None")),
+      "interpolation of the resampling of volumes with oblique axes: \"linear\" (default) or \"nearest\"")
+    .def_prop_rw("oblique_tolerance",
+      [](const MedIOFile& self) { return self.data()->obliqueTolerance(); },
+      [](MedIOFile& self, double tolerance) { setObliqueTolerance(self.data(), tolerance); },
+      py::for_getter(py::sig("def oblique_tolerance(self, /) -> float")),
+      py::for_setter(py::sig("def oblique_tolerance(self, voxels: float, /) -> None")), R"doc(
+Largest deviation of oblique voxel axes from the patient axes that is taken as no
+rotation, in voxels at the corners of the volume (``Volume.oblique_deviation``; default
+0.1): such volumes are not resampled, their voxels move by at most this distance. 0
+resamples every volume with oblique axes.
+)doc")
+    .def_prop_ro("resampled", [](const MedIOFile& self) { return self.data()->wasResampled(); },
+      "True if the last volume read or written was resampled onto the patient axes")
     .def_prop_ro("closed", &MedIOFile::closed)
 
     .def("frame_numbers", [](const MedIOFile& self) {
@@ -1089,7 +1262,11 @@ Write the volume as frame of the file (-1: frame 1). The values are converted in
 representation of the file (e.g. the datatype and scaling of a NIfTI main header); it
 fails without writing if they do not fit. The first volume written into a file created
 without a source file gives the main header: geometry, and for NIfTI the datatype and
-scaling (the physical values if the file has several frames).
+scaling (the physical values if the file has several frames). NIfTI and HDF5 files keep
+the affine of a volume with oblique voxel axes (a NIfTI file has to have these axes, as
+one whose main header was made from the volume); ECAT7, Philips and Interfile files cannot
+store a rotation: the volume is resampled onto axes parallel to the patient axes as
+``File.oblique`` says (``File.resampled`` tells whether it was).
 )doc")
 
     .def("attributes", &fileAttributes, py::sig("def attributes(self) -> dict[str, typing.Any]"), R"doc(
@@ -1133,9 +1310,15 @@ completed, there is no new file (OSError).
                .arg(self.writable() ? "writing" : "reading").toStdString();
     });
 
-  m.def("open", &openFile, py::arg("path"), py::sig("def open(path: str | os.PathLike[str]) -> File"), R"doc(
+  m.def("open", &openFile, py::arg("path"), py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
+        py::arg("oblique_tolerance").none() = py::none(),
+        py::sig("def open(path: str | os.PathLike[str], oblique: str | None = None, "
+                "interpolation: str | None = None, oblique_tolerance: float | None = None) -> File"), R"doc(
 Open an ECAT7, NIfTI (.nii, .nii.gz, .hdr/.img), Philips (.img, .syn), Interfile (a
 header, a Siemens main header .mhdr or a data file) or microPET file for reading.
+``oblique="always"`` reads the volumes of a file with oblique voxel axes (a rotated
+affine) resampled onto axes parallel to the patient axes, see ``File.oblique``,
+``File.interpolation`` and ``File.oblique_tolerance``, which the arguments set.
 )doc");
 
   m.def("dictionary_entry", [](const QString& keywordOrTag) -> py::object {
@@ -1173,10 +1356,12 @@ HDF5 support: without it, open() and create() fail for them with an error saying
   m.def("create", &createFile, py::arg("path"), py::arg("like").none() = py::none(),
         py::arg("format").none() = py::none(), py::arg("overwrite").none() = Flag{false},
         py::arg("frames").none() = py::none(), py::arg("attributes").none() = py::none(),
-        py::arg("layout").none() = py::none(),
+        py::arg("layout").none() = py::none(), py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
+        py::arg("oblique_tolerance").none() = py::none(),
         py::sig("def create(path: str | os.PathLike[str], like: File | None = None, format: str | None = None, "
                 "overwrite: bool | None = False, frames: int | None = None, "
-                "attributes: dict[str, typing.Any] | None = None, layout: str | None = None) -> File"), R"doc(
+                "attributes: dict[str, typing.Any] | None = None, layout: str | None = None, oblique: str | None = None, "
+                "interpolation: str | None = None, oblique_tolerance: float | None = None) -> File"), R"doc(
 Create a file for writing. The format is taken from the file name (.v: ECAT7,
 .nii/.nii.gz/.hdr: NIfTI-1, .img/.syn: Philips image/Syntegra, .hv: Interfile as written by
 STIR, with the data file .v, .h5/.hdf5/.hdf: HDF5 and .mnc: a MINC 2 file if libmedio has HDF5 support) unless ``format`` (pmedio.Format) is given. An existing file is replaced only with ``overwrite=True``.
@@ -1200,6 +1385,11 @@ layout of libmedio), ``"itk"``, an image as ITK and SimpleITK write and read it,
 and MINC 2 files hold the frames 1..n, written in this order and all with the same position
 of the voxels; frame times and attributes are stored as far as these files have a place for
 them, and once more as JSON object (docs/hdf5.md).
+
+Frames with oblique voxel axes (an affine with a rotation, e.g. of a NIfTI file) are brought
+onto axes parallel to the patient axes where the format cannot store them, see
+``File.oblique``, ``File.interpolation`` and ``File.oblique_tolerance``; the arguments
+``oblique``, ``interpolation`` and ``oblique_tolerance`` set them (None: the defaults).
 )doc");
 
   //-------------------------------------------------------------------------------------------
@@ -1273,6 +1463,16 @@ attributes.
       py::for_setter(py::arg("attributes").none()),
       py::for_setter(py::sig("def attributes(self, attributes: dict[str, typing.Any] | None, /) -> None")),
       "header attributes as File.attributes() returns them, written by save()")
+    .def_prop_ro("oblique", [](const Image& self) { return imageVolume(self, 0).hasObliqueAxes(); },
+      "True if a voxel axis is not parallel to a patient axis (an affine with a rotation or shear)")
+    .def("resample", &resampleImage, py::arg("interpolation") = "linear",
+      py::sig("def resample(self, interpolation: str = 'linear') -> Image"), R"doc(
+A new image with all frames resampled onto voxel axes parallel to the patient axes, see
+``Volume.resample()``: for an image with oblique voxel axes (``oblique``), e.g. for
+software that cannot work with oblique planes. ``save()`` does the same for ECAT7,
+Philips and Interfile files by itself. The frame timing and the attributes are kept.
+An image without oblique axes is returned as a copy with float32/float64 data.
+)doc")
     .def_prop_ro("format", [](const Image& self) { return self.format; },
       py::sig("def format(self, /) -> str | None"), "data format of the file the image was loaded from (pmedio.Format)")
     .def_prop_ro("filename", [](const Image& self) { return self.filename; },
@@ -1283,12 +1483,16 @@ attributes.
     .def("volume", [](const Image& self, size_t frame) { return imageVolume(self, frame); }, py::arg("frame"),
       "frame (0-based) as pmedio.Volume")
     .def("save", [](const Image& self, const py::object& path, const py::object& like, const py::object& format, Flag overwrite,
-                    const py::object& layout) {
-        saveImage(path, self, like, format, overwrite, layout);
+                    const py::object& layout, const py::object& oblique, const py::object& interpolation,
+                    const py::object& tolerance) {
+        saveImage(path, self, like, format, overwrite, layout, oblique, interpolation, tolerance);
       }, py::arg("path"), py::arg("like").none() = py::none(), py::arg("format").none() = py::none(),
       py::arg("overwrite").none() = Flag{false}, py::arg("layout").none() = py::none(),
+        py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
+        py::arg("oblique_tolerance").none() = py::none(),
       py::sig("def save(self, path: str | os.PathLike[str], like: File | None = None, format: str | None = None, "
-              "overwrite: bool | None = False, layout: str | None = None) -> None"), "write the image, see pmedio.save()")
+              "overwrite: bool | None = False, layout: str | None = None, oblique: str | None = None, "
+              "interpolation: str | None = None, oblique_tolerance: float | None = None) -> None"), "write the image, see pmedio.save()")
     .def("to_nibabel", &imageToNibabel,
       py::sig("def to_nibabel(self) -> nibabel.nifti1.Nifti1Image"), R"doc(
 The image as nibabel image (``nibabel.Nifti1Image``), e.g. to save it with nibabel or to
@@ -1321,26 +1525,36 @@ images hold no frame timing or header attributes: give them as for ``pmedio.Imag
     });
 
   m.def("load", &loadImage, py::arg("path"), py::arg("frames").none() = py::none(),
-        py::arg("orientation").none() = py::none(),
+        py::arg("orientation").none() = py::none(), py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
+        py::arg("oblique_tolerance").none() = py::none(),
         py::sig("def load(path: str | os.PathLike[str], frames: collections.abc.Sequence[int] | None = None, "
-                "orientation: str | None = None) -> Image"), R"doc(
+                "orientation: str | None = None, oblique: str | None = None, "
+                "interpolation: str | None = None, oblique_tolerance: float | None = None) -> Image"), R"doc(
 Load all frames of an ECAT7, NIfTI, Philips, Interfile or microPET file as pmedio.Image: the physical
 values as one 4D array (float32, float64 for float64 data), affine, timing and header
 attributes. ``frames`` selects frames by their numbers (``File.frame_numbers()``),
 ``orientation`` reorders the voxels (e.g. "RAS", the nibabel convention; default: the voxel
 order of the file). All frames need the same geometry; read other files with pmedio.open().
+An image with oblique voxel axes is loaded as it is in the file, with its affine
+(``Image.oblique``); ``oblique="always"`` loads it resampled onto axes parallel to the
+patient axes (see ``File.oblique``, ``File.interpolation``, ``File.oblique_tolerance``).
 )doc");
 
   m.def("save", [](const py::object& path, const py::object& image, const py::object& like,
-                   const py::object& format, Flag overwrite, const py::object& layout) {
+                   const py::object& format, Flag overwrite, const py::object& layout, const py::object& oblique,
+                   const py::object& interpolation, const py::object& tolerance) {
         if(py::isinstance<Image>(image))
-          saveImage(path, py::cast<const Image&>(image), like, format, overwrite, layout);
+          saveImage(path, py::cast<const Image&>(image), like, format, overwrite, layout, oblique, interpolation, tolerance);
         else
-          saveImage(path, makeImage(image, py::none(), py::none(), py::none(), py::none()), like, format, overwrite, layout);
+          saveImage(path, makeImage(image, py::none(), py::none(), py::none(), py::none()), like, format, overwrite,
+                    layout, oblique, interpolation, tolerance);
       }, py::arg("path"), py::arg("image"), py::arg("like").none() = py::none(), py::arg("format").none() = py::none(),
       py::arg("overwrite").none() = Flag{false}, py::arg("layout").none() = py::none(),
+        py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
+        py::arg("oblique_tolerance").none() = py::none(),
       py::sig("def save(path: str | os.PathLike[str], image: Image | numpy.typing.ArrayLike, like: File | None = None, "
-              "format: str | None = None, overwrite: bool | None = False, layout: str | None = None) -> None"), R"doc(
+              "format: str | None = None, overwrite: bool | None = False, layout: str | None = None, oblique: str | None = None, "
+              "interpolation: str | None = None, oblique_tolerance: float | None = None) -> None"), R"doc(
 Write an image (pmedio.Image, or an array with identity affine) into an ECAT7, NIfTI, Philips or
 Interfile file; the format is taken from the file name unless ``format`` is given. The main header is
 made from the image (see pmedio.create()) or converted from ``like``; the attributes of the
@@ -1349,5 +1563,11 @@ several frames: float32/float64). Nothing is written if the image is invalid, an
 left behind if writing fails; an existing file is replaced only with ``overwrite=True``.
 ``layout="itk"`` writes an HDF5 file as image of ITK, ``layout="minc"`` or a file name that
 ends with .mnc as MINC 2 file (see pmedio.create()).
+An image with oblique voxel axes (an affine with a rotation) keeps its affine in NIfTI and
+HDF5 files. ECAT7, Philips and Interfile files cannot store a rotation: the image is
+resampled onto axes parallel to the patient axes when it is saved into them, which changes
+its values and usually its shape (``oblique``, ``interpolation`` and ``oblique_tolerance``
+as for ``File.oblique``, ``File.interpolation`` and ``File.oblique_tolerance``; with
+``oblique="error"`` a ValueError is raised instead and nothing is written).
 )doc");
 }

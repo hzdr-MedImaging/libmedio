@@ -613,8 +613,18 @@ bool loadNifti(const QString& niftiFileName, EcatImage& image, QString* error)
   QString geometryError;
   if(ecatGeometryFromNIFTI(headerPtr, geometry, &geometryError) == false)
     return fail(error, geometryError);
-  if(geometry.oblique)
-    W("%s: oblique NIfTI orientation, the voxel axes are assigned to the closest patient axes", niftiFileName.toLatin1().constData());
+  // oblique voxel axes: the frames are brought onto the patient axes as the default
+  // settings of CMedIOData say (resampled beyond the tolerance, see below)
+  const MedIOMatrix::ObliqueOptions oblique;
+  double lps[3][4];
+  if(nifti1)
+    niftiAffine(*static_cast<const CNIFTI1MainHeader*>(headerPtr), lps);
+  else
+    niftiAffine(*static_cast<const CNIFTI2MainHeader*>(headerPtr), lps);
+  for(int j=0; j < 4; j++) {
+    lps[0][j] = -lps[0][j];   // RAS -> LPS
+    lps[1][j] = -lps[1][j];
+  }
 
   for(int i=5; i <= info.dim[0]; i++) {
     if(info.dim[i] > 1)
@@ -669,28 +679,72 @@ bool loadNifti(const QString& niftiFileName, EcatImage& image, QString* error)
       return storedValues ? v : v * info.slope + info.inter;
     };
 
+    // oblique voxel axes: the frame as volume of its physical values in the ECAT7 voxel
+    // order, brought onto the patient axes. Resampled it replaces the voxels of the
+    // file; otherwise (axes within the tolerance) it only gives the geometry.
+    CMedIOVolume aligned;
+    bool resampled = false;
+    if(geometry.oblique) {
+      if(voxels * static_cast<qint64>(sizeof(float)) > MaxBufferSize)
+        return fail(error, QString("a frame of %1 voxels is too large to be converted").arg(voxels));
+      QByteArray physical(static_cast<int>(voxels * sizeof(float)), '\0');
+      float* values = reinterpret_cast<float*>(physical.data());
+      for(qint64 i=0; i < voxels; i++)
+        values[i] = static_cast<float>(storedValues ? value(i) * info.slope : value(i));
+      if(aligned.setData(static_cast<int>(dimNifti[0]), static_cast<int>(dimNifti[1]), static_cast<int>(dimNifti[2]),
+                         CMedIOVolume::Float32, physical) == false)
+        return fail(error, "unable to convert the voxel data of " + niftiFileName);
+      aligned.setAffine(lps);
+      if(aligned.reorient("LPI") == false || aligned.hasObliqueAxes() == false)
+        aligned.clear();
+      else if(MedIOMatrix::alignVolume(aligned, oblique, &resampled) == false)
+        return fail(error, niftiFileName + " has oblique voxel axes, which the format to write cannot store, and "
+                           "resampling is switched off");
+      // (ClosestAxes: the geometry of the NIfTI header conversion, as before)
+      if(aligned.hasObliqueAxes())
+        aligned.clear();
+    }
+
+    // dimensions of this frame in the ECAT7 voxel order, and its values
+    const int fx = resampled ? aligned.dimension(0) : nx;
+    const int fy = resampled ? aligned.dimension(1) : ny;
+    const int fz = resampled ? aligned.dimension(2) : nz;
+    const qint64 frameVoxels = static_cast<qint64>(fx) * fy * fz;
+    if(frameVoxels * static_cast<qint64>(sizeof(qint16)) > MaxBufferSize)
+      return fail(error, QString("a frame of %1 voxels is too large to be converted").arg(frameVoxels));
+    const bool keepStored = storedValues && resampled == false;
+    auto frameValue = [&](int i, int j, int k) -> double {
+      return resampled ? aligned.value(i + fx * (j + static_cast<qint64>(fy) * k))
+                       : value(niftiVoxelIndex(geometry, dimNifti, i, j, k));
+    };
+
     // 16 bit integers with a scale factor per frame (from the largest
     // absolute value of all voxels of the frame)
     double scale = info.slope;
-    if(storedValues == false) {
+    if(keepStored == false) {
       double maxAbs = 0.0;
-      for(qint64 i=0; i < voxels; i++)
-        maxAbs = qMax(maxAbs, std::fabs(value(i)));
+      if(resampled) {
+        for(qint64 i=0; i < frameVoxels; i++)
+          maxAbs = qMax(maxAbs, std::fabs(aligned.value(i)));
+      } else {
+        for(qint64 i=0; i < voxels; i++)
+          maxAbs = qMax(maxAbs, std::fabs(value(i)));
+      }
       scale = (maxAbs > 0.0) ? maxAbs / 32767.0 : 1.0;
     }
 
     // reorder the voxels of this frame into the ECAT7 voxel order
-    QByteArray data(static_cast<int>(voxels * sizeof(qint16)), '\0');
+    QByteArray data(static_cast<int>(frameVoxels * sizeof(qint16)), '\0');
     qint16* dst = reinterpret_cast<qint16*>(data.data());
     qint16 minStored = std::numeric_limits<qint16>::max();
     qint16 maxStored = std::numeric_limits<qint16>::min();
 
-    for(int k=0; k < nz; k++) {
-      for(int j=0; j < ny; j++) {
-        for(int i=0; i < nx; i++) {
-          const double v = value(niftiVoxelIndex(geometry, dimNifti, i, j, k));
-          const double stored = storedValues ? v : std::floor(v / scale + 0.5);
-          qint16& d = dst[i + nx * (j + static_cast<qint64>(ny) * k)];
+    for(int k=0; k < fz; k++) {
+      for(int j=0; j < fy; j++) {
+        for(int i=0; i < fx; i++) {
+          const double v = frameValue(i, j, k);
+          const double stored = keepStored ? v : std::floor(v / scale + 0.5);
+          qint16& d = dst[i + fx * (j + static_cast<qint64>(fy) * k)];
 
           d = static_cast<qint16>(qBound(-32768.0, stored, 32767.0));
           minStored = qMin(minStored, d);
@@ -703,6 +757,9 @@ bool loadNifti(const QString& niftiFileName, EcatImage& image, QString* error)
     image.subHeaders.append(subHeader);
     if(subHeader->convertFrom(NULL, headerPtr) == false)
       return fail(error, "unable to convert the NIfTI header of " + niftiFileName);
+    // the geometry of the frame on the patient axes
+    if(aligned.isEmpty() == false)
+      MedIOMatrix::setEcatGeometry(aligned, *image.mainHeader, *subHeader);
 
     // attributes of the frame
     image.frameAttributes.append(f < frameAttributes.size() ? frameAttributes[f].toObject() : QJsonObject());
@@ -724,7 +781,7 @@ bool loadNifti(const QString& niftiFileName, EcatImage& image, QString* error)
       subHeader->setRecon_Zoom(json["Recon_Zoom"].toDouble());
 
     image.matrices.append(data);
-    image.planeScales.append(QVector<double>(nz, scale));
+    image.planeScales.append(QVector<double>(fz, scale));
   }
 
   niftiFile.close();

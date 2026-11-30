@@ -118,6 +118,12 @@ class CNIFTIConverter
     // Convert a NIfTI file (.nii, .nii.gz, .hdr/.img, .hdr.gz/.img.gz) into an ECAT7 image file. The
     // metadata is taken from the JSON header extension or, if there is none,
     // from a JSON sidecar file <name>.json next to the NIfTI file.
+    // A NIfTI file with oblique voxel axes (a rotated qform/sform), which ECAT7 and
+    // Philips files cannot store, is brought onto the patient axes as the default
+    // settings of CMedIOData say (CMedIOData::setDefaultObliqueHandling(),
+    // setDefaultResampleInterpolation(), setDefaultObliqueTolerance()): resampled
+    // by default, which changes the voxel values and usually the dimensions; within
+    // the tolerance the closest patient axes are taken and the values are kept.
     static bool niftiToEcat(const QString& niftiFileName, const QString& ecatFileName,
                             QString* error = NULL);
 

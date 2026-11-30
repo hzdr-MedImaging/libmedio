@@ -425,6 +425,269 @@ bool CMedIOVolume::reorient(const QString& code, bool* oblique)
   return true;
 }
 
+bool CMedIOVolume::hasObliqueAxes() const
+{
+  const CMedIOVolumePrivate* d = m_pData;
+
+  // as reorient(): every voxel axis is assigned to its closest patient axis
+  bool used[3] = { false, false, false };
+  bool oblique = false;
+  for(int a=0; a < 3; a++) {
+    const int w = closestAxis(d->affine, a);
+    if(w < 0 || used[w])
+      return false;
+    used[w] = true;
+    if(std::fabs(d->affine[w][a]) < voxelSize(a) * (1.0 - 1e-6))
+      oblique = true;
+  }
+
+  return oblique;
+}
+
+namespace {
+
+// the grid of the closest patient axes with the voxel sizes of the affine m (3 x 3 part
+// only); false if the voxel axes cannot be assigned to the patient axes
+bool closestAxes(const double m[3][4], double axes[3][3], int patientAxis[3])
+{
+  bool used[3] = { false, false, false };
+  for(int i=0; i < 3; i++)
+    for(int j=0; j < 3; j++)
+      axes[i][j] = 0.0;
+
+  for(int a=0; a < 3; a++) {
+    const int w = closestAxis(m, a);
+    if(w < 0 || used[w])
+      return false;
+    used[w] = true;
+    patientAxis[a] = w;
+    const double size = std::sqrt(m[0][a]*m[0][a] + m[1][a]*m[1][a] + m[2][a]*m[2][a]);
+    axes[w][a] = (m[w][a] < 0.0) ? -size : size;
+  }
+  return true;
+}
+
+} // namespace
+
+double CMedIOVolume::obliqueDeviation() const
+{
+  const CMedIOVolumePrivate* d = m_pData;
+  double axes[3][3];
+  int patientAxis[3];
+  if(d->dims[0] < 1 || d->dims[1] < 1 || d->dims[2] < 1 || closestAxes(d->affine, axes, patientAxis) == false)
+    return 0.0;
+
+  // voxel size along every patient axis
+  double size[3] = { 1.0, 1.0, 1.0 };
+  for(int a=0; a < 3; a++)
+    size[patientAxis[a]] = voxelSize(a);
+
+  double deviation = 0.0;
+  for(int corner=0; corner < 8; corner++) {
+    // the corner relative to the center of the volume, in voxels
+    double c[3];
+    for(int a=0; a < 3; a++)
+      c[a] = (((corner >> a) & 1) ? 0.5 : -0.5) * (d->dims[a] - 1);
+    for(int w=0; w < 3; w++) {
+      double distance = 0.0;
+      for(int a=0; a < 3; a++)
+        distance += (d->affine[w][a] - axes[w][a]) * c[a];
+      deviation = qMax(deviation, std::fabs(distance) / size[w]);
+    }
+  }
+
+  return deviation;
+}
+
+bool CMedIOVolume::alignToPatientAxes()
+{
+  ENTER();
+  CMedIOVolumePrivate* d = m_pData;
+
+  double axes[3][3];
+  int patientAxis[3];
+  if(closestAxes(d->affine, axes, patientAxis) == false) {
+    E("the voxel axes cannot be assigned to the patient axes");
+    RETURN(false);
+    return false;
+  }
+
+  // the center of the volume keeps its position
+  double center[3];
+  position((d->dims[0] - 1) / 2.0, (d->dims[1] - 1) / 2.0, (d->dims[2] - 1) / 2.0, center);
+  for(int w=0; w < 3; w++) {
+    d->affine[w][3] = center[w];
+    for(int a=0; a < 3; a++) {
+      d->affine[w][a] = axes[w][a];
+      d->affine[w][3] -= axes[w][a] * (d->dims[a] - 1) / 2.0;
+    }
+  }
+
+  RETURN(true);
+  return true;
+}
+
+bool CMedIOVolume::resampleToPatientAxes(CMedIOVolume::Interpolation interpolation)
+{
+  ENTER();
+  CMedIOVolumePrivate* d = m_pData;
+
+  if(isEmpty()) {
+    E("an empty volume cannot be resampled");
+    RETURN(false);
+    return false;
+  }
+
+  // patient axis of every voxel axis
+  int patientAxis[3];
+  bool used[3] = { false, false, false };
+  for(int a=0; a < 3; a++) {
+    const int w = closestAxis(d->affine, a);
+    if(w < 0 || used[w]) {
+      E("the voxel axes cannot be assigned to the patient axes");
+      RETURN(false);
+      return false;
+    }
+    used[w] = true;
+    patientAxis[a] = w;
+  }
+
+  if(hasObliqueAxes() == false) {
+    RETURN(true);
+    return true;
+  }
+
+  // inverse of the 3 x 3 part of the affine: position -> voxel index
+  const double (&m)[3][4] = d->affine;
+  const double det = m[0][0] * (m[1][1]*m[2][2] - m[1][2]*m[2][1])
+                   - m[0][1] * (m[1][0]*m[2][2] - m[1][2]*m[2][0])
+                   + m[0][2] * (m[1][0]*m[2][1] - m[1][1]*m[2][0]);
+  if(det == 0.0 || std::isfinite(det) == false) {
+    E("the affine of the volume cannot be inverted");
+    RETURN(false);
+    return false;
+  }
+  const double inverse[3][3] = {
+    { (m[1][1]*m[2][2] - m[1][2]*m[2][1]) / det, (m[0][2]*m[2][1] - m[0][1]*m[2][2]) / det, (m[0][1]*m[1][2] - m[0][2]*m[1][1]) / det },
+    { (m[1][2]*m[2][0] - m[1][0]*m[2][2]) / det, (m[0][0]*m[2][2] - m[0][2]*m[2][0]) / det, (m[0][2]*m[1][0] - m[0][0]*m[1][2]) / det },
+    { (m[1][0]*m[2][1] - m[1][1]*m[2][0]) / det, (m[0][1]*m[2][0] - m[0][0]*m[2][1]) / det, (m[0][0]*m[1][1] - m[0][1]*m[1][0]) / det } };
+
+  // box of the patient axes around the centers of all voxels
+  double lo[3] = { 0.0, 0.0, 0.0 }, hi[3] = { 0.0, 0.0, 0.0 };
+  for(int corner=0; corner < 8; corner++) {
+    double p[3];
+    position((corner & 1) ? d->dims[0] - 1 : 0, (corner & 2) ? d->dims[1] - 1 : 0, (corner & 4) ? d->dims[2] - 1 : 0, p);
+    for(int w=0; w < 3; w++) {
+      lo[w] = (corner == 0) ? p[w] : qMin(lo[w], p[w]);
+      hi[w] = (corner == 0) ? p[w] : qMax(hi[w], p[w]);
+    }
+  }
+
+  // the new grid: axis a along patient axis patientAxis[a] in the direction and with
+  // the voxel size of the old axis, centered on the box and enclosing it
+  double target[3][4];
+  int dims[3];
+  qint64 voxels = 1;
+  for(int i=0; i < 3; i++)
+    for(int j=0; j < 4; j++)
+      target[i][j] = 0.0;
+  for(int a=0; a < 3; a++) {
+    const int w = patientAxis[a];
+    const double size = voxelSize(a);
+    const double steps = std::ceil((hi[w] - lo[w]) / size - 1e-6);
+    if(std::isfinite(steps) == false || steps < 0.0 || steps >= MaxDataSize) {
+      E("invalid geometry of the volume");
+      RETURN(false);
+      return false;
+    }
+    dims[a] = static_cast<int>(steps) + 1;
+    voxels *= dims[a];
+    target[w][a] = (m[w][a] < 0.0) ? -size : size;
+    target[w][3] = (lo[w] + hi[w]) / 2.0 - target[w][a] * (dims[a] - 1) / 2.0;
+    if(voxels * 4 > MaxDataSize)
+      break;
+  }
+
+  const bool doubles = (d->type == Float64);
+  const int bytes = doubles ? 8 : 4;
+  if(voxels * bytes > MaxDataSize) {
+    E("the resampled volume does not fit into a volume (more than %lld bytes)", MaxDataSize);
+    RETURN(false);
+    return false;
+  }
+
+  QByteArray data(static_cast<int>(voxels * bytes), '\0');
+  const int n[3] = { d->dims[0], d->dims[1], d->dims[2] };
+  const qint64 strideY = n[0], strideZ = static_cast<qint64>(n[0]) * n[1];
+  qint64 index = 0;
+
+  for(int k=0; k < dims[2]; k++)
+    for(int j=0; j < dims[1]; j++)
+      for(int i=0; i < dims[0]; i++, index++) {
+        // position of the new voxel and its (fractional) index in the old grid
+        const int e[3] = { i, j, k };
+        double p[3];
+        for(int w=0; w < 3; w++)
+          p[w] = target[w][3] - m[w][3];
+        for(int a=0; a < 3; a++)
+          p[patientAxis[a]] += target[patientAxis[a]][a] * e[a];
+
+        double x[3];
+        bool inside = true;
+        for(int a=0; a < 3; a++) {
+          x[a] = inverse[a][0] * p[0] + inverse[a][1] * p[1] + inverse[a][2] * p[2];
+          // inside the old voxels (half a voxel around the outer centers; 1e-6: rounding
+          // noise); there the outer values are used
+          if(!(x[a] >= -0.5 - 1e-6 && x[a] <= n[a] - 0.5 + 1e-6))
+            inside = false;
+          x[a] = qBound(0.0, x[a], static_cast<double>(n[a] - 1));
+        }
+        if(inside == false)
+          continue; // 0
+
+        double result = 0.0;
+        if(interpolation == NearestNeighbor) {
+          const qint64 v[3] = { static_cast<qint64>(std::floor(x[0] + 0.5)), static_cast<qint64>(std::floor(x[1] + 0.5)),
+                                static_cast<qint64>(std::floor(x[2] + 0.5)) };
+          result = value(v[0] + strideY * v[1] + strideZ * v[2]);
+        } else {
+          qint64 v[3];
+          double f[3];
+          for(int a=0; a < 3; a++) {
+            v[a] = qMin(static_cast<qint64>(std::floor(x[a])), static_cast<qint64>(qMax(n[a] - 2, 0)));
+            f[a] = x[a] - v[a];
+          }
+          for(int c=0; c < 8; c++) {
+            double weight = 1.0;
+            qint64 u[3];
+            for(int a=0; a < 3; a++) {
+              const bool upper = ((c >> a) & 1) != 0;
+              weight *= upper ? f[a] : 1.0 - f[a];
+              u[a] = v[a] + (upper ? 1 : 0);
+            }
+            // (no upper neighbour along an axis with one voxel: its weight is 0)
+            if(weight != 0.0)
+              result += weight * value(u[0] + strideY * u[1] + strideZ * u[2]);
+          }
+        }
+
+        if(doubles)
+          reinterpret_cast<double*>(data.data())[index] = result;
+        else
+          reinterpret_cast<float*>(data.data())[index] = static_cast<float>(result);
+      }
+
+  d->data = data;
+  d->type = doubles ? Float64 : Float32;
+  memcpy(d->dims, dims, sizeof(dims));
+  memcpy(d->affine, target, sizeof(target));
+  d->scales = QVector<double>(dims[2], 1.0);
+  d->intercept = 0.0;
+
+  RETURN(true);
+  return true;
+}
+
 void CMedIOVolume::setFrameStart(double seconds)
 {
   m_pData->frameStart = seconds;

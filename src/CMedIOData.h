@@ -31,7 +31,11 @@
 
 // forward declarations
 class CMedIOHeader;
-class CMedIOVolume;
+#ifndef __MEDIO_PRIVATE__
+#include <CMedIOVolume>
+#else
+#include <CMedIOVolume.h>
+#endif
 
 //! @class CMedIOData
 //! @brief an abstract class which provides an interface for medical data
@@ -198,6 +202,65 @@ class CMedIOData : public QFile {
     //! for another format is the size of this list.
     QList<short> frameNumbers();
 
+    //---------------------------------------------------------------------------------------
+    // Images with oblique voxel axes (an affine with a rotation or shear, e.g. of a NIfTI
+    // or HDF5 file). ECAT7, Philips and Interfile cannot describe such axes, and not
+    // every application can work with oblique planes. The format independent methods
+    // of a file therefore bring a frame onto voxel axes parallel to the patient axes
+    // where it is needed, as these settings of the file say:
+    // - reading (settings of the file read): readMatrix() and readMainHeader() in the
+    //   ECAT, Philips or Interfile representation; with ResampleAlways also readVolume()
+    //   and the NIfTI and HDF5 representations;
+    // - writing (settings of the file written): writeVolume() and writeMatrix() with a
+    //   matrix of another format into an ECAT7, Philips or Interfile file; with
+    //   ResampleAlways also into NIfTI and HDF5 files.
+    // A frame whose axes deviate from the patient axes by at most obliqueTolerance()
+    // gets the closest patient axes without interpolation
+    // (CMedIOVolume::alignToPatientAxes()); beyond that it is resampled
+    // (CMedIOVolume::resampleToPatientAxes(), which changes the values and usually the
+    // dimensions) with a warning. All frames of an image get the same grid, and the main
+    // headers describe it. Frames without oblique axes are never changed. The methods of
+    // the format classes (e.g. CNIFTIFile::readMatrix()) always give the data of the file.
+
+    //! what is done with frames with oblique voxel axes
+    enum ObliqueHandling {
+                           ResampleIfNeeded = 0,  //!< bring them onto the patient axes where the representation or the
+                                                  //!< format written cannot store oblique axes (the default)
+                           ResampleAlways,        //!< bring them onto the patient axes whenever they are read or written
+                           ClosestAxes,           //!< never: such representations and files get the closest patient axes
+                                                  //!< with a warning, so that the voxels are stored at other positions
+                           FailOnOblique          //!< never: fail instead (beyond the tolerance)
+                         };
+
+    void setObliqueHandling(CMedIOData::ObliqueHandling handling);
+    CMedIOData::ObliqueHandling obliqueHandling() const;
+
+    //! interpolation of the resampling (default: CMedIOVolume::Trilinear)
+    void setResampleInterpolation(CMedIOVolume::Interpolation interpolation);
+    CMedIOVolume::Interpolation resampleInterpolation() const;
+
+    //! largest deviation of oblique axes from the patient axes that is taken as no
+    //! rotation, in voxels at the corners of the volume (CMedIOVolume::obliqueDeviation();
+    //! default 0.1): such frames are not resampled, their voxels move by at most this
+    //! distance. 0 resamples every frame with oblique axes; negative or non-finite
+    //! values are ignored.
+    void setObliqueTolerance(double voxels);
+    double obliqueTolerance() const;
+
+    //! true if the last call of readMainHeader(), readMatrix(), readVolume(), writeMatrix()
+    //! or writeVolume() of this file resampled the frame
+    bool wasResampled() const;
+
+    //! the settings new file objects start with, also used by mainHeaderFromVolume()
+    //! without settings and by CNIFTIConverter (NIfTI into ECAT7 and Philips files);
+    //! set them once at the start of an application, they are not synchronized
+    static void setDefaultObliqueHandling(CMedIOData::ObliqueHandling handling);
+    static CMedIOData::ObliqueHandling defaultObliqueHandling();
+    static void setDefaultResampleInterpolation(CMedIOVolume::Interpolation interpolation);
+    static CMedIOVolume::Interpolation defaultResampleInterpolation();
+    static void setDefaultObliqueTolerance(double voxels);
+    static double defaultObliqueTolerance();
+
     //! @brief frame as format independent volume in the voxel order of the file
     //!
     //! The volume also holds the header attributes of the frame
@@ -216,6 +279,14 @@ class CMedIOData : public QFile {
     //! describe the dimensions, data type, scaling and geometry of the frame read. NIfTI
     //! files store the frame attributes with their main header ("Frames"), not with the
     //! volumes written.
+    //!
+    //! Oblique voxel axes (an affine with a rotation or shear): NIfTI and HDF5 files store
+    //! the affine of the volume. ECAT7, Philips and Interfile files cannot store a
+    //! rotation: the volume is brought onto the patient axes as obliqueHandling() says,
+    //! by default resampled (see above; wasResampled()). A NIfTI file takes a volume with
+    //! oblique axes only if its main header has the axes of the volume (e.g. a header made
+    //! with mainHeaderFromVolume()). The same holds for writeMatrix() with a matrix of
+    //! another format.
     bool writeVolume(const CMedIOVolume& volume, short frame=-1);
 
     //! @brief main header for a new file, made from a volume instead of a source file
@@ -227,7 +298,13 @@ class CMedIOData : public QFile {
     //! @param mainHeader the new header (to be deleted by the caller); it is not linked
     //!        to a file, call setMedIOData() before saving it
     //! @return false (and mainHeader NULL) for an empty volume, a format that cannot be
-    //!         written or a number of frames outside 1..32767
+    //!         written, a number of frames outside 1..32767, or a volume with oblique voxel
+    //!         axes that is not to be resampled (FailOnOblique)
+    //!
+    //! A volume with oblique voxel axes: a NIfTI header gets its affine as sform and qform.
+    //! ECAT, Philips and Interfile headers describe the volume brought onto the patient
+    //! axes, as writeVolume() of a file with the same settings stores it: with the default
+    //! settings (defaultObliqueHandling() etc.), or with those given.
     //!
     //! Write the header into the new file with the writeMainHeader() of its class, then
     //! the frames with writeVolume(). The header gets the defaults of the format for
@@ -241,6 +318,11 @@ class CMedIOData : public QFile {
     //! (signed 16 bit integers with a scale factor per frame, or float32).
     static bool mainHeaderFromVolume(const CMedIOVolume& volume, CMedIOData::Format format,
                                      int numFrames, CMedIOHeader*& mainHeader);
+    static bool mainHeaderFromVolume(const CMedIOVolume& volume, CMedIOData::Format format,
+                                     int numFrames, CMedIOHeader*& mainHeader,
+                                     CMedIOData::ObliqueHandling handling,
+                                     CMedIOVolume::Interpolation interpolation,
+                                     double tolerance);
 
     //---------------------------------------------------------------------------------------
     // Writing new files of any writable format (ECAT7, NIfTI, Philips, Interfile, HDF5): create the object
@@ -291,6 +373,10 @@ class CMedIOData : public QFile {
 
   protected :
     int            m_iErrStatus;  //!< error status variable
+    ObliqueHandling m_obliqueHandling;                //!< see setObliqueHandling()
+    CMedIOVolume::Interpolation m_resampleInterpolation;
+    double         m_dObliqueTolerance;
+    bool           m_bResampled;  //!< see wasResampled()
 
   private:
     // The format classes open their files with open(QIODevice::OpenModeFlag),

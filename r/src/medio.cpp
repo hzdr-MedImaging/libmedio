@@ -206,12 +206,26 @@ CMedIOData::Format targetFormat(const QString& fileName, SEXP format)
   return result;
 }
 
+//---------------------------------------------------------------------------------------------
+// images with oblique voxel axes: the settings of a file (CMedIOData::setObliqueHandling());
+// the arguments are checked by R (match.arg())
+
+void applyObliqueSettings(CMedIOData* data, SEXP oblique, SEXP interpolation, SEXP tolerance)
+{
+  const QString handling = stringOf(oblique);
+  data->setObliqueHandling(handling == "always"  ? CMedIOData::ResampleAlways :
+                           handling == "closest" ? CMedIOData::ClosestAxes :
+                           handling == "error"   ? CMedIOData::FailOnOblique : CMedIOData::ResampleIfNeeded);
+  data->setResampleInterpolation(stringOf(interpolation) == "nearest" ? CMedIOVolume::NearestNeighbor : CMedIOVolume::Trilinear);
+  data->setObliqueTolerance(Rcpp::as<double>(tolerance));
+}
+
 } // namespace
 
 //---------------------------------------------------------------------------------------------
 // readMedio()
 
-RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation)
+RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation, SEXP oblique, SEXP interpolation, SEXP tolerance)
 {
   BEGIN_RCPP
 
@@ -223,6 +237,7 @@ RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation)
   file.data.reset(CMedIODataFactory::create(name));
   if(file.data == nullptr)
     fail("'" + name + "' is not a supported image file");
+  applyObliqueSettings(file.data.get(), oblique, interpolation, tolerance);
   if(file.data->open(QIODevice::ReadOnly) == false) {
     // HDF5 files of another layout, or a build without HDF5 support
     if(file.data->dataFormat() == CMedIOData::HDF5)
@@ -303,10 +318,64 @@ RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation)
 }
 
 //---------------------------------------------------------------------------------------------
+// medioResample()
+
+RcppExport SEXP resampleMedio(SEXP data, SEXP affine, SEXP interpolation)
+{
+  BEGIN_RCPP
+
+  const CMedIOVolume::Interpolation method = (stringOf(interpolation) == "nearest") ? CMedIOVolume::NearestNeighbor
+                                                                                    : CMedIOVolume::Trilinear;
+  const Rcpp::IntegerVector dim(Rf_getAttrib(data, R_DimSymbol));
+  const int frames = dim[3];
+  const R_xlen_t voxels = static_cast<R_xlen_t>(dim[0]) * dim[1] * dim[2];
+  const Rcpp::NumericMatrix m(affine);
+  double geometry[3][4];
+  for(int i=0; i < 3; i++)
+    for(int j=0; j < 4; j++)
+      geometry[i][j] = m(i, j);
+
+  if(voxels * static_cast<R_xlen_t>(sizeof(double)) > INT_MAX)
+    fail("a frame of the image is too large (more than 2 GiB)");
+
+  // every frame as volume of doubles, resampled onto the same grid
+  std::vector<CMedIOVolume> volumes(frames);
+  for(int k=0; k < frames; k++) {
+    const QByteArray bytes(reinterpret_cast<const char*>(REAL(data) + voxels * k), static_cast<int>(voxels * sizeof(double)));
+    if(volumes[k].setData(dim[0], dim[1], dim[2], CMedIOVolume::Float64, bytes) == false)
+      fail("invalid voxel data");
+    volumes[k].setAffine(geometry);
+    if(volumes[k].resampleToPatientAxes(method) == false)
+      fail("the image cannot be resampled: its voxel axes cannot be assigned to the patient axes, or a resampled "
+           "frame is larger than 2 GiB");
+  }
+
+  const CMedIOVolume& first = volumes.front();
+  const R_xlen_t resampled = static_cast<R_xlen_t>(first.voxelCount());
+  Rcpp::NumericVector values(resampled * static_cast<R_xlen_t>(frames));
+  for(int k=0; k < frames; k++) {
+    double* frame = values.begin() + resampled * static_cast<R_xlen_t>(k);
+    for(R_xlen_t i=0; i < resampled; i++)
+      frame[i] = volumes[k].value(i);
+  }
+  values.attr("dim") = Rcpp::IntegerVector::create(first.dimension(0), first.dimension(1), first.dimension(2), frames);
+
+  Rcpp::NumericMatrix grid(3, 4);
+  for(int i=0; i < 3; i++)
+    for(int j=0; j < 4; j++)
+      grid(i, j) = first.affine(i, j);
+
+  return Rcpp::List::create(Rcpp::Named("data") = values, Rcpp::Named("affine") = grid);
+
+  END_RCPP
+}
+
+//---------------------------------------------------------------------------------------------
 // writeMedio()
 
 RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStart, SEXP frameDuration,
-                           SEXP attributes, SEXP like, SEXP format, SEXP overwrite, SEXP layout)
+                           SEXP attributes, SEXP like, SEXP format, SEXP overwrite, SEXP layout, SEXP oblique,
+                           SEXP interpolation, SEXP tolerance)
 {
   BEGIN_RCPP
 
@@ -318,6 +387,7 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
   std::unique_ptr<CMedIOData> newFile(CMedIODataFactory::createForWriting(name, target));
   if(newFile == nullptr)
     fail(QString("files of format '%1' cannot be written").arg(CMedIODataFactory::formatName(target)));
+  applyObliqueSettings(newFile.get(), oblique, interpolation, tolerance);
 
   // the layout of an HDF5 file: "medio" (the default), "itk" or "minc"
   if(Rf_isNull(layout) == false) {
@@ -380,6 +450,15 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
     volumes[k].setFrameDuration(duration[k]);
   }
 
+  // ECAT7, Philips and Interfile files cannot store a rotation: an image with oblique voxel
+  // axes is resampled by the file as its settings say, or refused before the file is created
+  if((target == CMedIOData::ECAT || target == CMedIOData::Philips || target == CMedIOData::Interfile) &&
+     newFile->obliqueHandling() == CMedIOData::FailOnOblique && volumes.front().hasObliqueAxes() &&
+     volumes.front().obliqueDeviation() > newFile->obliqueTolerance())
+    fail(QString("the voxel axes of the image are oblique (%1 voxels off the patient axes), which files of format '%2' "
+                 "cannot store, and resampling is switched off (oblique = \"error\")")
+         .arg(volumes.front().obliqueDeviation()).arg(CMedIODataFactory::formatName(target)));
+
   // main header of the source file in the representation of the target format, or made
   // from the first volume; the attributes are checked before the file is created
   CMedIOHeader* header = nullptr;
@@ -400,7 +479,9 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
       delete header;
       fail(QString("the image has %1 frame(s), the NIfTI file made from '%2' needs %3").arg(frames).arg(source).arg(sourceFrames));
     }
-  } else if(CMedIOData::mainHeaderFromVolume(volumes.front(), target, frames, header) == false || header == nullptr) {
+  } else if(CMedIOData::mainHeaderFromVolume(volumes.front(), target, frames, header, newFile->obliqueHandling(),
+                                             newFile->resampleInterpolation(), newFile->obliqueTolerance()) == false ||
+            header == nullptr) {
     delete header;
     fail(QString("unable to create a main header of format '%1' from the image").arg(CMedIODataFactory::formatName(target)));
   }

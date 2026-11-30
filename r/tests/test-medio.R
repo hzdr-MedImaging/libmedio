@@ -414,3 +414,89 @@ fails(medioImage(values, affine = rbind(affine, c(1, 0, 0, 1))), "last row")
 fails(medioImage(values, frame_start = 1:2), "one value per frame")
 fails(medioImage(values, attributes = list(1)), "named list")
 fails(writeMedio(image, tempfile(fileext = ".v"), overwrite = NA), "TRUE or FALSE")
+
+#-----------------------------------------------------------------------------------------------
+# images with oblique voxel axes: kept by NIfTI, refused by the formats without rotation,
+# resampled by medioResample()
+#
+# 4 x 3 x 2 voxels of 2 x 2.5 x 3 mm with the LPS positions
+#   x = 1.6 i - 1.5 j - 3,  y = 1.2 i + 2 j - 2.5,  z = -3 k + 10
+# Resampled by hand: the centers of the voxels lie in x = -6..1.8 (4 steps of 2 mm),
+# y = -2.5..5.1 (4 steps of 2.5 mm) and z = 7..10, i.e. 5 x 5 x 2 voxels around the same
+# center:  x = -6.1 + 2 a,  y = -3.7 + 2.5 b,  z = 10 - 3 c. The new voxel (a, b, c) lies
+# at the old voxel  i = (1.6 (x + 3) + 1.2 (y + 2.5)) / 4,  j = (-1.5 (x + 3) + 2 (y + 2.5)) / 6.25:
+#   (2, 2, c): x = -2.1, y = 1.3: i = 1.5, j = 1.0  ->  value between the voxels (1, 1), (2, 1)
+#   (0, 0, c): x = -6.1, y = -3.7: i = -1.6  ->  outside, 0
+
+obliqueAffine <- rbind(c(1.6, -1.5, 0, -3), c(1.2, 2, 0, -2.5), c(0, 0, -3, 10))
+obliqueData <- array(as.double(seq_len(48)), dim = c(4, 3, 2, 2))
+oblique <- medioImage(obliqueData, obliqueAffine, c(0, 20), c(20, 20), list(PatientWeight = 72.5))
+
+out <- tempfile(fileext = ".nii")
+writeMedio(oblique, out)
+kept <- readMedio(out, orientation = "LPI")
+stopifnot(near(kept$affine, obliqueAffine, 1e-5), near(kept$data, obliqueData))
+unlink(out)
+
+resampled <- medioResample(oblique)
+resampledAffine <- rbind(c(2, 0, 0, -6.1), c(0, 2.5, 0, -3.7), c(0, 0, -3, 10))
+stopifnot(inherits(resampled, "medioImage"),
+          identical(dim(resampled$data), c(5L, 5L, 2L, 2L)),
+          near(resampled$affine, resampledAffine),
+          near(resampled$frame_start, c(0, 20)), near(resampled$frame_duration, c(20, 20)),
+          identical(resampled$attributes, oblique$attributes),
+          # voxel (2, 2, c) of frame f: the mean of the old voxels (1, 1, c) and (2, 1, c)
+          near(resampled$data[3, 3, 1, 1], (obliqueData[2, 2, 1, 1] + obliqueData[3, 2, 1, 1]) / 2),
+          near(resampled$data[3, 3, 2, 2], (obliqueData[2, 2, 2, 2] + obliqueData[3, 2, 2, 2]) / 2),
+          resampled$data[1, 1, 1, 1] == 0)
+nearest <- medioResample(oblique, "nearest")
+stopifnot(all(nearest$data %in% c(0, obliqueData)), any(nearest$data > 0),
+          identical(dim(nearest$data), c(5L, 5L, 2L, 2L)))
+
+# The formats without rotation: writeMedio() resamples the image. Its axes are 1.05 voxels
+# off the patient axes (the corner 1.5 and 1 voxels from the center is moved by
+# 0.4 * 1.5 + 1.5 * 1 = 2.1 mm along x); within a tolerance above that it keeps its
+# voxels and its center (x = -5.1 + 2 i, y = -1.2 + 2.5 j), and the closest axes keep
+# the position of voxel (0, 0, 0).
+centeredAffine <- rbind(c(2, 0, 0, -5.1), c(0, 2.5, 0, -1.2), c(0, 0, -3, 10))
+closestAffine <- rbind(c(2, 0, 0, -3), c(0, 2.5, 0, -2.5), c(0, 0, -3, 10))
+for(extension in c(".v", ".img", ".hv")) {
+  out <- tempfile(fileext = extension)
+  position <- extension != ".img"   # Philips files store no position within the planes
+  sameAffine <- function(a, b) if (position) near(a, b, 1e-5) else near(a[, 1:3], b[, 1:3], 1e-5)
+
+  writeMedio(oblique, out)
+  back <- readMedio(out, orientation = "LPI")
+  stopifnot(near(back$data, resampled$data, 1e-5), sameAffine(back$affine, resampledAffine),
+            near(back$attributes$PatientWeight, 72.5))
+  writeMedio(oblique, out, overwrite = TRUE, interpolation = "nearest")
+  stopifnot(near(readMedio(out, orientation = "LPI")$data, nearest$data, 1e-5))
+  writeMedio(oblique, out, overwrite = TRUE, tolerance = 1.1)
+  back <- readMedio(out, orientation = "LPI")
+  stopifnot(near(back$data, obliqueData), sameAffine(back$affine, centeredAffine))
+  writeMedio(oblique, out, overwrite = TRUE, oblique = "closest")
+  back <- readMedio(out, orientation = "LPI")
+  stopifnot(near(back$data, obliqueData), sameAffine(back$affine, closestAffine))
+  unlink(c(out, sub("\\.hv$", ".v", out)))
+
+  fails(writeMedio(oblique, out, oblique = "error"), "oblique")
+  stopifnot(!file.exists(out))
+}
+
+# read on the patient axes
+out <- tempfile(fileext = ".nii")
+writeMedio(oblique, out)
+always <- readMedio(out, orientation = "LPI", oblique = "always")
+stopifnot(near(always$data, resampled$data, 1e-5), near(always$affine, resampledAffine, 1e-5),
+          near(readMedio(out, orientation = "LPI", oblique = "always", interpolation = "nearest")$data, nearest$data, 1e-5),
+          near(readMedio(out, orientation = "LPI", oblique = "always", tolerance = 1.1)$affine, centeredAffine, 1e-5),
+          near(readMedio(out, orientation = "LPI", oblique = "error")$affine, obliqueAffine, 1e-5))
+fails(readMedio(out, oblique = "never"), "should be one of")
+fails(readMedio(out, tolerance = -1), "number of voxels")
+fails(writeMedio(oblique, out, overwrite = TRUE, tolerance = NA), "number of voxels")
+unlink(out)
+
+# an image without oblique axes is not changed, and arrays are taken as images
+stopifnot(near(medioResample(image)$data, image$data), near(medioResample(image)$affine, image$affine),
+          identical(dim(medioResample(array(1, dim = shape))$data), c(shape, 1L)))
+fails(medioResample(oblique, "cubic"), "should be one of")
