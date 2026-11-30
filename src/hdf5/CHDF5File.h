@@ -85,7 +85,13 @@ class CHDF5FilePrivate;
 //! origin, spacing and directions of ITK, which uses LPS coordinates like libmedio.
 //! The entries of the metadata of the image are the attributes of the main header;
 //! see docs/hdf5.md for the frame times and for what libmedio stores there.
-//! Images with several components per voxel are not supported. layout() tells
+//! Images with several components per voxel are not supported.
+//!
+//! MINC 2 files (group /minc-2.0, written by the MINC tools) are read with the HDF5
+//! library alone: the dimensions xspace, yspace and zspace in any order, after time for
+//! the frames 1..n. Integers are scaled to their real values as MINC defines it, the
+//! positions are converted from the coordinates of MINC into LPS, and the attributes of
+//! the file are the native fields of the section "MINC" (docs/hdf5.md). layout() tells
 //! which layout an open file has, and setNewFileLayout() makes the object write
 //! images of ITK.
 //!
@@ -109,7 +115,7 @@ class CHDF5File : public CMedIOData
     //! @brief version of the HDF5 library used, e.g. "1.10.10" (empty without HDF5 support)
     static QString libraryVersion();
 
-    //! @brief open an image file of the layout MEDIO-IMAGE or of ITK for reading
+    //! @brief open an image file of the layout MEDIO-IMAGE, of ITK or a MINC 2 file for reading
     //!        (QIODevice::ReadOnly) or a new file for writing (QIODevice::WriteOnly)
     //! @return false if the file cannot be opened, openError() gives the reason
     bool open(QIODevice::OpenModeFlag mode);
@@ -129,7 +135,8 @@ class CHDF5File : public CMedIOData
     //! @enum the layouts of HDF5 files
     enum Layout { NoLayout = 0,   //!< no file is open
                   MedioImage,     //!< MEDIO-IMAGE, the layout of libmedio (docs/hdf5.md)
-                  ITKImage        //!< an image written by ITK (itk::HDF5ImageIO)
+                  ITKImage,       //!< an image written by ITK (itk::HDF5ImageIO)
+                  MINC2Image      //!< a MINC 2 file (read only)
                 };
     //! @brief the layout of the open file (NoLayout if none is open)
     Layout layout() const;

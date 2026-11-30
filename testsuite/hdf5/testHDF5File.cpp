@@ -78,12 +78,12 @@ static QString fixture(const QString& name)
   return QString(MEDIO_HDF5_FIXTURE_DIR) + "/" + name;
 }
 
-// the files of the layout of libmedio (data/) and the images of ITK (data/itk/, named
-// "itk/<file>"), each directory with its expected.json
+// the files of the layout of libmedio (data/), the images of ITK (data/itk/, named
+// "itk/<file>") and the MINC 2 files (data/minc/), each directory with its expected.json
 static QJsonObject expectedFiles()
 {
   QJsonObject all;
-  foreach(const QString& directory, QStringList() << "" << "itk/")
+  foreach(const QString& directory, QStringList() << "" << "itk/" << "minc/")
   {
     QFile file(fixture(directory + "expected.json"));
     if(file.open(QIODevice::ReadOnly) == false)
@@ -359,7 +359,9 @@ void TestHDF5File::fixtures()
   QVERIFY2(opened, qPrintable(file.openError()));
   QVERIFY(file.isOpen());
   QCOMPARE(file.openError(), QString());
-  QCOMPARE(file.layout(), expected.value("layout").toString() == "itk" ? CHDF5File::ITKImage : CHDF5File::MedioImage);
+  const QString layout = expected.value("layout").toString();
+  QCOMPARE(file.layout(), layout == "itk" ? CHDF5File::ITKImage
+                                          : (layout == "minc" ? CHDF5File::MINC2Image : CHDF5File::MedioImage));
 
   const QJsonArray volumes = expected.value("volumes").toArray();
   const QJsonArray dimensions = expected.value("dimensions").toArray();
