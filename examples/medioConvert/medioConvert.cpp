@@ -45,6 +45,7 @@
 
 #include <QByteArray>
 #include <QFileInfo>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QScopedPointer>
 #include <QString>
@@ -92,6 +93,61 @@ const FormatName* nameOfFormat(CMedIOData::Format format)
   }
   return NULL;
 }
+
+// The options for images with oblique voxel axes, which set the defaults of CMedIOData
+// for all files of the program: --resample[=linear|nearest] (resample them for every
+// output format), --no-resample (never) and --oblique-tolerance=<voxels>. False if the
+// argument is none of them; valid: false (with a message) for an invalid value.
+bool obliqueOption(const QString& arg, bool& valid)
+{
+  valid = true;
+  if(arg == "--no-resample")
+  {
+    CMedIOData::setDefaultObliqueHandling(CMedIOData::FailOnOblique);
+    return true;
+  }
+  if(arg.startsWith("--oblique-tolerance="))
+  {
+    bool number = false;
+    const double tolerance = arg.mid(20).toDouble(&number);
+    valid = number && tolerance >= 0.0 && tolerance < 1e6;
+    if(valid)
+      CMedIOData::setDefaultObliqueTolerance(tolerance);
+    else
+      cerr << "Error: " << arg.toLocal8Bit().constData() << ": the tolerance is a number of voxels (0 or more)" << endl;
+    return true;
+  }
+  if(arg != "--resample" && arg.startsWith("--resample=") == false)
+    return false;
+
+  const QString method = arg.mid(11).toLower();
+  CMedIOData::setDefaultObliqueHandling(CMedIOData::ResampleAlways);
+  if(arg == "--resample" || method == "linear")
+    CMedIOData::setDefaultResampleInterpolation(CMedIOVolume::Trilinear);
+  else if(method == "nearest")
+    CMedIOData::setDefaultResampleInterpolation(CMedIOVolume::NearestNeighbor);
+  else
+  {
+    valid = false;
+    cerr << "Error: " << arg.toLocal8Bit().constData() << ": the interpolation is linear or nearest" << endl;
+  }
+  return true;
+}
+
+const char* const resampleHelp =
+  "Images with oblique voxel axes (an affine with a rotation, e.g. of a NIfTI file):\n"
+  "ECAT7, Philips and Interfile files cannot store a rotation, so such an image is\n"
+  "resampled onto axes parallel to the patient axes when it is converted into them:\n"
+  "its values are interpolated linearly onto a grid enclosing the image (float32;\n"
+  "nifti2ecat and nifti2philips: 16 bit integers). A message tells when this is done.\n"
+  "  --resample[=linear|nearest]\n"
+  "                  resample such images for every output format, also NIfTI and\n"
+  "                  HDF5, with linear interpolation or the value of the closest voxel\n"
+  "  --no-resample   never resample: the conversion into a format without rotation fails\n"
+  "  --oblique-tolerance=<voxels>\n"
+  "                  axes that are off the patient axes by at most this distance at\n"
+  "                  the corners of the image are taken as the patient axes without\n"
+  "                  resampling (default 0.1)\n";
 
 QByteArray local(const QString& text)
 {
@@ -169,6 +225,8 @@ void usage(const char* name)
        << "                         writes it)" << endl
        << "  -h, --help             show this help" << endl
        << endl
+       << resampleHelp
+       << endl
        << "Options for ECAT7 and Philips files converted into NIfTI:" << endl
        << "  -2              write NIfTI-2 instead of NIfTI-1" << endl
        << "  --float         always write float32 values (Bq/ml), also for static data" << endl
@@ -187,7 +245,7 @@ void usage(const char* name)
 void usageOfAlias(const char* name, const FormatName& source, const FormatName& target)
 {
   const bool hdf5 = (target.format == CMedIOData::HDF5);
-  cout << "Usage: " << name << (hdf5 ? " [--layout medio|itk]" : "") << " <input> [output]" << endl
+  cout << "Usage: " << name << (hdf5 ? " [--layout medio|itk]" : "") << " [options] <input> [output]" << endl
        << endl
        << "Converts an image file of the format " << source.name << " into the format " << target.name << "." << endl
        << "The output defaults to the input file name with the extension " << target.extension << "; an" << endl
@@ -198,6 +256,8 @@ void usageOfAlias(const char* name, const FormatName& source, const FormatName& 
          << "libmedio (medio, the default)." << endl;
   }
   cout << endl
+       << resampleHelp
+       << endl
        << "The program is medioConvert under another name, see medioConvert --help." << endl;
 }
 
@@ -315,7 +375,7 @@ int toNifti(int argc, char* argv[], bool philips)
 // nifti2ecat, nifti2philips
 void usageFromNifti(const char* name, bool philips)
 {
-  cout << "Usage: " << name << " <input.nii|.nii.gz|.hdr|.img|.hdr.gz|.img.gz> "
+  cout << "Usage: " << name << " [options] <input.nii|.nii.gz|.hdr|.img|.hdr.gz|.img.gz> "
        << (philips ? "[output.img|output.syn]" : "[output.v]") << endl
        << endl
        << "The " << (philips ? "" : "ECAT7 ") << "metadata (patient, isotope, frame timing, ...) is restored from the" << endl
@@ -331,13 +391,28 @@ void usageFromNifti(const char* name, bool philips)
   else
     cout << "The output defaults to the input file name with the extension .v." << endl;
   cout << endl
+       << resampleHelp
+       << endl
        << (philips ? "Called as philips2nifti, the program converts Philips into NIfTI files."
                    : "Called as ecat2nifti, the program converts ECAT7 into NIfTI files.") << endl
        << "The program is medioConvert under another name, see medioConvert --help." << endl;
 }
 
+void noteResampling(const QString& input, CMedIOData::Format target);
+
 int fromNifti(int argc, char* argv[], bool philips)
 {
+  // the options for oblique images in front of the files
+  bool valid = true;
+  while(argc > 1 && obliqueOption(QString::fromLocal8Bit(argv[1]), valid))
+  {
+    if(valid == false)
+      return 1;
+    argc--;
+    argv[1] = argv[0];
+    argv++;
+  }
+
   if(argc < 2 || argc > 3 || QString(argv[1]).startsWith("-"))
   {
     usageFromNifti(argv[0], philips);
@@ -363,6 +438,8 @@ int fromNifti(int argc, char* argv[], bool philips)
       output += ".v";
   }
 
+  noteResampling(input, philips ? CMedIOData::Philips : CMedIOData::ECAT);
+
   QString error;
   const bool result = philips ? CNIFTIConverter::niftiToPhilips(input, output, &error)
                               : CNIFTIConverter::niftiToEcat(input, output, &error);
@@ -383,6 +460,41 @@ bool sameFile(const QString& a, const QString& b)
   if(first.exists() && second.exists())
     return first.canonicalFilePath() == second.canonicalFilePath();
   return first.absoluteFilePath() == second.absoluteFilePath();
+}
+
+// how far the voxel axes of the first frame of an image file are off the patient axes
+// (CMedIOVolume::obliqueDeviation()), 0 if they are not oblique or the file cannot be read
+double obliqueDeviation(const QString& input)
+{
+  QScopedPointer<CMedIOData> in(QFileInfo::exists(input) ? CMedIODataFactory::create(input) : NULL);
+  if(in.isNull() || in->open(QIODevice::ReadOnly) == false || in->frameNumbers().isEmpty())
+    return 0.0;
+
+  // (the frame as it is in the file)
+  in->setObliqueHandling(CMedIOData::ResampleIfNeeded);
+  CMedIOVolume volume;
+  return (in->readVolume(volume, in->frameNumbers().first()) && volume.hasObliqueAxes()) ? volume.obliqueDeviation() : 0.0;
+}
+
+// true if the conversion of the image into the format resamples it
+bool isResampled(const QString& input, CMedIOData::Format target)
+{
+  const CMedIOData::ObliqueHandling handling = CMedIOData::defaultObliqueHandling();
+  const bool rotation = (target == CMedIOData::NIFTI || target == CMedIOData::HDF5);
+  return (handling == CMedIOData::ResampleAlways || (handling == CMedIOData::ResampleIfNeeded && rotation == false)) &&
+         obliqueDeviation(input) > CMedIOData::defaultObliqueTolerance();
+}
+
+// tell that the image is resampled by the conversion
+void noteResampling(const QString& input, CMedIOData::Format target)
+{
+  if(isResampled(input, target))
+  {
+    cout << "Note: '" << local(input).constData() << "' has oblique voxel axes: the image is resampled onto the "
+         << "patient axes ("
+         << (CMedIOData::defaultResampleInterpolation() == CMedIOVolume::NearestNeighbor ? "nearest neighbour" : "linear interpolation")
+         << ")" << endl;
+  }
 }
 
 // convert the file; false and the reason if that fails (no output file is left behind)
@@ -438,9 +550,24 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
     return false;
   }
 
+  // oblique voxel axes that are not to be resampled: no output in a format that cannot
+  // store them (the library brings them onto the patient axes otherwise, see
+  // CMedIOData::setObliqueHandling())
+  const CMedIOData::Format target = out->dataFormat();
+  if(CMedIOData::defaultObliqueHandling() == CMedIOData::FailOnOblique &&
+     (target == CMedIOData::ECAT || target == CMedIOData::Philips || target == CMedIOData::Interfile) &&
+     obliqueDeviation(input) > CMedIOData::defaultObliqueTolerance())
+  {
+    error = QString("'%1' has oblique voxel axes (an affine with a rotation), which %2 files cannot store: "
+                    "write a NIfTI or HDF5 file, or let the image be resampled (without --no-resample)")
+            .arg(input, nameOfFormat(target) ? nameOfFormat(target)->name : "these");
+    return false;
+  }
+  noteResampling(input, target);
+
   // the main header of the input in the representation of the output format
   CMedIOHeader* header = NULL;
-  if(in->readMainHeader(header, out->dataFormat()) == false || header == NULL)
+  if(in->readMainHeader(header, target) == false || header == NULL)
   {
     delete header;
     error = QString("unable to convert the main header of '%1'").arg(input);
@@ -539,8 +666,11 @@ int runAny(const QString& input, const QString& output, CMedIOData::Format forma
     result = (source == CMedIOData::ECAT) ? CNIFTIConverter::ecatToNifti(input, output, options, &error)
                                           : CNIFTIConverter::philipsToNifti(input, output, options, &error);
   else
+  {
+    noteResampling(input, target);
     result = (target == CMedIOData::ECAT) ? CNIFTIConverter::niftiToEcat(input, output, &error)
                                           : CNIFTIConverter::niftiToPhilips(input, output, &error);
+  }
   if(result == false)
   {
     cerr << "Error: " << local(error).constData() << endl;
@@ -562,6 +692,13 @@ int runAlias(int argc, char* argv[], const FormatName& source, const FormatName&
     {
       usageOfAlias(argv[0], source, target);
       return 0;
+    }
+    bool valid = true;
+    if(obliqueOption(arg, valid))
+    {
+      if(valid == false)
+        return 1;
+      continue;
     }
     const int layout = layoutOption(argc, argv, i);
     if(layout < 0 || (layout > 0 && layoutFits(target.format) == false))
@@ -641,6 +778,13 @@ int main(int argc, char* argv[])
     if(niftiOption(arg, options))
     {
       hasOptions = true;
+      continue;
+    }
+    bool valid = true;
+    if(obliqueOption(arg, valid))
+    {
+      if(valid == false)
+        return 1;
       continue;
     }
     if(arg == "-h" || arg == "--help")

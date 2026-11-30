@@ -28,7 +28,8 @@
 }
 \usage{
 writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
-           layout = NULL)
+           layout = NULL, oblique = c("resample", "always", "closest", "error"),
+           interpolation = c("linear", "nearest"), tolerance = 0.1)
 }
 \arguments{
   \item{image}{
@@ -64,6 +65,25 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
     the voxels for all frames; the frame times and the attributes are stored
     as metadata of the image. An error for files of other formats.
   }
+  \item{oblique}{
+    what is done with an image with oblique voxel axes (an affine with a
+    rotation or shear, e.g. of a NIfTI file): \code{"resample"}: it is
+    brought onto axes parallel to the patient axes where the format cannot
+    store them (ECAT7, Philips, Interfile); \code{"always"}: whenever it is
+    read or written; \code{"closest"}: never, such files get the closest
+    patient axes, so that the voxels are stored at other positions;
+    \code{"error"}: never, writing it into such a file is an error.
+  }
+  \item{interpolation}{
+    interpolation of the resampling: \code{"linear"} or \code{"nearest"},
+    see \code{\link{medioResample}}.
+  }
+  \item{tolerance}{
+    largest deviation of oblique axes from the patient axes that is taken
+    as no rotation, in voxels at the corners of the image: such an image
+    gets the closest patient axes without interpolation, its voxels move by
+    at most this distance. \code{0} resamples every image with oblique axes.
+  }
 }
 \details{
   The header attributes of the image (e.g. \code{PatientWeight}) are set
@@ -80,6 +100,14 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
   the planes: the planes are centered. An HDF5 file gets its name when it
   is written completely.
 
+  An image with oblique voxel axes (an affine with a rotation) keeps its
+  affine in NIfTI and HDF5 files. ECAT7, Philips and Interfile files cannot
+  store a rotation: by default the image is resampled onto axes parallel
+  to the patient axes when it is written into them (as by
+  \code{\link{medioResample}}), which changes its values and usually its
+  dimensions; see \code{oblique}, \code{interpolation} and
+  \code{tolerance}.
+
   All arguments are checked before the file is created, and the file is
   removed again if writing fails, so no partial file is left behind.
 }
@@ -90,7 +118,8 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
   Jens Maus
 }
 \seealso{
-  \code{\link{readMedio}}, \code{\link{medioImage}}
+  \code{\link{readMedio}}, \code{\link{medioImage}},
+  \code{\link{medioResample}}
 }
 \examples{
 image <- readMedio(system.file("extdata", "pet-dynamic.v", package = "Rmedio"))

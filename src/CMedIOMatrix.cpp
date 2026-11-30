@@ -48,6 +48,8 @@
 #include <cmath>
 #include <limits>
 
+#include <QScopedPointer>
+
 #include <rtdebug.h>
 
 namespace MedIOMatrix {
@@ -277,33 +279,113 @@ bool frameFromVolume(const CMedIOVolume& volume, CMedIOFrame& f)
   }
 
   const CMedIOVolume& v = f.volume;
-  const int nx = v.dimension(0), ny = v.dimension(1), nz = v.dimension(2);
-  double p[3];
-  v.position(0, 0, 0, p);
-
-  // ECAT7 geometry (cm) of the voxel axes (oblique axes: closest axes)
-  f.subHeader.setNum_Dimensions(3);
-  f.subHeader.setX_Dimension(nx);
-  f.subHeader.setY_Dimension(ny);
-  f.subHeader.setZ_Dimension(nz);
-  f.subHeader.setX_Pixel_Size(v.voxelSize(0) / 10.0);
-  f.subHeader.setY_Pixel_Size(v.voxelSize(1) / 10.0);
-  f.subHeader.setZ_Pixel_Size(v.voxelSize(2) / 10.0);
-  f.subHeader.setX_Offset((p[0] + (nx - 1) / 2.0 * v.voxelSize(0)) / 10.0);
-  f.subHeader.setY_Offset((p[1] + (ny - 1) / 2.0 * v.voxelSize(1)) / 10.0);
-  f.subHeader.setZ_Offset(0.0f);
+  setEcatGeometry(v, f.mainHeader, f.subHeader);
   f.subHeader.setRecon_Zoom(1.0f);
   f.subHeader.setFrame_Start_Time(v.frameStart() > 0.0 ? static_cast<unsigned int>(v.frameStart() * 1000.0 + 0.5) : 0);
   f.subHeader.setFrame_Duration(v.frameDuration() > 0.0 ? static_cast<unsigned int>(v.frameDuration() * 1000.0 + 0.5) : 0);
 
-  f.mainHeader.setInit_Bed_Position(p[2] / 10.0);
-  f.mainHeader.setPlane_Separation(v.voxelSize(2) / 10.0);
-  f.mainHeader.setNum_Planes(nz);
   f.mainHeader.setNum_Frames(1);
   f.mainHeader.setCalibration_Factor(1.0f);
 
   RETURN(true);
   return true;
+}
+
+void setEcatGeometry(const CMedIOVolume& v, CECAT7MainHeader& mainHeader, CECAT7SubHeaderImage& subHeader)
+{
+  const int nx = v.dimension(0), ny = v.dimension(1), nz = v.dimension(2);
+  double p[3];
+  v.position(0, 0, 0, p);
+
+  // ECAT7 geometry (cm) of the voxel axes (oblique axes: closest axes; the volume keeps
+  // its affine, see alignFrame())
+  subHeader.setNum_Dimensions(3);
+  subHeader.setX_Dimension(nx);
+  subHeader.setY_Dimension(ny);
+  subHeader.setZ_Dimension(nz);
+  subHeader.setX_Pixel_Size(v.voxelSize(0) / 10.0);
+  subHeader.setY_Pixel_Size(v.voxelSize(1) / 10.0);
+  subHeader.setZ_Pixel_Size(v.voxelSize(2) / 10.0);
+  subHeader.setX_Offset((p[0] + (nx - 1) / 2.0 * v.voxelSize(0)) / 10.0);
+  subHeader.setY_Offset((p[1] + (ny - 1) / 2.0 * v.voxelSize(1)) / 10.0);
+  subHeader.setZ_Offset(0.0f);
+
+  mainHeader.setInit_Bed_Position(p[2] / 10.0);
+  mainHeader.setPlane_Separation(v.voxelSize(2) / 10.0);
+  mainHeader.setNum_Planes(nz);
+}
+
+ObliqueOptions::ObliqueOptions()
+  : handling(CMedIOData::defaultObliqueHandling()), interpolation(CMedIOData::defaultResampleInterpolation()),
+    tolerance(CMedIOData::defaultObliqueTolerance())
+{
+}
+
+ObliqueOptions::ObliqueOptions(const CMedIOData* file)
+  : handling(file->obliqueHandling()), interpolation(file->resampleInterpolation()), tolerance(file->obliqueTolerance())
+{
+}
+
+bool needsPatientAxes(const CMedIOVolume& volume, CMedIOData::Format format, const ObliqueOptions& options)
+{
+  const bool rotation = (format == CMedIOData::NIFTI || format == CMedIOData::HDF5);
+  return (rotation == false || options.handling == CMedIOData::ResampleAlways) && volume.hasObliqueAxes();
+}
+
+bool alignVolume(CMedIOVolume& volume, const ObliqueOptions& options, bool* resampled)
+{
+  ENTER();
+
+  if(resampled)
+    *resampled = false;
+  if(volume.hasObliqueAxes() == false) {
+    RETURN(true);
+    return true;
+  }
+
+  const double deviation = volume.obliqueDeviation();
+  bool result = true;
+
+  if(options.handling == CMedIOData::ClosestAxes) {
+    W("oblique voxel axes (%g voxels off the patient axes) are taken as the closest patient axes: "
+      "the voxels get other positions", deviation);
+  } else if(deviation <= options.tolerance) {
+    // a negligible rotation: the closest axes, no interpolation
+    D("oblique voxel axes within the tolerance (%g of %g voxels): taken as the closest patient axes",
+      deviation, options.tolerance);
+    result = volume.alignToPatientAxes();
+  } else if(options.handling == CMedIOData::FailOnOblique) {
+    E("the voxel axes are oblique (%g voxels off the patient axes, tolerance %g), which this representation or "
+      "format cannot store: resampling is switched off (CMedIOData::setObliqueHandling())", deviation, options.tolerance);
+    result = false;
+  } else {
+    W("oblique voxel axes (%g voxels off the patient axes): the volume is resampled onto the patient axes (%s)",
+      deviation, options.interpolation == CMedIOVolume::NearestNeighbor ? "nearest neighbour" : "linear interpolation");
+    result = volume.resampleToPatientAxes(options.interpolation);
+    if(result && resampled)
+      *resampled = true;
+  }
+
+  RETURN(result);
+  return result;
+}
+
+bool alignFrame(CMedIOFrame& f, CMedIOData::Format format, const ObliqueOptions& options, bool* resampled)
+{
+  ENTER();
+
+  if(resampled)
+    *resampled = false;
+  bool result = true;
+  if(needsPatientAxes(f.volume, format, options)) {
+    result = alignVolume(f.volume, options, resampled);
+    // the geometry of the headers: of the new axes (ClosestAxes: as before)
+    if(result && f.volume.hasObliqueAxes() == false)
+      setEcatGeometry(f.volume, f.mainHeader, f.subHeader);
+  }
+
+  RETURN(result);
+  return result;
 }
 
 CMedIOData::Format headerDataFormat(const CMedIOHeader& header)
@@ -688,15 +770,31 @@ bool mainHeaderFromFrame(const CMedIOFrame& f, CMedIOData::Format format, CMedIO
   return result;
 }
 
-bool writeFrame(CMedIOData* file, short frame, const CMedIOFrame& f)
+bool writeFrame(CMedIOData* file, short frame, const CMedIOFrame& source, bool* resampled)
 {
   ENTER();
   bool result = false;
+
+  if(resampled)
+    *resampled = false;
 
   if(isOpenFile(file) == false) {
     RETURN(false);
     return false;
   }
+
+  // oblique axes the format cannot store: the frame on the patient axes, as the
+  // settings of the file say (nothing is written if that fails)
+  const ObliqueOptions options(file);
+  QScopedPointer<CMedIOFrame> aligned;
+  if(needsPatientAxes(source.volume, file->dataFormat(), options)) {
+    aligned.reset(new CMedIOFrame(source));
+    if(alignFrame(*aligned, file->dataFormat(), options, resampled) == false) {
+      RETURN(false);
+      return false;
+    }
+  }
+  const CMedIOFrame& f = aligned.isNull() ? source : *aligned;
 
   switch(file->dataFormat()) {
     case CMedIOData::ECAT:

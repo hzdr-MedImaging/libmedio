@@ -52,7 +52,16 @@ for(int k=0; k < frames.size(); k++) {
   another format (and the main headers written by libmedio) give the number
   of frames.
 - Every frame is converted via its ECAT7 representation, using the existing
-  header conversions (`convertFrom()`); the geometry of every voxel is kept.
+  header conversions (`convertFrom()`); the position of every voxel is kept,
+  as far as the target can store it (Philips files store no position within
+  the planes; for images with oblique voxel axes see below).
+- Oblique voxel axes (an affine with a rotation or shear, e.g. of a NIfTI
+  file with a rotated sform): NIfTI files (sform, and the qform if the axes
+  are orthogonal) and HDF5 files store the affine, so every voxel keeps its
+  position. ECAT7 and Philips headers, and Interfile headers as STIR writes
+  them, have voxel sizes and offsets but no rotation. For them libmedio
+  brings the image onto voxel axes parallel to the patient axes, by default
+  by resampling it, see [Images with oblique voxel axes](#images-with-oblique-voxel-axes).
 - Voxel order: ECAT7, Philips and microPET: x towards patient left, y
   towards posterior, planes from superior to inferior; NIfTI: the same
   with reversed planes (as written by `CNIFTIConverter`), or the
@@ -84,6 +93,8 @@ for(int k=0; k < frames.size(); k++) {
 - `readVolume()`/`writeVolume()` exchange frames as `CMedIOVolume`: voxel
   data, scaling, the position of every voxel (DICOM patient coordinates)
   and the frame timing; `CMedIOVolume::reorient()` reorders the voxels.
+  A volume with oblique axes written into a format without rotation is
+  brought onto the patient axes (see below).
   A volume also carries the header attributes of its frame
   (`CMedIOVolume::attributes()`, e.g. `DecayFactor`, `DeadTimeFactor`):
   `readVolume()` sets them and `writeVolume()` stores those the format of the
@@ -97,7 +108,9 @@ for(int k=0; k < frames.size(); k++) {
   writing volumes without a source file. The header has the geometry and
   number of frames, the defaults of the format otherwise (change them with
   `updateAttributes()`); a NIfTI file stores all frames with the data type
-  and scaling of this volume, Philips planes are centered:
+  and scaling of this volume, Philips planes are centered. For a volume with
+  oblique axes the ECAT7, Philips and Interfile headers describe the volume
+  on the patient axes, as `writeVolume()` stores it:
   ```cpp
   QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting("new.nii"));
   CMedIOHeader* header = NULL;
@@ -121,5 +134,88 @@ for(int k=0; k < frames.size(); k++) {
 - Files have to be opened first: on a file that is not open, the methods
   return false.
 - Only image data is supported (no sinograms, normalizations, list mode).
+
+## Images with oblique voxel axes
+ECAT7, Philips and Interfile cannot describe voxel axes that are not
+parallel to the patient axes, and not every application can work with
+oblique planes. The format independent methods therefore bring such a frame
+onto axes parallel to the patient axes where it is needed. Frames without
+oblique axes are never changed, and are written byte by byte as before.
+
+**When.** Every file object has a setting, `setObliqueHandling()`:
+
+| `ObliqueHandling` | Frames with oblique axes are brought onto the patient axes |
+| --- | --- |
+| `ResampleIfNeeded` (default) | where the representation or the format written cannot store them: `readMatrix()`/`readMainHeader()` in the ECAT, Philips or Interfile representation, and `writeVolume()`/`writeMatrix()` (with a matrix of another format) into an ECAT7, Philips or Interfile file |
+| `ResampleAlways` | whenever they are read or written: also `readVolume()`, the NIfTI and HDF5 representations and NIfTI and HDF5 files |
+| `ClosestAxes` | never: such representations and files get the closest patient axes with a warning, so that the voxels are stored at other positions (the behaviour of earlier versions) |
+| `FailOnOblique` | never: these calls fail with an error message instead, and nothing is written |
+
+Reading uses the settings of the file read, writing those of the file
+written. `wasResampled()` tells whether the last of these calls resampled the
+frame, and a warning (`W()`) is given whenever one does.
+
+**How.** `CMedIOVolume::obliqueDeviation()` says how far the axes are off the
+patient axes: the largest distance, in voxels, between a voxel and its
+position on a grid of the closest patient axes with the same voxel sizes and
+the same center (reached at the corners of the volume).
+- Up to the tolerance, `setObliqueTolerance(voxels)` (default 0.1 voxels;
+  `obliqueTolerance()` returns it), the rotation is taken as none: the frame
+  gets the closest patient axes around its center
+  (`CMedIOVolume::alignToPatientAxes()`). No value is changed, and every
+  voxel moves by at most the tolerance. Many NIfTI files are oblique by a
+  fraction of a degree only and stay as they are this way. A tolerance of 0
+  resamples every frame with oblique axes. The tolerance also holds for
+  `FailOnOblique`.
+- Beyond it the frame is resampled, `CMedIOVolume::resampleToPatientAxes()`:
+  the physical values (float32, or float64 for float64 data) are interpolated
+  at the positions of a new grid. Its axes are the closest patient axes of
+  the old ones with the same voxel sizes; it is centered on the old grid and
+  encloses the centers of all its voxels, so the dimensions usually grow.
+  `setResampleInterpolation()` selects `CMedIOVolume::Trilinear` (default:
+  linear interpolation of the 8 surrounding voxels, which smoothes the image
+  and lowers its maxima) or `NearestNeighbor` (the value of the closest
+  voxel, which keeps the values but repeats and drops voxels). In the outer
+  half of the outer voxels their values are continued; new voxels whose
+  center lies in none of the old voxels are 0. The frame timing and the
+  attributes are kept.
+- All frames of an image with the same geometry get the same grid, and the
+  main headers returned or made describe it (`readMainHeader()` in another
+  representation, `mainHeaderFromVolume()`).
+
+**Defaults.** New file objects start with
+`CMedIOData::defaultObliqueHandling()`, `defaultResampleInterpolation()` and
+`defaultObliqueTolerance()`, which an application can set once at its start
+(`setDefaultObliqueHandling()` etc.; they are not synchronized between
+threads). `mainHeaderFromVolume()` uses them unless it is given the settings
+of the file the header is for, and so does `CNIFTIConverter` for NIfTI files
+converted into ECAT7 and Philips files.
+
+```cpp
+// an application that cannot work with oblique planes: every frame on the patient axes
+QScopedPointer<CMedIOData> in(CMedIODataFactory::create(fileName));
+in->setObliqueHandling(CMedIOData::ResampleAlways);
+in->setResampleInterpolation(CMedIOVolume::NearestNeighbor);
+in->setObliqueTolerance(0.05);                      // voxels; in->obliqueTolerance() reads it
+in->open(QIODevice::ReadOnly);
+CMedIOVolume volume;
+in->readVolume(volume, 1);                          // in->wasResampled()
+
+// an oblique NIfTI or HDF5 file in the ECAT7 representation: resampled by default
+CMedIOHeader* subHeader = NULL;
+QByteArray* data = NULL;
+file->readMatrix(data, subHeader, CMedIOData::ECAT, 1);
+
+// never change voxel values: fail instead
+CMedIOData::setDefaultObliqueHandling(CMedIOData::FailOnOblique);
+```
+
+Not covered: the methods of the format classes (e.g.
+`CNIFTIFile::readMatrix()`) always give the data of the file. A NIfTI file
+takes a volume with oblique axes only if its main header has these axes (a
+header made from the volume or converted from its source file), as the main
+header gives the positions of all voxels of the file. A matrix that was read
+in the ECAT7 or Philips representation with `ClosestAxes` has lost the
+rotation wherever it is written.
 
 The details are documented in `src/CMedIOData.h` and `src/CMedIOMatrix.h`.

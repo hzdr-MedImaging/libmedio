@@ -64,6 +64,12 @@ class CMedIOVolume {
                     Float64     //!< 64 bit IEEE float
                   };
 
+    //! interpolation of resampleToPatientAxes()
+    enum Interpolation {
+                         NearestNeighbor,  //!< value of the closest voxel
+                         Trilinear         //!< linear interpolation of the 8 surrounding voxels
+                       };
+
     CMedIOVolume();
     CMedIOVolume(const CMedIOVolume& src);
     CMedIOVolume& operator=(const CMedIOVolume& src);
@@ -125,6 +131,47 @@ class CMedIOVolume {
     //! into physical values first (false if that is not possible, see
     //! convertToPhysicalValues()).
     bool reorient(const QString& orientation, bool* oblique = NULL);
+
+    //! true if a voxel axis is not parallel to a patient axis (an affine with a
+    //! rotation or shear; as reorient() reports it). ECAT7, Philips and Interfile
+    //! files cannot store such axes (see CMedIOData::writeVolume()).
+    bool hasObliqueAxes() const;
+
+    //! how far the voxel axes are from their closest patient axes: the largest
+    //! distance, in voxels along a patient axis, between a voxel of the volume and its
+    //! position on a grid of the closest patient axes with the same voxel sizes and the
+    //! same center (reached at the corners of the volume). 0 for axes parallel to the
+    //! patient axes and for an empty volume; CMedIOData::obliqueTolerance() is compared
+    //! with this value.
+    double obliqueDeviation() const;
+
+    //! replace oblique voxel axes by their closest patient axes without changing the
+    //! voxel data: the affine gets the closest patient axes with the same voxel sizes,
+    //! and the center of the volume keeps its position, so every voxel moves by at most
+    //! obliqueDeviation() voxels. Meant for axes that are oblique by a negligible
+    //! angle only; false if the voxel axes cannot be assigned to the patient axes.
+    bool alignToPatientAxes();
+
+    //! @brief resample a volume with oblique axes onto voxel axes parallel to the patient axes
+    //!
+    //! The values are interpolated onto a new grid, so that the volume can be written
+    //! into a format without rotation. Unlike reorient(), this changes the image:
+    //! - the new voxel axes are the closest patient axes of the old ones (the
+    //!   orientation() stays), with the same voxel sizes;
+    //! - the new grid is centered on the old one and encloses the centers of all its
+    //!   voxels, so the dimensions usually grow;
+    //! - the values are the physical values (Float32, or Float64 for Float64 data, scale
+    //!   factor 1, intercept 0) interpolated at the positions of the new voxels: the
+    //!   value of the closest old voxel (NearestNeighbor) or the linear interpolation
+    //!   of the 8 surrounding ones (Trilinear, which smoothes the image; in the outer
+    //!   half of the outer voxels their values are continued). New voxels whose center
+    //!   lies in none of the old voxels are 0.
+    //! The frame timing and the attributes are kept. A volume without oblique axes is
+    //! not changed at all.
+    //! @return false (volume unchanged) for an empty volume, axes that cannot be assigned
+    //!         to the patient axes, or a result that does not fit into the voxel data of
+    //!         a volume (less than 2 GB)
+    bool resampleToPatientAxes(CMedIOVolume::Interpolation interpolation = Trilinear);
 
     //! true if the other volume has the same dimensions and its voxels the same positions:
     //! every element of the affines differs by at most 1e-3 + 1e-6 x |element| (mm), which

@@ -43,6 +43,8 @@
 #include <climits>
 #include <cstring>
 
+#include <cmath>
+
 #include <rtdebug.h>
 
 // matrix data given as pointer and length is wrapped into a QByteArray: false
@@ -63,8 +65,17 @@ static bool matrixFitsByteArray(unsigned int size, int& errorStatus)
 //! constructs a CMedIOData object
 //!
 ////////////////////////////////////////////////////////////////////////////////
+// the settings new files start with (see setDefaultObliqueHandling())
+static CMedIOData::ObliqueHandling s_obliqueHandling = CMedIOData::ResampleIfNeeded;
+static CMedIOVolume::Interpolation s_resampleInterpolation = CMedIOVolume::Trilinear;
+static double s_obliqueTolerance = 0.1;
+
 CMedIOData::CMedIOData(const QString& fileName) : QFile(fileName) {
   m_iErrStatus = MERR_Ok;
+  m_obliqueHandling = s_obliqueHandling;
+  m_resampleInterpolation = s_resampleInterpolation;
+  m_dObliqueTolerance = s_obliqueTolerance;
+  m_bResampled = false;
 }
 
 //  Class: CMedIOData
@@ -94,7 +105,95 @@ int CMedIOData::userRtti() const
 }
 
 //=============================================================================================
+// images with oblique voxel axes
+
+void CMedIOData::setObliqueHandling(CMedIOData::ObliqueHandling handling)
+{
+  m_obliqueHandling = handling;
+}
+
+CMedIOData::ObliqueHandling CMedIOData::obliqueHandling() const
+{
+  return m_obliqueHandling;
+}
+
+void CMedIOData::setResampleInterpolation(CMedIOVolume::Interpolation interpolation)
+{
+  m_resampleInterpolation = interpolation;
+}
+
+CMedIOVolume::Interpolation CMedIOData::resampleInterpolation() const
+{
+  return m_resampleInterpolation;
+}
+
+void CMedIOData::setObliqueTolerance(double voxels)
+{
+  if(std::isfinite(voxels) && voxels >= 0.0)
+    m_dObliqueTolerance = voxels;
+  else
+    W("invalid tolerance for oblique voxel axes (%g voxels), it stays %g", voxels, m_dObliqueTolerance);
+}
+
+double CMedIOData::obliqueTolerance() const
+{
+  return m_dObliqueTolerance;
+}
+
+bool CMedIOData::wasResampled() const
+{
+  return m_bResampled;
+}
+
+void CMedIOData::setDefaultObliqueHandling(CMedIOData::ObliqueHandling handling)
+{
+  s_obliqueHandling = handling;
+}
+
+CMedIOData::ObliqueHandling CMedIOData::defaultObliqueHandling()
+{
+  return s_obliqueHandling;
+}
+
+void CMedIOData::setDefaultResampleInterpolation(CMedIOVolume::Interpolation interpolation)
+{
+  s_resampleInterpolation = interpolation;
+}
+
+CMedIOVolume::Interpolation CMedIOData::defaultResampleInterpolation()
+{
+  return s_resampleInterpolation;
+}
+
+void CMedIOData::setDefaultObliqueTolerance(double voxels)
+{
+  if(std::isfinite(voxels) && voxels >= 0.0)
+    s_obliqueTolerance = voxels;
+  else
+    W("invalid tolerance for oblique voxel axes (%g voxels), it stays %g", voxels, s_obliqueTolerance);
+}
+
+double CMedIOData::defaultObliqueTolerance()
+{
+  return s_obliqueTolerance;
+}
+
+//=============================================================================================
 // format independent access to the image matrices (see CMedIOMatrix.h)
+
+// with ResampleAlways also the representation of the format of the file itself is made
+// from the frame, if the frame has oblique axes (formats that store them)
+static bool nativeRepresentation(CMedIOData* file, CMedIOData::Format format, short frame)
+{
+  if(format != file->dataFormat())
+    return false;
+  if(file->obliqueHandling() != CMedIOData::ResampleAlways ||
+     (format != CMedIOData::NIFTI && format != CMedIOData::HDF5))
+    return true;
+
+  CMedIOVolume volume;
+  return file->isOpen() == false || MedIOMatrix::readVolume(file, frame, volume) == false || volume.hasObliqueAxes() == false;
+}
 
 bool CMedIOData::readMainHeader(CMedIOHeader*& mainHeader, CMedIOData::Format format)
 {
@@ -102,11 +201,14 @@ bool CMedIOData::readMainHeader(CMedIOHeader*& mainHeader, CMedIOData::Format fo
   bool result = false;
   mainHeader = NULL;
 
-  if(format == dataFormat()) {
+  m_bResampled = false;
+  if(nativeRepresentation(this, format, -1)) {
     result = MedIOMatrix::readNativeMainHeader(this, mainHeader);
   } else {
+    // (oblique axes: the header of the frame on the patient axes, where the format needs it)
     CMedIOFrame f;
     result = MedIOMatrix::readFrame(this, -1, f) &&
+             MedIOMatrix::alignFrame(f, format, MedIOMatrix::ObliqueOptions(this), &m_bResampled) &&
              MedIOMatrix::mainHeaderFromFrame(f, format, this, mainHeader);
   }
 
@@ -126,11 +228,13 @@ bool CMedIOData::readMatrix(QByteArray*& matrixData, CMedIOHeader*& subHeader,
   subHeader = NULL;
 
   // Philips: the slices are combined into one frame
-  if(format == dataFormat() && format != CMedIOData::Philips) {
+  m_bResampled = false;
+  if(format != CMedIOData::Philips && nativeRepresentation(this, format, frame)) {
     result = MedIOMatrix::readNativeMatrix(this, frame, data, subHeader);
   } else {
     CMedIOFrame f;
     result = MedIOMatrix::readFrame(this, frame, f) &&
+             MedIOMatrix::alignFrame(f, format, MedIOMatrix::ObliqueOptions(this), &m_bResampled) &&
              MedIOMatrix::matrixFromFrame(f, format, data, subHeader);
   }
 
@@ -183,6 +287,7 @@ bool CMedIOData::writeMatrix(const QByteArray& matrixData, const CMedIOHeader& s
 {
   ENTER();
   bool result = false;
+  m_bResampled = false;
 
   const CMedIOData::Format format = MedIOMatrix::headerDataFormat(subHeader);
   if(MedIOMatrix::mainHeaderFitsMatrix(subHeader, mainHeader) == false) {
@@ -194,7 +299,7 @@ bool CMedIOData::writeMatrix(const QByteArray& matrixData, const CMedIOHeader& s
   } else {
     CMedIOFrame f;
     result = MedIOMatrix::frameFromMatrix(matrixData, subHeader, mainHeader, f) &&
-             MedIOMatrix::writeFrame(this, frame, f);
+             MedIOMatrix::writeFrame(this, frame, f, &m_bResampled);
   }
 
   m_iErrStatus = result ? MERR_Ok : MERR_Unspecified;
@@ -250,7 +355,11 @@ QList<short> CMedIOData::frameNumbers()
 bool CMedIOData::readVolume(CMedIOVolume& volume, short frame)
 {
   ENTER();
+  m_bResampled = false;
   bool result = MedIOMatrix::readVolume(this, frame, volume);
+  // on the patient axes, if every frame is to be (the attributes of the frame are kept)
+  if(result && m_obliqueHandling == ResampleAlways)
+    result = MedIOMatrix::alignVolume(volume, MedIOMatrix::ObliqueOptions(this), &m_bResampled);
   m_iErrStatus = result ? MERR_Ok : MERR_Unspecified;
   RETURN(result);
   return result;
@@ -259,17 +368,34 @@ bool CMedIOData::readVolume(CMedIOVolume& volume, short frame)
 bool CMedIOData::mainHeaderFromVolume(const CMedIOVolume& volume, CMedIOData::Format format,
                                       int numFrames, CMedIOHeader*& mainHeader)
 {
+  return mainHeaderFromVolume(volume, format, numFrames, mainHeader, defaultObliqueHandling(),
+                              defaultResampleInterpolation(), defaultObliqueTolerance());
+}
+
+bool CMedIOData::mainHeaderFromVolume(const CMedIOVolume& volume, CMedIOData::Format format,
+                                      int numFrames, CMedIOHeader*& mainHeader,
+                                      CMedIOData::ObliqueHandling handling,
+                                      CMedIOVolume::Interpolation interpolation, double tolerance)
+{
   ENTER();
   bool result = false;
   mainHeader = NULL;
 
   if(numFrames < 1 || numFrames > SHRT_MAX) {
     E("invalid number of frames %d", numFrames);
+  } else if(std::isfinite(tolerance) == false || tolerance < 0.0) {
+    E("invalid tolerance for oblique voxel axes (%g voxels)", tolerance);
   } else {
+    MedIOMatrix::ObliqueOptions options;
+    options.handling = handling;
+    options.interpolation = interpolation;
+    options.tolerance = tolerance;
+
     // the volume as frame of an ECAT7 file, the common representation of the formats
-    // (see CMedIOMatrix.h); without a source file there are no attributes to transfer
+    // (see CMedIOMatrix.h); without a source file there are no attributes to transfer.
+    // Oblique axes: the header of the volume as writeVolume() brings it onto the patient axes
     CMedIOFrame f;
-    if(MedIOMatrix::frameFromVolume(volume, f)) {
+    if(MedIOMatrix::frameFromVolume(volume, f) && MedIOMatrix::alignFrame(f, format, options)) {
       f.mainHeader.setNum_Frames(static_cast<short>(numFrames));
       result = MedIOMatrix::mainHeaderFromFrame(f, format, NULL, mainHeader);
     }
@@ -287,6 +413,7 @@ bool CMedIOData::mainHeaderFromVolume(const CMedIOVolume& volume, CMedIOData::Fo
 bool CMedIOData::writeVolume(const CMedIOVolume& volume, short frame)
 {
   ENTER();
+  m_bResampled = false;
   CMedIOFrame f;
   bool result = MedIOMatrix::frameFromVolume(volume, f);
   if(result) {
@@ -302,7 +429,7 @@ bool CMedIOData::writeVolume(const CMedIOVolume& volume, short frame)
       case CMedIOData::Interfile: f.frameAttributes.remove("Interfile"); break;
       default: break;
     }
-    result = MedIOMatrix::writeFrame(this, frame, f);
+    result = MedIOMatrix::writeFrame(this, frame, f, &m_bResampled);
   }
   m_iErrStatus = result ? MERR_Ok : MERR_Unspecified;
   RETURN(result);

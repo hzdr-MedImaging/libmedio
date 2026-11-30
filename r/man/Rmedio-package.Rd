@@ -34,7 +34,8 @@
   as one 4D array with its geometry, frame timing and header attributes
   (\code{\link{medioImage}}). \code{\link{writeMedio}} writes such an
   image, or a plain array, into an ECAT7, NIfTI, Philips, Interfile or
-  HDF5 file.
+  HDF5 file. \code{\link{medioResample}} resamples an image with oblique
+  voxel axes onto the patient axes, for the formats without rotation.
 
   \code{\link{readEcat}} and \code{\link{writeEcat}} are the older
   interface for ECAT files only, kept for existing scripts: they read an
@@ -50,6 +51,7 @@
 }
 \seealso{
   \code{\link{readMedio}}, \code{\link{writeMedio}},
-  \code{\link{medioImage}}, \code{\link{readEcat}}, \code{\link{writeEcat}}
+  \code{\link{medioImage}}, \code{\link{medioResample}},
+  \code{\link{readEcat}}, \code{\link{writeEcat}}
 }
 \keyword{package}

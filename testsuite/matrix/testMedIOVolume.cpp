@@ -25,6 +25,8 @@
 
 #include <QtTest/QtTest>
 
+#include <QJsonObject>
+
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -68,6 +70,11 @@ class TestMedIOVolume : public QObject
     void errors();
     void largeVolume();
     void sameGeometry();
+    void obliqueAxes();
+    void obliqueDeviation();
+    void resample();
+    void resampleScaledValues();
+    void resampleUnchanged();
 };
 
 void TestMedIOVolume::values()
@@ -276,6 +283,195 @@ void TestMedIOVolume::sameGeometry()
   other.setAffine(m);
   QVERIFY(a.hasSameGeometry(other) == false);
   QVERIFY(a.hasSameGeometry(CMedIOVolume()) == false);
+}
+
+void TestMedIOVolume::obliqueAxes()
+{
+  const double aligned[3][4] = { { 0, -2.5, 0, 10 }, { 2, 0, 0, -20 }, { 0, 0, -3, -30 } };
+  const double rotated[3][4] = { { 4, -3, 0, 0 }, { 3, 4, 0, 0 }, { 0, 0, -2, 10 } };
+  const double sheared[3][4] = { { 2, 0, 0, 0 }, { 0.5, 2.5, 0, 0 }, { 0, 0, 3, 0 } };
+  QVERIFY(makeVolume(aligned).hasObliqueAxes() == false);
+  QVERIFY(makeVolume(rotated).hasObliqueAxes());
+  QVERIFY(makeVolume(sheared).hasObliqueAxes());
+  QVERIFY(CMedIOVolume().hasObliqueAxes() == false);
+}
+
+// How far oblique axes are off the patient axes, and the closest axes without resampling.
+//
+// The volume of resample() below (4 x 3 x 2 voxels of 5 x 5 x 2 mm): its voxel axes are
+// (4, 3, 0), (-3, 4, 0) and (0, 0, -2) mm, the closest patient axes (5, 0, 0), (0, 5, 0) and
+// (0, 0, -2). A corner is (1.5, 1, 0.5) voxels from the center; the axes differ by
+// (-1, 3, 0) and (-3, -1, 0), which moves it by up to 1.5 + 3 = 4.5 mm along x and
+// 4.5 + 1 = 5.5 mm along y, i.e. 1.1 voxels. The center (voxel (1.5, 1, 0.5): position
+// (3, 8.5, 9)) keeps its position on the closest axes: x = -4.5 + 5 i, y = 3.5 + 5 j,
+// z = 10 - 2 k.
+void TestMedIOVolume::obliqueDeviation()
+{
+  const double m[3][4] = { { 4, -3, 0, 0 }, { 3, 4, 0, 0 }, { 0, 0, -2, 10 } };
+  CMedIOVolume v = makeVolume(m);
+  QVERIFY(std::fabs(v.obliqueDeviation() - 1.1) < 1e-12);
+
+  const CMedIOVolume before(v);
+  QVERIFY(v.alignToPatientAxes());
+  QVERIFY(v.hasObliqueAxes() == false);
+  QCOMPARE(v.obliqueDeviation(), 0.0);
+  QCOMPARE(v.orientation(), QString("LPI"));
+  const double expected[3][4] = { { 5, 0, 0, -4.5 }, { 0, 5, 0, 3.5 }, { 0, 0, -2, 10 } };
+  for(int i=0; i < 3; i++)
+    for(int j=0; j < 4; j++)
+      QVERIFY2(std::fabs(v.affine(i, j) - expected[i][j]) < 1e-12, qPrintable(QString("affine[%1][%2]").arg(i).arg(j)));
+  // the voxel data is not touched
+  QCOMPARE(v.dataType(), CMedIOVolume::Int16);
+  QCOMPARE(v.data(), before.data());
+  for(int a=0; a < 3; a++)
+    QCOMPARE(v.dimension(a), before.dimension(a));
+
+  // no deviation without oblique axes, whatever the order and direction of the axes
+  const double aligned[3][4] = { { 0, -2.5, 0, 10 }, { 2, 0, 0, -20 }, { 0, 0, -3, -30 } };
+  CMedIOVolume a = makeVolume(aligned);
+  QCOMPARE(a.obliqueDeviation(), 0.0);
+  QVERIFY(a.alignToPatientAxes());
+  for(int i=0; i < 3; i++)
+    for(int j=0; j < 4; j++)
+      QCOMPARE(a.affine(i, j), aligned[i][j]);
+  QCOMPARE(CMedIOVolume().obliqueDeviation(), 0.0);
+
+  // a rotation by a small angle: the x axis (2, 0.02, 0), the y axis (-0.025, 2.5, 0) mm.
+  // The corner (1.5, 1) voxels from the center moves by 0.025 mm along x (and 0.0001 x 1.5
+  // from the length of the x axis, 2.0001 mm) and 0.02 x 1.5 mm along y: 0.0126 voxels
+  const double small[3][4] = { { 2, -0.025, 0, 0 }, { 0.02, 2.5, 0, 0 }, { 0, 0, 3, 0 } };
+  const CMedIOVolume slightly = makeVolume(small);
+  QVERIFY(slightly.hasObliqueAxes());
+  QVERIFY(std::fabs(slightly.obliqueDeviation() - 0.0126) < 1e-4);
+}
+
+// Resampling onto the patient axes, with values computed by hand.
+//
+// The 4 x 3 x 2 volume (voxel sizes 5 x 5 x 2 mm, orientation LPI) has the positions
+//   x = 4 i - 3 j,  y = 3 i + 4 j,  z = 10 - 2 k
+// The centers of its voxels lie in x = -6..12 (18 mm: 4 steps of 5 mm cover 20 mm),
+// y = 0..17 (4 steps) and z = 8..10 (1 step), so the new grid has 5 x 5 x 2 voxels
+// around the same center (3, 8.5, 9):
+//   x = -7 + 5 a,  y = -1.5 + 5 b,  z = 10 - 2 c
+// and voxel (a, b, c) lies at the old (fractional) voxel
+//   i = (4 x + 3 y) / 25 = -1.3 + 0.8 a + 0.6 b,  j = (-3 x + 4 y) / 25 = 0.6 - 0.6 a + 0.8 b,  k = c
+// which is inside the old voxels for -0.5 <= i <= 3.5 and -0.5 <= j <= 2.5.
+void TestMedIOVolume::resample()
+{
+  const double m[3][4] = { { 4, -3, 0, 0 }, { 3, 4, 0, 0 }, { 0, 0, -2, 10 } };
+  const double expectedAffine[3][4] = { { 5, 0, 0, -7 }, { 0, 5, 0, -1.5 }, { 0, 0, -2, 10 } };
+
+  struct Voxel { int a, b; double linear, nearest; };
+  // stored value 1 + i + 4 j + 12 k, a linear function the interpolation reproduces
+  const Voxel voxels[] = {
+    { 2, 1, 2.7, 2.0 },    // i = 0.9, j = 0.2: 1 + 0.9 + 0.8; closest voxel (1, 0)
+    { 3, 2, 4.9, 3.0 },    // i = 2.3, j = 0.4: 1 + 2.3 + 1.6; closest voxel (2, 0)
+    { 1, 2, 8.1, 10.0 },   // i = 0.7, j = 1.6: 1 + 0.7 + 6.4; closest voxel (1, 2)
+    { 1, 3, 10.3, 10.0 },  // i = 1.3, j = 2.4: the outer half of row j = 2: 1 + 1.3 + 8; voxel (1, 2)
+    { 0, 2, 9.0, 9.0 },    // i = -0.1, j = 2.2: in the outer halves of voxel (0, 2)
+    { 0, 0, 0.0, 0.0 },    // i = -1.3: outside
+    { 4, 4, 0.0, 0.0 },    // i = 4.3: outside
+    { 4, 0, 0.0, 0.0 }     // j = -1.8: outside
+  };
+
+  for(int method = 0; method < 2; method++)
+  {
+    const CMedIOVolume::Interpolation interpolation = method ? CMedIOVolume::NearestNeighbor : CMedIOVolume::Trilinear;
+    CMedIOVolume v = makeVolume(m);
+    v.setFrameStart(10.0);
+    v.setFrameDuration(20.0);
+    v.setAttributes(QJsonObject{{"DecayFactor", 1.25}});
+    QCOMPARE(v.orientation(), QString("LPI"));
+
+    QVERIFY(v.resampleToPatientAxes(interpolation));
+    QVERIFY(v.hasObliqueAxes() == false);
+    QCOMPARE(v.orientation(), QString("LPI"));
+    QCOMPARE(v.dimension(0), 5); QCOMPARE(v.dimension(1), 5); QCOMPARE(v.dimension(2), 2);
+    for(int i=0; i < 3; i++)
+      for(int j=0; j < 4; j++)
+        QVERIFY2(std::fabs(v.affine(i, j) - expectedAffine[i][j]) < 1e-12, qPrintable(QString("affine[%1][%2]").arg(i).arg(j)));
+    QCOMPARE(v.dataType(), CMedIOVolume::Float32);
+    QCOMPARE(v.scaleFactor(), 1.0);
+    QCOMPARE(v.intercept(), 0.0);
+    QCOMPARE(v.frameStart(), 10.0);
+    QCOMPARE(v.frameDuration(), 20.0);
+    QCOMPARE(v.attributes().value("DecayFactor").toDouble(), 1.25);
+
+    for(unsigned n=0; n < sizeof(voxels) / sizeof(voxels[0]); n++)
+      for(int c=0; c < 2; c++) {
+        double expected = method ? voxels[n].nearest : voxels[n].linear;
+        if(expected != 0.0)
+          expected += 12.0 * c;   // plane k = c
+        const double value = v.value(voxels[n].a + 5 * (voxels[n].b + 5 * c));
+        QVERIFY2(std::fabs(value - expected) < 1e-5,
+                 qPrintable(QString("voxel (%1, %2, %3): %4 instead of %5").arg(voxels[n].a).arg(voxels[n].b).arg(c).arg(value).arg(expected)));
+      }
+  }
+
+  // values that are no linear function, (1 + i + 4 j + 12 k)^2:
+  //   voxel (2, 1, 0), i = 0.9, j = 0.2: 0.1 x 0.8 x 1 + 0.9 x 0.8 x 4 + 0.1 x 0.2 x 25 + 0.9 x 0.2 x 36 = 9.94
+  //   voxel (2, 2, 0), i = 1.5, j = 1: (36 + 49) / 2 = 42.5
+  QByteArray data(24 * int(sizeof(float)), '\0');
+  for(int i=0; i < 24; i++)
+    reinterpret_cast<float*>(data.data())[i] = float((i + 1) * (i + 1));
+  CMedIOVolume squares;
+  QVERIFY(squares.setData(4, 3, 2, CMedIOVolume::Float32, data));
+  squares.setAffine(m);
+  QVERIFY(squares.resampleToPatientAxes());
+  QVERIFY(std::fabs(squares.value(2 + 5 * 1) - 9.94) < 1e-5);
+  QVERIFY(std::fabs(squares.value(2 + 5 * 2) - 42.5) < 1e-5);
+
+  // float64 data stays float64
+  QByteArray doubles(24 * int(sizeof(double)), '\0');
+  for(int i=0; i < 24; i++)
+    reinterpret_cast<double*>(doubles.data())[i] = i + 1;
+  CMedIOVolume d;
+  QVERIFY(d.setData(4, 3, 2, CMedIOVolume::Float64, doubles));
+  d.setAffine(m);
+  QVERIFY(d.resampleToPatientAxes());
+  QCOMPARE(d.dataType(), CMedIOVolume::Float64);
+  QVERIFY(std::fabs(d.value(2 + 5 * 1) - 2.7) < 1e-12);
+}
+
+// the physical values are resampled: scale factors per plane and the intercept
+void TestMedIOVolume::resampleScaledValues()
+{
+  const double m[3][4] = { { 4, -3, 0, 0 }, { 3, 4, 0, 0 }, { 0, 0, -2, 10 } };
+  CMedIOVolume v = makeVolume(m);
+  v.setScaleFactor(0, 0.5);
+  v.setScaleFactor(1, 2.0);
+  v.setIntercept(1.0);
+  QVERIFY(v.resampleToPatientAxes());
+
+  // voxel (2, 1, c) at i = 0.9, j = 0.2 (see resample()): stored value 2.7 + 12 c
+  QVERIFY(std::fabs(v.value(2 + 5 * 1) - (2.7 * 0.5 + 1.0)) < 1e-5);
+  QVERIFY(std::fabs(v.value(2 + 5 * (1 + 5)) - (14.7 * 2.0 + 1.0)) < 1e-5);
+  // outside: 0, not the intercept
+  QCOMPARE(v.value(0), 0.0);
+  QCOMPARE(v.scaleFactor(1), 1.0);
+  QCOMPARE(v.intercept(), 0.0);
+}
+
+// volumes without oblique axes are not changed, and empty volumes are an error
+void TestMedIOVolume::resampleUnchanged()
+{
+  const double m[3][4] = { { 0, -2.5, 0, 10 }, { 2, 0, 0, -20 }, { 0, 0, -3, -30 } };
+  CMedIOVolume v = makeVolume(m);
+  v.setScaleFactor(0.5);
+  const CMedIOVolume before(v);
+  QVERIFY(v.resampleToPatientAxes());
+  QVERIFY(v.resampleToPatientAxes(CMedIOVolume::NearestNeighbor));
+  QCOMPARE(v.dataType(), CMedIOVolume::Int16);
+  QCOMPARE(v.data(), before.data());
+  QCOMPARE(v.scaleFactor(), 0.5);
+  for(int i=0; i < 3; i++) {
+    QCOMPARE(v.dimension(i), before.dimension(i));
+    for(int j=0; j < 4; j++)
+      QCOMPARE(v.affine(i, j), m[i][j]);
+  }
+
+  CMedIOVolume empty;
+  QVERIFY(empty.resampleToPatientAxes() == false);
 }
 
 QTEST_GUILESS_MAIN(TestMedIOVolume)

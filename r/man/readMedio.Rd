@@ -29,7 +29,9 @@
   geometry, the frame timing and the header attributes.
 }
 \usage{
-readMedio(fname, frames = NULL, orientation = NULL)
+readMedio(fname, frames = NULL, orientation = NULL,
+          oblique = c("resample", "always", "closest", "error"),
+          interpolation = c("linear", "nearest"), tolerance = 0.1)
 }
 \arguments{
   \item{fname}{
@@ -48,8 +50,35 @@ readMedio(fname, frames = NULL, orientation = NULL)
     Siemens Interfile: x towards left, y towards posterior, planes from
     superior to inferior).
   }
+  \item{oblique}{
+    what is done with an image with oblique voxel axes (an affine with a
+    rotation or shear, e.g. of a NIfTI file): \code{"resample"}: it is
+    brought onto axes parallel to the patient axes where the format cannot
+    store them (ECAT7, Philips, Interfile); \code{"always"}: whenever it is
+    read or written; \code{"closest"}: never, such files get the closest
+    patient axes, so that the voxels are stored at other positions;
+    \code{"error"}: never, writing it into such a file is an error.
+  }
+  \item{interpolation}{
+    interpolation of the resampling: \code{"linear"} or \code{"nearest"},
+    see \code{\link{medioResample}}.
+  }
+  \item{tolerance}{
+    largest deviation of oblique axes from the patient axes that is taken
+    as no rotation, in voxels at the corners of the image: such an image
+    gets the closest patient axes without interpolation, its voxels move by
+    at most this distance. \code{0} resamples every image with oblique axes.
+  }
 }
 \details{
+  An image with oblique voxel axes is read as it is in the file, with its
+  affine. With \code{oblique = "always"} it is brought onto axes parallel
+  to the patient axes, e.g. for software that cannot work with oblique
+  planes: resampled as by \code{\link{medioResample}}, which changes the
+  values and usually the dimensions, or (within \code{tolerance}) given
+  the closest patient axes. The other values of \code{oblique} do not
+  change what is read.
+
   The values are the physical values (the stored values multiplied with
   the scale factors, e.g. the ECAT calibration factor) as doubles. All
   frames have to have the same dimensions and geometry; read the frames of

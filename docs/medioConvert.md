@@ -4,6 +4,7 @@ format libmedio reads (ECAT7, NIfTI, Philips, Interfile, microPET, HDF5) into
 any format it writes (ECAT7, NIfTI, Philips, Interfile, HDF5):
 ```bash
 medioConvert [-f|--format ecat|nifti|philips|interfile|hdf5] [--layout medio|itk]
+             [--resample[=linear|nearest] | --no-resample] [--oblique-tolerance=<voxels>]
              [-2] [--float] [--sidecar] [--no-extension] <input> <output>
 ```
 The format of the output is the one of its file name (`.v`, `.nii`,
@@ -24,7 +25,8 @@ ecat2hdf5 pet.v                # writes pet.h5
 hdf52nifti pet.h5 pet.nii.gz
 interfile2ecat pet.hv out.v
 ```
-- Called as `<source>2<target>` the program takes `<input> [output]`. The
+- Called as `<source>2<target>` the program takes `<input> [output]` (and the
+  options for images with oblique voxel axes, see below). The
   input has to be a file of the source format, and the output is written in
   the target format whatever its name is; it defaults to the name of the input
   with the extension of the target (`.v`, `.nii`, `.img`, `.hv`, `.h5`).
@@ -55,6 +57,39 @@ is converted into the one of the target format:
   NIfTI, HDF5), and Philips files store no unit;
 - of files with several gates or bed positions, the frames of the first gate
   and bed are converted.
+- an image with oblique voxel axes (e.g. an HDF5 or NIfTI file with a rotated
+  affine) keeps its affine in NIfTI and HDF5 files, and is resampled for the
+  formats without rotation, see below.
+
+## Images with oblique voxel axes
+ECAT7, Philips and Interfile files cannot store a rotation. An image with
+oblique voxel axes that is converted into one of them is therefore resampled
+onto axes parallel to the patient axes, and the program says so:
+```bash
+$ medioConvert pet.nii.gz pet.hv
+Note: 'pet.nii.gz' has oblique voxel axes: the image is resampled onto the patient axes (linear interpolation)
+pet.nii.gz -> pet.hv
+```
+- The values of every frame are interpolated linearly onto a new grid with
+  the same voxel sizes that encloses the image (its dimensions usually grow;
+  voxels outside the image are 0), which smoothes the image. They are stored
+  as float32; `nifti2ecat` and `nifti2philips` (and `medioConvert` for these
+  conversions, i.e. `CNIFTIConverter`) store 16 bit integers with a scale
+  factor per frame as for other images. The main header describes the new
+  geometry. See [Format independent access](format-independent-access.md#images-with-oblique-voxel-axes).
+- `--oblique-tolerance=<voxels>` (default 0.1): axes that are off the
+  patient axes by at most this distance at the corners of the image are
+  taken as the patient axes without resampling. The values are kept, and the
+  voxels move by at most the tolerance. `--oblique-tolerance=0` resamples
+  every image with oblique axes.
+- `--resample[=linear|nearest]` resamples such images for every output format,
+  also NIfTI and HDF5 (which keep the affine otherwise), with linear
+  interpolation or the value of the closest voxel.
+- `--no-resample` never resamples: the conversion of such an image (beyond the
+  tolerance) into a format without rotation fails with a message and leaves
+  no output file.
+- Images without oblique axes are converted exactly as before, whatever
+  options are given.
 
 An existing output file is replaced. The output must not be one of the files
 of the input (e.g. the data file `.v` of an Interfile header `.hv`). If the
