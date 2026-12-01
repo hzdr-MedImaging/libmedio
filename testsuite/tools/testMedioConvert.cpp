@@ -573,10 +573,27 @@ void TestMedioConvert::errors()
   QVERIFY(file.open(QIODevice::WriteOnly) && file.write("no image") == 8);
   file.close();
 
+  // a compressed sinogram of another compressor version (Interfile header and data file)
+  QDir(m_tmp.path()).mkdir("sinogram");
+  const QString sinogram = m_tmp.filePath("sinogram/sino-0.s.hdr");
+  QFile sinogramHeader(sinogram);
+  QVERIFY(sinogramHeader.open(QIODevice::WriteOnly));
+  sinogramHeader.write("!INTERFILE:=\r\n%SMS-MI header name space:=sinogram subheader\r\n"
+                       "!name of data file:=sino-0.s\r\n%compression:=on\r\n%compressor version:=2.000000\r\n"
+                       "data format:=sinogram\r\nnumber format:=signed integer\r\n!number of bytes per pixel:=2\r\n"
+                       "matrix size[1]:=4\r\nmatrix size[2]:=2\r\nmatrix size[3]:=5\r\nmatrix size[4]:=3\r\n");
+  sinogramHeader.close();
+  QFile sinogramData(m_tmp.filePath("sinogram/sino-0.s"));
+  QVERIFY(sinogramData.open(QIODevice::WriteOnly) && sinogramData.write(QByteArray(100, 'U')) == 100);
+  sinogramData.close();
+
   struct Case { const char* program; QStringList arguments; const char* message; };
   const Case cases[] = {
     { "medioConvert", QStringList() << dir.filePath("missing.v") << dir.filePath("a.nii"), "does not exist" },
     { "medioConvert", QStringList() << text << dir.filePath("a.nii"), "not a supported image file" },
+    { "medioConvert", QStringList() << sinogram << dir.filePath("a.nii"), "is an Interfile file: the data of" },
+    { "medioConvert", QStringList() << sinogram << dir.filePath("a.nii"), "are compressed" },
+    { "interfile2nifti", QStringList() << m_tmp.filePath("sinogram/sino-0.s") << dir.filePath("a.nii"), "are compressed" },
     { "medioConvert", QStringList() << ecat << dir.filePath("a.xyz"), "unknown file format" },
     { "medioConvert", QStringList() << "-f" << "dicom" << ecat << dir.filePath("a.dat"), "is no format to write" },
     { "medioConvert", QStringList() << "-f" << "micropet" << ecat << dir.filePath("a.dat"), "is no format to write" },

@@ -147,6 +147,18 @@ fails(readMedio(extdata("pet-dynamic.v"), orientation = "XYZ"), "invalid orienta
 fails(readMedio(file.path(tempdir(), "missing.v")), "does not exist")
 fails(readMedio(extdata("pet-dynamic.v.json")), "not a supported image file")
 
+# compressed data of another compressor version: identified as Interfile, not read
+sinogram <- file.path(tempdir(), "sino-0.s.hdr")
+writeBin(charToRaw(paste0("!INTERFILE:=\r\n%SMS-MI header name space:=sinogram subheader\r\n",
+                          "!name of data file:=sino-0.s\r\n%compression:=on\r\n",
+                          "%compressor version:=2.000000\r\ndata format:=sinogram\r\n",
+                          "number format:=signed integer\r\n!number of bytes per pixel:=2\r\n",
+                          "matrix size[1]:=4\r\nmatrix size[2]:=2\r\nmatrix size[3]:=5\r\n",
+                          "matrix size[4]:=3\r\n")), sinogram)
+writeBin(raw(100), file.path(tempdir(), "sino-0.s"))
+fails(readMedio(sinogram), "is an Interfile file: .* are compressed")
+fails(readMedio(file.path(tempdir(), "sino-0.s")), "are compressed")
+
 #-----------------------------------------------------------------------------------------------
 # writing: a synthetic image in every format
 

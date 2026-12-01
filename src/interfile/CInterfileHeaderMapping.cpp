@@ -485,14 +485,19 @@ QList<QPair<QString, QString> > keysOfAttributes(const QJsonObject& attributes)
   return keys;
 }
 
-QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, double duration)
+QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, double duration,
+                            const QString& scanDataType, int tofBin)
 {
   QJsonObject json;
 
   if(duration > 0.0)
     json["ActualFrameDuration"] = std::floor(duration * 1000.0 + 0.5);
 
-  const QJsonObject keysOfFrame = section(keys, begin, end);
+  QJsonObject keysOfFrame = section(keys, begin, end);
+  if(scanDataType.isEmpty() == false)
+    keysOfFrame["scan data type"] = scanDataType;
+  if(tofBin > 0)
+    keysOfFrame["TOF bin"] = tofBin;
   if(keysOfFrame.isEmpty() == false)
     json[QString::fromLatin1(SectionName)] = keysOfFrame;
 

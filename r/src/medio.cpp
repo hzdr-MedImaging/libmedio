@@ -39,6 +39,7 @@
 #include <QStringList>
 
 #include <CHDF5File>
+#include <CInterfileFile>
 #include <CMedIOData>
 #include <CMedIODataFactory>
 #include <CMedIOHeader>
@@ -51,7 +52,8 @@ namespace {
 // error in R with a message of Qt
 [[noreturn]] void fail(const QString& message)
 {
-  Rcpp::stop(message.toUtf8().constData());
+  // the message is no format string (it may contain '%', e.g. a key of a header)
+  Rcpp::stop("%s", message.toUtf8().constData());
 }
 
 QString stringOf(SEXP value)
@@ -242,6 +244,12 @@ RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation, SEXP obl
     // HDF5 files of another layout, or a build without HDF5 support
     if(file.data->dataFormat() == CMedIOData::HDF5)
       fail("'" + name + "' is an HDF5 file: " + static_cast<CHDF5File*>(file.data.get())->openError());
+    // Interfile: compressed data that cannot be read
+    if(file.data->dataFormat() == CMedIOData::Interfile) {
+      const QString reason = static_cast<CInterfileFile*>(file.data.get())->openError();
+      if(reason.isEmpty() == false)
+        fail("'" + name + "' is an Interfile file: " + reason);
+    }
     fail("unable to open '" + name + "'");
   }
 

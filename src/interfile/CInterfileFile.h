@@ -72,6 +72,14 @@ class CInterfileFilePrivate;
 //!   superior (as written by PMOD), centered at 0; "origin (mm)" of PMOD is not used
 //!   (its meaning has not been verified).
 //!
+//! Sinograms ("data format := sinogram"): every data set of the file (the
+//! prompts of a TOF bin, randoms, ...) is a frame of projections x views x sinograms; the
+//! frame attributes give "scan data type" and "TOF bin" in the section "Interfile", the
+//! affine is the size of the bins (see docs/interfile.md). Compressed sinograms
+//! ("%compression := on", compressor version 1.1) are uncompressed when a frame is read
+//! (CInterfileSinogramCompression.h); other compressed data are identified but cannot be
+//! opened.
+//!
 //! New files are written as STIR writes images (see docs/interfile.md): the header
 //! <name>.hv (any name; its extension is replaced by ".v" for the data file) and the
 //! data file <name>.v, little endian, signed 16 bit integers with a scale factor per
@@ -91,7 +99,9 @@ class CInterfileFile : public CMedIOData
     virtual ~CInterfileFile();
 
     //! @brief true if the file is an Interfile header, Siemens main header or the
-    //!        data file of a header next to it that describes image data
+    //!        data file of a header next to it that describes image data; also for
+    //!        such files of compressed data that cannot be read (other than the
+    //!        sinograms), which open() rejects with the reason in openError()
     static bool isOfType(const QString& fileName);
     //! @brief a new CInterfileFile (not opened) if isOfType(), otherwise NULL
     static CMedIOData* createFromFile(const QString& fileName);

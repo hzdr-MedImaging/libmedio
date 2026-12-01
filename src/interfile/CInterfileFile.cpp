@@ -26,6 +26,7 @@
 #include "CInterfileImageLayout.h"
 #include "CInterfileKeys.h"
 #include "CInterfileMainHeader.h"
+#include "CInterfileSinogramCompression.h"
 #include "CMedIOHeaderMapping.h"
 #include "MedIOLimits.h"
 
@@ -75,12 +76,39 @@ bool sameFile(const QString& a, const QString& b)
   return pathA.isEmpty() == false && pathA == QFileInfo(b).canonicalFilePath();
 }
 
-// read the header of a data set and the description of its image data
-bool readDataSet(const QString& headerFile, DataSet& set, QString* error)
+// the data file named by a header: relative to the header, the file next to the header
+// for a path of another machine (empty if none is named)
+QString namedDataFile(const CInterfileKeys& keys, const QString& headerFile)
+{
+  const QString name = keys.value("name of data file");
+  if(name.isEmpty())
+    return QString();
+
+  const QFileInfo header(headerFile);
+  const QFileInfo data(QDir(header.path()), name);
+  if(data.exists() == false)
+  {
+    const QFileInfo besideHeader(QDir(header.path()), QFileInfo(QString(name).replace('\\', '/')).fileName());
+    if(besideHeader.exists())
+      return besideHeader.filePath();
+  }
+
+  return data.filePath();
+}
+
+// read the header of a data set and the description of its image data; compressed data
+// that cannot be read set *compressed (it is not changed otherwise)
+bool readDataSet(const QString& headerFile, DataSet& set, QString* error, bool* compressed)
 {
   set.headerFile = headerFile;
-  if(set.keys.read(headerFile, error) == false || set.layout.read(set.keys, headerFile, error) == false)
+  if(set.keys.read(headerFile, error) == false)
     return false;
+  if(set.layout.read(set.keys, headerFile, error) == false)
+  {
+    if(set.layout.unsupportedCompression)
+      *compressed = true;
+    return false;
+  }
 
   const qint64 size = QFileInfo(set.layout.dataFileName).size();
   if(QFileInfo(set.layout.dataFileName).isFile() == false)
@@ -94,6 +122,10 @@ bool readDataSet(const QString& headerFile, DataSet& set, QString* error)
                  .arg(set.layout.dataFileName).arg(size).arg(headerFile).arg(set.layout.requiredDataSize());
     return false;
   }
+
+  // the last compressed data set ends with the file
+  if(set.layout.compressed && set.layout.frames.isEmpty() == false)
+    set.layout.frames.last().compressedSize = size - set.layout.frames.last().offset;
 
   return true;
 }
@@ -119,8 +151,16 @@ QString headerOf(const QString& fileName)
 
     CInterfileKeys keys;
     CInterfileImageLayout layout;
-    if(keys.read(candidate) && isMainHeader(keys) == false && layout.read(keys, candidate) &&
-       layout.dataInHeaderFile == false && sameFile(layout.dataFileName, fileName))
+    if(keys.read(candidate) == false || isMainHeader(keys))
+      continue;
+
+    if(layout.read(keys, candidate))
+    {
+      if(layout.dataInHeaderFile == false && sameFile(layout.dataFileName, fileName))
+        return candidate;
+    }
+    // compressed data that cannot be read: their layout is not read
+    else if(layout.unsupportedCompression && sameFile(namedDataFile(keys, candidate), fileName))
       return candidate;
   }
 
@@ -187,6 +227,16 @@ void geometry(const CInterfileKeys& keys, const CInterfileFrame& frame, double m
   for(int i = 0; i < 3; i++)
     for(int j = 0; j < 4; j++)
       m[i][j] = 0.0;
+
+  // projection data have no position in patient coordinates: the size of the bins as
+  // given (projections and sinograms in mm, views without unit)
+  if(frame.projectionData)
+  {
+    m[0][0] = dx;
+    m[1][1] = dy;
+    m[2][2] = dz;
+    return;
+  }
 
   // Siemens: "%image info[n]" = {n - 1, z, x, y, ...} of the planes in the order of the
   // scan (from "start horizontal bed position (mm)"); the planes of the data file are
@@ -367,7 +417,8 @@ class CInterfileFilePrivate
 {
   public:
     CInterfileFilePrivate()
-      : writing(false), numFrames(0), dataType(CMedIOVolume::UnknownDataType), position(NULL), mainHeader(false)
+      : writing(false), numFrames(0), dataType(CMedIOVolume::UnknownDataType), position(NULL), mainHeader(false),
+        compressed(false)
     {
       for(int i = 0; i < 3; i++)
       {
@@ -395,6 +446,7 @@ class CInterfileFilePrivate
     QList<DataSet> sets;
     QList<FrameRef> frames;
     QString error;
+    bool compressed;             //!< the last open() failed because of compressed data that cannot be read
 
     void clear()
     {
@@ -439,8 +491,10 @@ bool CInterfileFile::isOfType(const QString& fileName)
 {
   ENTER();
 
+  // a file of compressed data is Interfile, although it cannot be opened: openError()
+  // of an object of the factory gives the reason
   CInterfileFile file(fileName);
-  const bool result = file.open(QIODevice::ReadOnly);
+  const bool result = file.open(QIODevice::ReadOnly) || file.m_pData->compressed;
   file.close();
 
   RETURN(result);
@@ -465,9 +519,11 @@ bool CInterfileFile::open(QIODevice::OpenModeFlag mode)
     close();
   m_pData->clear();
   m_pData->error.clear();
+  m_pData->compressed = false;
 
   QString error;
   bool result = false;
+  bool compressed = false;
 
   if(mode == QIODevice::WriteOnly)
   {
@@ -532,7 +588,7 @@ bool CInterfileFile::open(QIODevice::OpenModeFlag mode)
         if(result == false)
           break;
         DataSet set;
-        result = readDataSet(header, set, &error);
+        result = readDataSet(header, set, &error, &compressed);
         if(result)
           m_pData->sets.append(set);
       }
@@ -540,7 +596,7 @@ bool CInterfileFile::open(QIODevice::OpenModeFlag mode)
     else
     {
       DataSet set;
-      result = readDataSet(m_pData->headerFile, set, &error);
+      result = readDataSet(m_pData->headerFile, set, &error, &compressed);
       if(result)
         m_pData->sets.append(set);
     }
@@ -571,6 +627,7 @@ bool CInterfileFile::open(QIODevice::OpenModeFlag mode)
   {
     m_pData->clear();
     m_pData->error = error;
+    m_pData->compressed = compressed;
     D("%s", qPrintable(error));
   }
 
@@ -712,7 +769,8 @@ bool CInterfileFile::readSubHeader(CInterfileFrameHeader*& subHeader, short fram
     begin = f.groupBegin;
     end = f.groupEnd;
   }
-  MedIOHeaderMapping::transfer(InterfileMapping::frameAttributes(set.keys, begin, end, f.duration), *subHeader);
+  MedIOHeaderMapping::transfer(InterfileMapping::frameAttributes(set.keys, begin, end, f.duration,
+                                                                  f.scanDataType, f.tofBin), *subHeader);
 
   m_iErrStatus = MERR_Ok;
   RETURN(true);
@@ -744,6 +802,24 @@ bool CInterfileFile::readMatrix(QByteArray*& matrixData, CInterfileFrameHeader*&
     QFile data(set.layout.dataFileName);
     if(data.open(QIODevice::ReadOnly) == false || data.seek(f.offset) == false)
       E("cannot read '%s'", qPrintable(set.layout.dataFileName));
+    else if(set.layout.compressed)
+    {
+      // a compressed data set of a sinogram: planes of projections x views
+      QString reason;
+      const QByteArray compressed = MedIOLimits::fitsByteArray(f.compressedSize) ? data.read(f.compressedSize)
+                                                                                 : QByteArray();
+      matrixData = new QByteArray();
+      if(compressed.size() != f.compressedSize || f.compressedSize < 1)
+        E("cannot read the compressed data of frame %d of '%s'", subHeader->frame(),
+          qPrintable(set.layout.dataFileName));
+      else if(InterfileSinogramCompression::decode(compressed, f.dims[2], qint64(f.dims[0]) * f.dims[1],
+                                                   f.bytesPerPixel, f.numberFormat == CInterfileFrame::SignedInteger,
+                                                   *matrixData, &reason) == false)
+        E("cannot read the compressed data of frame %d of '%s': %s", subHeader->frame(),
+          qPrintable(set.layout.dataFileName), qPrintable(reason));
+      else
+        result = true;
+    }
     else
     {
       matrixData = new QByteArray(data.read(f.byteSize()));

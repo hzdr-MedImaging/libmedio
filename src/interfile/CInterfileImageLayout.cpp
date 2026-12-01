@@ -21,6 +21,7 @@
 //! @brief private: the image data described by an Interfile header (see CInterfileImageLayout.h)
 
 #include "CInterfileImageLayout.h"
+#include "CInterfileSinogramCompression.h"
 #include "CInterfileKeys.h"
 
 #include <QDir>
@@ -93,7 +94,10 @@ bool integer(const QString& value, const QString& key, qint64* result, QString* 
 
 // the number format, size of a value, matrix size, voxel size and origin of the
 // frames described in the scopes
-bool readImage(const CInterfileKeys& keys, const QList<Scope>& scopes, CInterfileFrame& frame, QString* error)
+// tofBins: receives the size of the 4th dimension of projection data (NULL: image data,
+// which have 3 dimensions)
+bool readImage(const CInterfileKeys& keys, const QList<Scope>& scopes, CInterfileFrame& frame, QString* error,
+               qint64* tofBins = NULL)
 {
   // number format and size of a value (Interfile 3.3: unsigned integer if not given)
   const QString format = lookup(keys, scopes, "number format").toLower().simplified();
@@ -162,11 +166,19 @@ bool readImage(const CInterfileKeys& keys, const QList<Scope>& scopes, CInterfil
     frame.dims[i - 1] = int(n);
   }
 
-  // more dimensions (e.g. sinograms, gates) are not supported for images
+  // more dimensions (e.g. sinograms, gates) are not supported for images; the 4th
+  // dimension of projection data are the TOF bins, stored as data sets
+  if(tofBins)
+    *tofBins = 1;
   for(int i = 4; i <= 8; i++)
   {
     const QString value = lookup(keys, scopes, "matrix size", QList<int>() << i);
     qint64 n = 1;
+    if(tofBins && i == 4 && value.isNull() == false && CInterfileKeys::toInt(value, &n) && n >= 1)
+    {
+      *tofBins = n;
+      continue;
+    }
     if(value.isNull() == false && (CInterfileKeys::toInt(value, &n) == false || n != 1))
     {
       *error = QString("the matrix size [%1] '%2' (more than 3 dimensions) is not supported").arg(i).arg(value);
@@ -328,7 +340,7 @@ bool isMainHeader(const CInterfileKeys& keys, QString* reason)
 CInterfileFrame::CInterfileFrame()
   : numberFormat(UnsignedInteger), bytesPerPixel(0), dims(3, 1), voxelSize(3, 1.0), hasOrigin(false),
     origin(3, 0.0), startTime(0.0), duration(0.0), slope(1.0), intercept(0.0), offset(0), groupBegin(-1),
-    groupEnd(-1)
+    groupEnd(-1), projectionData(false), tofBin(0), compressedSize(0)
 {
 }
 
@@ -347,8 +359,17 @@ qint64 CInterfileFrame::byteSize() const
 }
 
 CInterfileImageLayout::CInterfileImageLayout()
-  : dataInHeaderFile(false), bigEndian(true)
+  : dataInHeaderFile(false), bigEndian(true), compressed(false), unsupportedCompression(false)
 {
+}
+
+QString CInterfileImageLayout::compressionOf(const CInterfileKeys& keys)
+{
+  const QString value = keys.value("compression").toLower().simplified();
+  if(value.isEmpty() || value == "off" || value == "none" || value == "no" || value == "false" || value == "0")
+    return QString();
+
+  return value;
 }
 
 bool CInterfileImageLayout::stirSigns(const QString& orientation, const QString& rotation, double sign[3])
@@ -371,7 +392,13 @@ qint64 CInterfileImageLayout::requiredDataSize() const
 {
   qint64 size = 0;
   foreach(const CInterfileFrame& frame, frames)
-    size = qMax(size, frame.offset + frame.byteSize());
+  {
+    // a compressed data set: up to the next one, the last one at least 1 byte
+    if(compressed)
+      size = qMax(size, frame.offset + qMax(frame.compressedSize, qint64(1)));
+    else
+      size = qMax(size, frame.offset + frame.byteSize());
+  }
 
   return size;
 }
@@ -382,6 +409,16 @@ bool CInterfileImageLayout::read(const CInterfileKeys& keys, const QString& head
 
   QString reason;
   frames.clear();
+  compressed = false;
+  unsupportedCompression = false;
+
+  // compressed data: only sinograms are read (see below)
+  const QString compression = compressionOf(keys);
+  const QString compressorVersion = keys.value("compressor version");
+  const QString compressionReason =
+      QString("the data of '%1' are compressed (\"%compression := %2\"%3), which is not supported")
+          .arg(headerFileName, compression,
+               compressorVersion.isEmpty() ? QString() : QString(", compressor version %1").arg(compressorVersion));
 
   // the frame groups of dynamic Interfile 3.3 studies: from each "frame group number"
   // to the next one; the keys before the first group apply to all groups
@@ -484,22 +521,89 @@ bool CInterfileImageLayout::read(const CInterfileKeys& keys, const QString& head
         goto failure;
       }
 
-      CInterfileFrame image;
-      if(readImage(keys, generalScopes, image, &reason) == false)
+      // sinograms ("data format := sinogram"): "number of scan data types" data
+      // sets of the same matrix (the prompts of each TOF bin, randoms, ...) at "data
+      // offset in bytes[n]", all of the same time; each data set is a frame
+      const bool projection = lookup(keys, generalScopes, "data format").toLower().simplified() == "sinogram" &&
+                              lookup(keys, generalScopes, "number of scan data types").isEmpty() == false;
+      qint64 tofBins = 1;
+      if(projection)
+      {
+        if(integer(lookup(keys, generalScopes, "number of scan data types"), "number of scan data types",
+                   &count, &reason) == false)
+          goto failure;
+        if(count < 1)
+        {
+          reason = QString("the number of scan data types %1 is invalid").arg(count);
+          goto failure;
+        }
+      }
+
+      // compressed: the sinograms of the compressor version 1.1 (CInterfileSinogramCompression.h)
+      if(compression.isEmpty() == false &&
+         (projection == false || InterfileSinogramCompression::isSupportedVersion(compressorVersion) == false))
+      {
+        unsupportedCompression = true;
+        reason = compressionReason;
         goto failure;
+      }
+
+      CInterfileFrame image;
+      if(readImage(keys, generalScopes, image, &reason, projection ? &tofBins : NULL) == false)
+        goto failure;
+      if(compression.isEmpty() == false)
+      {
+        if(image.numberFormat == CInterfileFrame::Float || image.bytesPerPixel == 8)
+        {
+          unsupportedCompression = true;
+          reason = compressionReason;
+          goto failure;
+        }
+        compressed = true;
+      }
+      if(tofBins > count)
+      {
+        reason = QString("the matrix size [4] %1 (TOF bins) is not given by %2 scan data types").arg(tofBins).arg(count);
+        goto failure;
+      }
+      image.projectionData = projection;
 
       for(int f = 1; f <= count; f++)
       {
         CInterfileFrame frame = image;
         if(readScaling(keys, generalScopes, f, frame, &reason) == false ||
-           readTiming(keys, generalScopes, f, end, frame, &reason) == false)
+           readTiming(keys, generalScopes, projection ? 1 : f, projection ? 0.0 : end, frame, &reason) == false)
           goto failure;
+        if(projection)
+        {
+          frame.scanDataType = lookup(keys, generalScopes, "scan data type description", QList<int>() << f);
+          frame.tofBin = (tofBins > 1 && f <= tofBins) ? f : 0;
+        }
 
         const QString frameOffset = lookup(keys, generalScopes, "data offset in bytes", QList<int>() << f);
         if(frameOffset.isEmpty() == false)
         {
           if(integer(frameOffset, QString("data offset in bytes[%1]").arg(f), &offset, &reason) == false)
             goto failure;
+        }
+        else if(compressed)
+        {
+          reason = QString("no \"data offset in bytes[%1]\" of the compressed data set").arg(f);
+          goto failure;
+        }
+        if(compressed)
+        {
+          // a compressed data set ends at the next one, the last one with the file
+          if(frames.isEmpty() == false)
+          {
+            if(offset <= frames.last().offset)
+            {
+              reason = QString("the data offset in bytes[%1] %2 is not after the previous data set").arg(f).arg(offset);
+              goto failure;
+            }
+            frames.last().compressedSize = offset - frames.last().offset;
+          }
+          frame.compressedSize = -1;
         }
         frame.offset = offset;
         offset += frame.byteSize();
@@ -510,6 +614,13 @@ bool CInterfileImageLayout::read(const CInterfileKeys& keys, const QString& head
     else
     {
       // dynamic Interfile 3.3 data: frame groups of frames with the same duration
+      if(compression.isEmpty() == false)
+      {
+        unsupportedCompression = true;
+        reason = compressionReason;
+        goto failure;
+      }
+
       foreach(const Scope& group, groups)
       {
         const QList<Scope> scopes = QList<Scope>() << group << general;

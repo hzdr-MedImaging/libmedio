@@ -118,6 +118,8 @@ class TestInterfileFile : public QObject
     void writePatientPositions();
     void writeErrors();
     void notInterfile();
+    void compressedSinogram();
+    void sinogram();
 };
 
 void TestInterfileFile::initTestCase()
@@ -961,6 +963,225 @@ void TestInterfileFile::notInterfile()
   QVERIFY(interfile.open(QIODevice::ReadOnly) == false);
   QVERIFY2(interfile.openError().contains("60 bytes"), qPrintable(interfile.openError()));
   QCOMPARE(CMedIODataFactory::identify(header), CMedIOData::Unknown);
+}
+
+// the header of an ECAT8 sinogram
+// (shortened, small matrix): prompts per TOF bin and randoms as data sets of one file
+static QByteArray sinogramHeader(const QByteArray& compression)
+{
+  return "!INTERFILE:=\r\n%comment:=Sinogram SubHeader for \r\n!originating system:=1208\r\n"
+         "%SMS-MI header name space:=sinogram subheader\r\n%SMS-MI version number:=3.9\r\n\r\n"
+         "!GENERAL DATA:=\r\n!name of data file:=sino-0.s\r\n" + compression + "\r\n"
+         "!GENERAL IMAGE DATA:=\r\nimage data byte order:=LITTLEENDIAN\r\n!PET data type:=emission\r\n"
+         "data format:=sinogram\r\nnumber format:=signed integer\r\n!number of bytes per pixel:=2\r\n"
+         "number of dimensions:=4\r\nmatrix axis label[1]:=sinogram projections\r\n"
+         "matrix axis label[2]:=sinogram views\r\nmatrix axis label[3]:=number of sinograms\r\n"
+         "matrix axis label[4]:=TOF bin\r\nmatrix size[1]:=4\r\nmatrix size[2]:=2\r\nmatrix size[3]:=5\r\n"
+         "matrix size[4]:=3\r\n%number of TOF time bins:=3\r\n%axial compression:=1\r\n"
+         "%number of segments:=3\r\n%segment table:={3,1,1}\r\n%total number of sinograms:=5\r\n"
+         "number of scan data types:=4\r\nscan data type description[1]:=prompts\r\n"
+         "scan data type description[2]:=prompts\r\nscan data type description[3]:=prompts\r\n"
+         "scan data type description[4]:=randoms\r\ndata offset in bytes[1]:=16\r\n"
+         "data offset in bytes[2]:=100\r\ndata offset in bytes[3]:=190\r\ndata offset in bytes[4]:=280\r\n"
+         "\r\n!IMAGE DATA DESCRIPTION:=\r\n!image duration (sec):=60\r\n!image relative start time (sec):=5\r\n"
+         "scale factor (mm/pixel) [1]:=1.6\r\nscale factor (degree/pixel) [2]:=3.6\r\n"
+         "scale factor (mm/pixel) [3]:=1.64557\r\n";
+}
+
+static bool writeFile(const QString& name, const QByteArray& content)
+{
+  QFile file(name);
+  return file.open(QIODevice::WriteOnly) && file.write(content) == content.size();
+}
+
+// compressed data that cannot be read (here: sinograms of another compressor version)
+// are identified as Interfile and rejected with the reason
+void TestInterfileFile::compressedSinogram()
+{
+  QVERIFY(QDir(m_tmp.path()).mkdir("sinogram"));
+  const QDir dir(m_tmp.filePath("sinogram"));
+  const QString main = dir.filePath("sino.mhdr");
+  const QString header = dir.filePath("sino-0.s.hdr");
+  const QString data = dir.filePath("sino-0.s");
+
+  QVERIFY(writeFile(main, "!INTERFILE:=\r\n%comment:=SMS-MI sinogram common attributes\r\n"
+                          "!originating system:=1208\r\n%SMS-MI header name space:=sinogram main header\r\n"
+                          "%SMS-MI version number:=3.9\r\n\r\n!GENERAL DATA:=\r\ndata description:=sinogram\r\n"
+                          "\r\n%DATA SET DESCRIPTION:=\r\n!total number of data sets:=1\r\n"
+                          "%data set [1]:={30,sino-0.s.hdr,sino-0.s}\r\n"));
+  QVERIFY(writeFile(header, sinogramHeader("%compression:=on\r\n%compressor version:=2.000000\r\n")));
+  QVERIFY(writeFile(data, QByteArray(100, '\x55')));
+
+  // the main header, the header of the sinogram and its data file
+  foreach(const QString& name, QStringList() << main << header << data)
+  {
+    CInterfileFile file(name);
+    QVERIFY2(file.open(QIODevice::ReadOnly) == false, qPrintable(name));
+    QVERIFY2(file.isOpen() == false, qPrintable(name));
+    QVERIFY2(file.openError().contains("sino-0.s.hdr") && file.openError().contains("compressed") &&
+             file.openError().contains("compressor version 2.000000"), qPrintable(file.openError()));
+    QCOMPARE(file.numFrames(), 0);
+
+    QVERIFY2(CInterfileFile::isOfType(name), qPrintable(name));
+    QCOMPARE(CMedIODataFactory::identify(name), CMedIOData::Interfile);
+    QScopedPointer<CMedIOData> created(CMedIODataFactory::create(name));
+    QVERIFY2(created.isNull() == false, qPrintable(name));
+    QCOMPARE(created->dataFormat(), CMedIOData::Interfile);
+    QVERIFY2(created->open(QIODevice::ReadOnly) == false, qPrintable(name));
+    QVERIFY(static_cast<CInterfileFile*>(created.data())->openError().contains("compressed"));
+  }
+
+  // the reason is the one of the last open()
+  CInterfileFile again(header);
+  QVERIFY(again.open(QIODevice::ReadOnly) == false);
+  QVERIFY(again.openError().contains("compressed"));
+  again.setFileName(dir.filePath("missing.hdr"));
+  QVERIFY(again.open(QIODevice::ReadOnly) == false);
+  QVERIFY2(again.openError().contains("compressed") == false, qPrintable(again.openError()));
+  QVERIFY(CInterfileFile::isOfType(dir.filePath("missing.hdr")) == false);
+
+  // nothing but the three files
+  QCOMPARE(dir.entryList(QDir::Files, QDir::Name), QStringList() << "sino-0.s" << "sino-0.s.hdr" << "sino.mhdr");
+
+  // an image that is not compressed is read, a compressed one is rejected
+  const QString image = dir.filePath("image.hv");
+  const QByteArray imageHeader = "!INTERFILE :=\n!name of data file := image.v\n!matrix size [1] := 2\n"
+                                 "!matrix size [2] := 2\n!matrix size [3] := 1\n!number format := float\n"
+                                 "!number of bytes per pixel := 4\nimagedata byte order := LITTLEENDIAN\n";
+  QVERIFY(writeFile(dir.filePath("image.v"), QByteArray(16, '\0')));
+  foreach(const QByteArray& value, QList<QByteArray>() << "off" << "OFF" << "none")
+  {
+    QVERIFY(writeFile(image, imageHeader + "%compression := " + value + "\n!END OF INTERFILE :=\n"));
+    CInterfileFile file(image);
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+    QCOMPARE(file.numFrames(), 1);
+    QCOMPARE(CMedIODataFactory::identify(image), CMedIOData::Interfile);
+  }
+  QVERIFY(writeFile(image, imageHeader + "%compression := ON\n!END OF INTERFILE :=\n"));
+  CInterfileFile compressed(image);
+  QVERIFY(compressed.open(QIODevice::ReadOnly) == false);
+  QVERIFY2(compressed.openError().contains("compressed") &&
+           compressed.openError().contains("compressor version") == false, qPrintable(compressed.openError()));
+}
+
+// the sinograms that are not compressed: every data set (the prompts of a TOF
+// bin, randoms) is a frame of projections x views x sinograms, with its type as attribute
+void TestInterfileFile::sinogram()
+{
+  QVERIFY(QDir(m_tmp.path()).mkdir("uncompressed"));
+  const QDir dir(m_tmp.filePath("uncompressed"));
+  const QString main = dir.filePath("sino.mhdr");
+  const QString header = dir.filePath("sino-0.s.hdr");
+  const QString data = dir.filePath("sino-0.s");
+
+  QVERIFY(writeFile(main, "!INTERFILE:=\r\n%SMS-MI header name space:=sinogram main header\r\n"
+                          "%SMS-MI version number:=3.9\r\n!total number of data sets:=1\r\n"
+                          "%data set [1]:={30,sino-0.s.hdr,sino-0.s}\r\n"));
+  // the data file is named with its path on the machine that wrote it
+  QVERIFY(writeFile(header, sinogramHeader("%compression:=off\r\n%compressor version:=1.1\r\n")
+                                .replace("!name of data file:=sino-0.s", "!name of data file:=D:\\e7\\LM-00\\sino-0.s")));
+  // 4 data sets of 4 x 2 x 5 values at their offsets: the values are their position in the file
+  QByteArray content(360, '\0');
+  for(int i = 0; i < content.size() / 2; i++)
+  {
+    content[2 * i] = char(i & 0xff);
+    content[2 * i + 1] = char(i >> 8);
+  }
+  QVERIFY(writeFile(data, content));
+
+  const int offsets[4] = { 16, 100, 190, 280 };
+  const char* const types[4] = { "prompts", "prompts", "prompts", "randoms" };
+  foreach(const QString& name, QStringList() << main << header << data)
+  {
+    QCOMPARE(CMedIODataFactory::identify(name), CMedIOData::Interfile);
+    CInterfileFile file(name);
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+    QCOMPARE(file.numFrames(), 4);
+
+    for(int f = 1; f <= 4; f++)
+    {
+      QByteArray* matrix = NULL;
+      CInterfileFrameHeader* subHeader = NULL;
+      QVERIFY(file.readMatrix(matrix, subHeader, short(f)));
+      QScopedPointer<QByteArray> matrixGuard(matrix);
+      QScopedPointer<CInterfileFrameHeader> headerGuard(subHeader);
+
+      QCOMPARE(subHeader->dimension(0), 4);
+      QCOMPARE(subHeader->dimension(1), 2);
+      QCOMPARE(subHeader->dimension(2), 5);
+      QCOMPARE(subHeader->dataType(), CMedIOVolume::Int16);
+      QCOMPARE(matrix->size(), 80);
+      const qint16* values = reinterpret_cast<const qint16*>(matrix->constData());
+      for(int i = 0; i < 40; i++)
+        QCOMPARE(int(values[i]), offsets[f - 1] / 2 + i);
+
+      // all data sets are of the same time
+      QCOMPARE(subHeader->frameStart(), 5.0);
+      QCOMPARE(subHeader->frameDuration(), 60.0);
+      QCOMPARE(subHeader->slope(), 1.0);
+      QCOMPARE(subHeader->intercept(), 0.0);
+
+      // no position in patient coordinates: the size of the bins
+      double m[3][4];
+      subHeader->affine(m);
+      const double expected[3][4] = { { 1.6, 0.0, 0.0, 0.0 }, { 0.0, 1.0, 0.0, 0.0 }, { 0.0, 0.0, 1.64557, 0.0 } };
+      for(int i = 0; i < 3; i++)
+        for(int j = 0; j < 4; j++)
+          QCOMPARE(m[i][j], expected[i][j]);
+
+      const QJsonObject section = subHeader->attributes().value("Interfile").toObject();
+      QCOMPARE(section.value("scan data type").toString(), QString(types[f - 1]));
+      QCOMPARE(section.contains("TOF bin"), f <= 3);
+      if(f <= 3)
+        QCOMPARE(section.value("TOF bin").toInt(), f);
+      QCOMPARE(subHeader->attributes().value("ActualFrameDuration").toDouble(), 60000.0);
+    }
+
+    QByteArray* matrix = NULL;
+    CInterfileFrameHeader* subHeader = NULL;
+    QVERIFY(file.readMatrix(matrix, subHeader, 5) == false);
+    QVERIFY(matrix == NULL);
+    delete subHeader;
+    file.close();
+  }
+
+  // the data file has to hold all data sets
+  QVERIFY(writeFile(data, content.left(358)));
+  CInterfileFile shortFile(header);
+  QVERIFY(shortFile.open(QIODevice::ReadOnly) == false);
+  QVERIFY2(shortFile.openError().contains("358 bytes"), qPrintable(shortFile.openError()));
+  QCOMPARE(CMedIODataFactory::identify(header), CMedIOData::Unknown);
+  QVERIFY(writeFile(data, content));
+
+  // the TOF bins are data sets
+  QVERIFY(writeFile(header, sinogramHeader("").replace("matrix size[4]:=3", "matrix size[4]:=5")));
+  CInterfileFile bins(header);
+  QVERIFY(bins.open(QIODevice::ReadOnly) == false);
+  QVERIFY2(bins.openError().contains("TOF bins"), qPrintable(bins.openError()));
+
+  // 4 dimensions of other data are not read
+  QVERIFY(writeFile(header, sinogramHeader("").replace("data format:=sinogram", "data format:=image")));
+  CInterfileFile other(header);
+  QVERIFY(other.open(QIODevice::ReadOnly) == false);
+  QVERIFY2(other.openError().contains("more than 3 dimensions"), qPrintable(other.openError()));
+  QCOMPARE(CMedIODataFactory::identify(header), CMedIOData::Unknown);
+
+  // a sinogram without TOF bins: prompts and randoms
+  QVERIFY(writeFile(header, sinogramHeader("").replace("matrix size[4]:=3\r\n", "")
+                                .replace("number of scan data types:=4", "number of scan data types:=2")
+                                .replace("scan data type description[2]:=prompts", "scan data type description[2]:=randoms")));
+  CInterfileFile noTof(header);
+  QVERIFY2(noTof.open(QIODevice::ReadOnly), qPrintable(noTof.openError()));
+  QCOMPARE(noTof.numFrames(), 2);
+  for(int f = 1; f <= 2; f++)
+  {
+    CInterfileFrameHeader* subHeader = NULL;
+    QVERIFY(noTof.readSubHeader(subHeader, short(f)));
+    const QJsonObject section = subHeader->attributes().value("Interfile").toObject();
+    QCOMPARE(section.value("scan data type").toString(), QString(f == 1 ? "prompts" : "randoms"));
+    QVERIFY(section.contains("TOF bin") == false);
+    delete subHeader;
+  }
 }
 
 QTEST_GUILESS_MAIN(TestInterfileFile)

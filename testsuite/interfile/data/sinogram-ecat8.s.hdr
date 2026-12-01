@@ -1,0 +1,43 @@
+!INTERFILE:=
+%comment:=Sinogram SubHeader for 
+!originating system:=1208
+%SMS-MI header name space:=sinogram subheader
+%SMS-MI version number:=3.9
+
+!GENERAL DATA:=
+!name of data file:=sinogram-ecat8.s
+%compression:=on
+%compressor version:=1.100000
+
+!GENERAL IMAGE DATA:=
+image data byte order:=LITTLEENDIAN
+!PET data type:=emission
+data format:=sinogram
+number format:=signed integer
+!number of bytes per pixel:=2
+number of dimensions:=4
+matrix axis label[1]:=sinogram projections
+matrix axis label[2]:=sinogram views
+matrix axis label[3]:=number of sinograms
+matrix axis label[4]:=TOF bin
+matrix size[1]:=520
+matrix size[2]:=50
+matrix size[3]:=4
+matrix size[4]:=2
+scale factor (mm/pixel) [1]:=1.600000
+scale factor (degree/pixel) [2]:=3.600000
+scale factor (mm/pixel) [3]:=1.645570
+%number of segments:=1
+%segment table:={4}
+%total number of sinograms:=4
+number of scan data types:=3
+scan data type description[1]:=prompts
+scan data type description[2]:=prompts
+scan data type description[3]:=randoms
+data offset in bytes[1]:=24
+data offset in bytes[2]:=1034
+data offset in bytes[3]:=1559
+
+!IMAGE DATA DESCRIPTION:=
+!image duration (sec):=60
+!image relative start time (sec):=0

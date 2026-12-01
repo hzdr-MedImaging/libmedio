@@ -250,6 +250,38 @@ def test_read_errors(tmp_path):
             pmedio.open(tmp_path / name)
     assert pmedio.Format.HDF5 == "hdf5"
 
+    # compressed data of another compressor version: identified as Interfile, not read
+    (tmp_path / "sino-0.s.hdr").write_bytes(
+        b"!INTERFILE:=\r\n%SMS-MI header name space:=sinogram subheader\r\n"
+        b"!name of data file:=sino-0.s\r\n%compression:=on\r\n%compressor version:=2.000000\r\n"
+        b"data format:=sinogram\r\nnumber format:=signed integer\r\n!number of bytes per pixel:=2\r\n"
+        b"matrix size[1]:=4\r\nmatrix size[2]:=2\r\nmatrix size[3]:=5\r\nmatrix size[4]:=3\r\n")
+    (tmp_path / "sino-0.s").write_bytes(bytes(100))
+    for name in ("sino-0.s.hdr", "sino-0.s"):
+        with pytest.raises(ValueError, match="is an Interfile file: .* are compressed"):
+            pmedio.open(tmp_path / name)
+
+    # not compressed: every data set (the prompts of a TOF bin, randoms) is a frame
+    values = np.arange(4 * 2 * 5 * 3, dtype="<i2")
+    (tmp_path / "plain.s").write_bytes(values.tobytes())
+    (tmp_path / "plain.s.hdr").write_bytes(
+        b"!INTERFILE:=\r\n%SMS-MI header name space:=sinogram subheader\r\n"
+        b"!name of data file:=plain.s\r\n%compression:=off\r\nimage data byte order:=LITTLEENDIAN\r\n"
+        b"data format:=sinogram\r\nnumber format:=signed integer\r\n!number of bytes per pixel:=2\r\n"
+        b"matrix size[1]:=4\r\nmatrix size[2]:=2\r\nmatrix size[3]:=5\r\nmatrix size[4]:=2\r\n"
+        b"number of scan data types:=3\r\nscan data type description[1]:=prompts\r\n"
+        b"scan data type description[2]:=prompts\r\nscan data type description[3]:=randoms\r\n"
+        b"data offset in bytes[1]:=0\r\ndata offset in bytes[2]:=80\r\ndata offset in bytes[3]:=160\r\n")
+    with pmedio.open(tmp_path / "plain.s") as sinogram:
+        assert sinogram.frame_numbers() == [1, 2, 3]
+        for frame in (1, 2, 3):
+            stored = sinogram.read_volume(frame).stored()
+            assert stored.shape == (4, 2, 5) and stored.dtype == np.int16
+            assert np.array_equal(stored, values[(frame - 1) * 40:frame * 40].reshape(5, 2, 4).transpose(2, 1, 0))
+        sections = [frame["Interfile"] for frame in sinogram.attributes()["Frames"]]
+        assert [s["scan data type"] for s in sections] == ["prompts", "prompts", "randoms"]
+        assert [s.get("TOF bin") for s in sections] == [1, 2, None]
+
     f = pmedio.open(DATA_DIR / "ecat/pet-dynamic.v")
     for frame in (0, 4):
         with pytest.raises(RuntimeError, match=f"unable to read frame {frame}"):
