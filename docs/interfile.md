@@ -175,8 +175,10 @@ The files and keys:
    image headers; Python (`pmedio.Format.Interfile`) and R.
 3. **Writing images** (done): Interfile as written by STIR (`.hv`/`.v`), from
    all formats through the format independent access; Python and R.
-4. *(optional)* **Projection data** (sinograms, normalisation) through the
-   matrix interface of ECAT7 scans.
+4. *(optional)* **Projection data**: the sinograms, compressed
+   (compressor version 1.1) or not, are read as frames (done, see
+   [Phase 2](#phase-2-reading-images)). Open: normalisation, the segments and
+   TOF bins as own dimensions, writing.
 5. *(optional)* **List mode**: header and metadata only (the event format is
    vendor specific).
 
@@ -243,6 +245,60 @@ private.
   The data files have to exist and hold the data the headers describe
   (`requiredDataSize()`); otherwise the file is not Interfile
   (`CInterfileFile::openError()` gives the reason).
+- **Compressed sinograms** (`%compression:=on`, `%compressor
+  version:=1.1`, integer values) are read like the ones that are not
+  compressed (see below): ECAT8 sinograms
+  (`.mhdr`, `.s.hdr`, `.s`) are written this way. See
+  [Compressed sinograms](#compressed-sinograms) for the format.
+- **Other compressed data** are identified and rejected: a header with
+  `%compression` other than `off`, `none`, `no`, `false` or `0` that is no
+  sinogram of the compressor version 1.1 (also the main header of such a data
+  set, and its data file) is Interfile (`isOfType()`,
+  `CMedIODataFactory::identify()`/`create()`), but `open()` fails and
+  `openError()` names the header and the compression; medioConvert, Python
+  (`ValueError`) and R report it as "... is an Interfile file: the data of ...
+  are compressed".
+- **Sinograms** (`data format:=sinogram`, `number of scan data types`),
+  compressed or not, are read like images: a `.s` file holds several data sets
+  of the same matrix, the prompts of each TOF bin, the randoms and, if given,
+  `3D-nonTOFprompts`, each at its `data offset in bytes[n]`. Every data set is
+  a **frame** of projections x views x sinograms (`matrix size[1..3]`, the
+  sinograms of all segments in the order of the file, `%segment table`);
+  `matrix size[4]` is the number of TOF bins, which are the first data sets.
+  All frames have the time of the header. The frame attributes give the kind
+  of the data set in the section `"Interfile"`: `"scan data type"` (`scan data
+  type description[n]`: `prompts`, `randoms`, ...) and, for the data sets of
+  the TOF bins, `"TOF bin"` (1..n in the order of the file; the first one is
+  the central bin). The affine is no position in patient coordinates but the
+  size of the bins (projections and sinograms in mm, views 1). The data set
+  `3D-nonTOFprompts` is a data set of its own, not the sum of the TOF bins.
+  Sinograms whose matrix size differs per segment (lists `{...}`),
+  normalisation files (`.n.hdr`) and list mode are not read.
+
+  <a id="compressed-sinograms"></a>**Compressed sinograms.** The format of
+  the compressor version 1.1 (`src/interfile/CInterfileSinogramCompression.h`):
+  - The data file starts with a directory of the sizes of all planes of all
+    data sets (not needed for reading), the data sets follow at their `data
+    offset in bytes[n]`; a data set ends where the next one starts.
+  - A data set is the sequence of its planes (sinograms), each compressed on
+    its own: its size s, followed by s - 1 bytes; a plane without counts has
+    the size 1. Sizes and the numbers below are one byte (1..255), or the byte
+    0 followed by 2 bytes (big endian).
+  - The bytes of a plane are a Huffman code table (the number n of code
+    lengths, the number of codes of each length 1..n, the coded bytes in the
+    order of their codes) and the coded data. The codes are canonical, counted
+    from the longest ones: the codes of the longest length start at 0, those
+    of a shorter length continue with the value shifted to their length.
+  - The coded data is read from the most significant bit: 3 bits with the
+    position of the last used bit in the last byte, then the codes.
+  - The decoded bytes are pairs of numbers: the distance from the previous
+    value that is not 0 (in projections x views, starting before the first
+    value) and the value.
+
+  Not supported: values above 255 (the 3 byte form of a number as value) and
+  negative values. A data set holding the 3 byte form as value is
+  **rejected** (`readMatrix()` fails), as is a damaged data set. Only the
+  frame that is read is uncompressed.
 - `CInterfileFile` is read only (`open(QIODevice::ReadOnly)`). Its frames are
   numbered 1..n; `readMatrix()` gives the voxels in the order of the file and
   the data type of the stored values (signed/unsigned 8/16/32 bit integers,

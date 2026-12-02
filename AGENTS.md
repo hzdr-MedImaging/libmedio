@@ -47,7 +47,8 @@ testsuite/                 # QtTest/CTest test suite
   matrix/, attributes/     # format independent matrix access and attributes (CMedIOVolume, CMedIOHeaderDictionary),
                            # conversions between all writable formats (testConversions)
   tools/                   # the command line tools (medioConvert and its names <source>2<target>, e.g. ecat2nifti)
-  interfile/               # Interfile header syntax, image layout, reading the test datasets and writing
+  interfile/               # Interfile header syntax, image layout, reading the test datasets and writing,
+                           # sinograms (data/: planes of a compressed sinogram and their values)
   hdf5/                    # identification, reading and writing of HDF5 files, with and without HDF5 support
                            # (data/: fixtures made with h5py, data/itk/: images of ITK, data/minc/: MINC 2 files);
                            # tools/: prototype and checker of the HDF5 layout (docs/hdf5.md), Python
@@ -129,6 +130,7 @@ Run the checks that match the files you touched:
 | `r/`, or library sources/API used by it | `r/tools/vendor.sh && R CMD build r && R CMD check --as-cran Rmedio_*.tar.gz` (no warnings or errors); for `src/hdf5/` and the HDF5 detection of `r/configure` with the HDF5 library and with `RMEDIO_HDF5=no` |
 | `testsuite/data/` | `python3 testsuite/data/tools/make_expected.py --check` and the `testdata_layout` test |
 | `testsuite/nifti/data/` | regenerate with `generate_fixtures.py` into a temporary directory and compare byte by byte |
+| `testsuite/interfile/data/` | made with `make_sinogram_fixture.py` from the files of a sinogram, which are not in the repository: do not change the files; with the original files, regenerate into a temporary directory and compare byte by byte |
 | `testsuite/attributes/data/` | regenerate with `generate_dictionary.py` into a temporary directory and compare byte by byte |
 | `testsuite/hdf5/data/` | regenerate with `generate_fixtures.py` (h5py; `itk/generate_fixtures.py`: h5py and SimpleITK; `minc/generate_fixtures.py`: the MINC tools, h5py and nibabel) into a temporary directory: `expected.json` has to be identical, and the tests have to pass with the regenerated files (`-DMEDIO_WITH_HDF5=ON`) |
 | `conda.recipe/`, `python/conda.recipe/`, `r/conda.recipe/`, `conda-packages.yml`, versions | `conda.recipe/build-local.sh <librtdebug checkout>` (rattler-build, `conda-forge-pinning`); the workflow `conda-packages.yml` builds and tests them in the pull request. `PKG_VERSION`, the recipes, `python/pyproject.toml` and `r/DESCRIPTION` have the same version |

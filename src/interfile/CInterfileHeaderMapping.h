@@ -57,8 +57,11 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
                            const QString& units);
 
 //! @brief attributes of a frame: ActualFrameDuration (ms) and the keys [begin, end) as
-//!        section "Interfile"
-QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, double duration);
+//!        section "Interfile"; the data set of a sinogram has its type ("scan data type",
+//!        e.g. "prompts", "randoms") and TOF bin ("TOF bin", counted from 1 in the order
+//!        of the file) in this section
+QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, double duration,
+                            const QString& scanDataType = QString(), int tofBin = 0);
 
 //! @brief the keys of a header written by libmedio for the attributes of a main header
 //!        (key as written, value), read again by mainAttributes(): patient, study,

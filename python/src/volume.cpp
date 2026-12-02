@@ -33,6 +33,7 @@
 #include <nanobind/stl/unique_ptr.h>
 
 #include <CHDF5File>
+#include <CInterfileFile>
 #include <CMedIOData>
 #include <CMedIODataFactory>
 #include <CMedIOHeader>
@@ -641,6 +642,12 @@ std::unique_ptr<MedIOFile> openFile(const py::object& path, const py::object& ob
     // HDF5 files of another layout, or a build without HDF5 support
     if(data->dataFormat() == CMedIOData::HDF5)
       raise(PyExc_ValueError, "'" + fileName + "' is an HDF5 file: " + static_cast<CHDF5File*>(data)->openError());
+    // Interfile: compressed data that cannot be read
+    if(data->dataFormat() == CMedIOData::Interfile) {
+      const QString reason = static_cast<CInterfileFile*>(data)->openError();
+      if(reason.isEmpty() == false)
+        raise(PyExc_ValueError, "'" + fileName + "' is an Interfile file: " + reason);
+    }
     raise(PyExc_OSError, "unable to open '" + fileName + "'");
   }
   return file;

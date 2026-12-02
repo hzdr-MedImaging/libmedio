@@ -37,6 +37,7 @@
 // then every frame as volume.
 
 #include <CHDF5File.h>
+#include <CInterfileFile.h>
 #include <CMedIOData.h>
 #include <CMedIODataFactory.h>
 #include <CMedIOHeader.h>
@@ -518,8 +519,15 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
   if(in->open(QIODevice::ReadOnly) == false)
   {
     CHDF5File* hdf5 = (in->dataFormat() == CMedIOData::HDF5) ? static_cast<CHDF5File*>(in.data()) : NULL;
-    error = hdf5 ? QString("'%1' is an HDF5 file: %2").arg(input, hdf5->openError())
-                 : QString("unable to open '%1'").arg(input);
+    // Interfile: compressed data that cannot be read
+    CInterfileFile* interfile =
+        (in->dataFormat() == CMedIOData::Interfile) ? static_cast<CInterfileFile*>(in.data()) : NULL;
+    if(hdf5)
+      error = QString("'%1' is an HDF5 file: %2").arg(input, hdf5->openError());
+    else if(interfile && interfile->openError().isEmpty() == false)
+      error = QString("'%1' is an Interfile file: %2").arg(input, interfile->openError());
+    else
+      error = QString("unable to open '%1'").arg(input);
     return false;
   }
 

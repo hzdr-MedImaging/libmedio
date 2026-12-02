@@ -72,3 +72,18 @@ add_test(NAME interfile_file
          COMMAND testInterfileFile
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
+
+# the compressed sinograms, with planes of an ECAT8 sinogram (see
+# data/make_sinogram_fixture.py)
+add_executable(testInterfileSinogram testInterfileSinogram.cpp)
+target_compile_definitions(testInterfileSinogram PRIVATE INTERFILE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(testInterfileSinogram Qt5::Core
+                                            Qt5::Test
+                                            ZLIB::ZLIB
+                                            ${CMAKE_PROJECT_NAME}-static
+                                            ${RTDEBUG_STATIC_LIB}
+)
+add_test(NAME interfile_sinogram
+         COMMAND testInterfileSinogram
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)

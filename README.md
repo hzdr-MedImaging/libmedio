@@ -47,7 +47,7 @@ pipelines and conversions do not have to know the formats they work with.
 | ECAT 6 | `.v` | | main headers |
 | NIfTI-1, NIfTI-2 | `.nii`, `.nii.gz`, `.hdr`/`.img` (also `.gz`) | read, write (NIfTI-1) | both byte orders, JSON and DICOM header extensions |
 | Philips PET | `.img` (image), `.syn` (Syntegra) | read, write | images, sinograms, list mode |
-| Interfile (3.3, STIR, PMOD, Siemens reconstructions) | header (`.hdr`, `.hv`, `.h33`, Siemens `.mhdr`/`.v.hdr`) with data file or single file | read, write (`.hv`/`.v` as STIR) | images ([docs/interfile.md](docs/interfile.md)) |
+| Interfile (3.3, STIR, PMOD, Siemens "ECAT8") | header (`.hdr`, `.hv`, `.h33`, Siemens "ECAT8" `.mhdr`/`.v.hdr`/`.s.hdr`) with data file or single file | read, write (`.hv`/`.v` as STIR) | images, sinograms incl. compressed ones (a frame per data set) ([docs/interfile.md](docs/interfile.md)) |
 | Siemens Concorde microPET | `.img` + `.img.hdr` | read | images, sinograms |
 | HDF5 (layout of libmedio, [docs/hdf5.md](docs/hdf5.md); optional) | `.h5`, `.hdf5`, `.hdf` | read, write | images with frames, gates and bed positions |
 | HDF5 files of ITK and MINC 2 (optional, with HDF5 support) | `.h5`/`.hdf5` (ITK), `.mnc` (MINC 2) | read, write | images with frames |

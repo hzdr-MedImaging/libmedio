@@ -38,7 +38,14 @@
 //! - the image headers of Siemens reconstructions ("image data byte order", "scale
 //!   factor (mm/pixel)", "%image slope", "%image intercept"); their main headers
 //!   ("%data set[n] := {0, <image header>, <data file>}") describe no image data
-//!   and are rejected.
+//!   and are rejected,
+//! - the sinograms that are not compressed ("data format := sinogram",
+//!   "number of scan data types"): each data set (the prompts of a TOF bin, randoms,
+//!   ...) is a frame of projections x views x sinograms at its "data offset in
+//!   bytes[n]"; "matrix size[4]" is the number of TOF bins, which are the first
+//!   data sets. Compressed sinograms ("%compression := on") of the compressor
+//!   version 1.1 with integer values are described as well (compressed); other
+//!   compressed data are rejected (unsupportedCompression).
 //!
 //! The data is given either in a separate file ("name of data file") or in the
 //! header file after the header ("data offset in bytes", "data starting block" in
@@ -73,6 +80,13 @@ struct CInterfileFrame
   qint64 offset;              //!< offset of the data of the frame in the data file (bytes)
   int groupBegin;             //!< keys of the frame group of the frame (Interfile 3.3 dynamic
   int groupEnd;               //!< data): indices [groupBegin, groupEnd) in the keys, -1 if none
+  bool projectionData;        //!< a data set of a sinogram: projections, views, sinograms
+  QString scanDataType;       //!< sinograms: "scan data type description" of the data set,
+                              //!< e.g. "prompts", "randoms"
+  int tofBin;                 //!< sinograms: the TOF bin of the data set, counted from 1 in the
+                              //!< order of the file (0: no TOF bin)
+  qint64 compressedSize;      //!< compressed data: size of the compressed data set in the data
+                              //!< file (bytes), -1 up to the end of the file; otherwise 0
 
   CInterfileFrame();
 
@@ -104,10 +118,17 @@ class CInterfileImageLayout
     QString dataFileName;           //!< the file holding the data
     bool dataInHeaderFile;          //!< the data follows the header in the header file
     bool bigEndian;                 //!< byte order of the stored values
+    bool compressed;                //!< the data sets are compressed (sinograms, see
+                                    //!< CInterfileSinogramCompression.h)
+    bool unsupportedCompression;    //!< read() failed because of compressed data that cannot be read
     QList<CInterfileFrame> frames;  //!< the frames in the order of the file
 
     //! @brief size the data file needs at least (end of the data of the last frame)
     qint64 requiredDataSize() const;
+
+    //! @brief the compression of the data of a header ("%compression", in lower case),
+    //!        empty if they are not compressed (not given, "off", "none", "no", "false", "0")
+    static QString compressionOf(const CInterfileKeys& keys);
 
     //! @brief STIR: the directions of the axes of the coordinates of STIR in DICOM
     //!        patient coordinates (LPS) for a patient orientation ("head_in", "feet_in")
