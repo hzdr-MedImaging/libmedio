@@ -29,7 +29,7 @@ if (NOT CMAKE_BUILD_TYPE)
 endif()
 
 # define the project and the version number
-set(PKG_VERSION 4.0.0)
+set(PKG_VERSION 4.1.0)
 project(libmedio VERSION ${PKG_VERSION})
 set(PROJECT_LONGNAME "libmedio")
 

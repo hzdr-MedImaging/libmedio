@@ -2,7 +2,7 @@
 # conda-forge/staged-recipes (recipes/libmedio/recipe.yaml); see README.md.
 
 context:
-  version: "4.0.0"
+  version: "4.1.0"
 
 package:
   name: libmedio
