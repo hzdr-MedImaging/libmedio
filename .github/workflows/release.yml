@@ -1,0 +1,199 @@
+#
+# libmedio - C++ I/O Library for loading/saving medical data formats
+#            https://github.com/hzdr-MedImaging/libmedio
+#
+# Copyright (C) 2004-2026 hzdr.de and contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+#
+# Publishes a release of libmedio, pmedio and Rmedio in two steps, as changes of the
+# default branch need a pull request:
+#
+# - workflow_dispatch (on main, with the version): sets the version in all files
+#   (scripts/set_version.sh), opens the pull request "build: bump the version to
+#   <version>" from the branch release-<version> and starts the CI and the builds of the
+#   packages for it. If main has the version already, the release is published at once.
+# - push to main: as soon as PKG_VERSION of CMakeLists.txt has no tag, i.e. when the pull
+#   request was merged, creates the tag and the GitHub release with generated notes and
+#   starts the workflows conda-packages.yml and r-package.yml, which attach the packages.
+#
+# Events caused by the token of a workflow start no other workflows, therefore the CI
+# and the workflows of the packages are started here (workflow_dispatch) instead of by
+# the pull request and the release. Opening the pull request needs the repository
+# setting "Allow GitHub Actions to create and approve pull requests".
+
+name: release
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - CMakeLists.txt
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release (<major>.<minor>.<patch>, e.g. 4.1.0)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: prepare the release
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      # push the branch release-<version>
+      contents: write
+      # open the pull request
+      pull-requests: write
+      # start the CI and the builds of the packages for the branch
+      actions: write
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check the branch
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::releases are made from main, not from ${GITHUB_REF}"
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Set the version
+        id: version
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" > /dev/null; then
+            echo "::error::the tag ${VERSION} exists already"
+            exit 1
+          fi
+          scripts/set_version.sh "${VERSION}"
+          if git diff --quiet; then
+            echo "main has the version ${VERSION} already, publishing the release"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            git diff --stat
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # the author of the commit is the person who started the workflow, with the name
+      # and e-mail address of their latest commit in the repository
+      - name: Commit and push the branch
+        if: steps.version.outputs.release == 'false'
+        run: |
+          author=$(gh api "repos/${GITHUB_REPOSITORY}/commits?author=${GITHUB_ACTOR}&per_page=1" \
+                     --jq '.[0].commit.author | "\(.name)\t\(.email)"')
+          name=${author%%$'\t'*}
+          email=${author#*$'\t'}
+          if [ -z "${name}" ] || [ -z "${email}" ]; then
+            echo "::error::${GITHUB_ACTOR} has no commit in the repository to take the author from"
+            exit 1
+          fi
+          git config user.name "${name}"
+          git config user.email "${email}"
+          git checkout -b "release-${VERSION}"
+          git commit -a -m "build: bump the version to ${VERSION}" \
+                     -m "Prepares the release ${VERSION} of libmedio, pmedio and Rmedio."
+          git push --force origin "release-${VERSION}"
+
+      - name: Open the pull request
+        if: steps.version.outputs.release == 'false'
+        run: |
+          url=$(gh pr list --head "release-${VERSION}" --base main --state open --json url --jq '.[0].url')
+          if [ -z "${url}" ]; then
+            printf '%s\n' \
+              "Sets the version to ${VERSION} in \`PKG_VERSION\` of \`CMakeLists.txt\`, the conda recipes, \`python/pyproject.toml\` and \`r/DESCRIPTION\`." \
+              "" \
+              "**Merging this pull request publishes the release ${VERSION}:** the workflow \`release\` creates the tag and the GitHub release from the merged commit and starts the builds of the packages, which are attached to the release." \
+              "" \
+              "The CI and the builds of the conda packages and of the R package for this branch were started by the workflow \`release\`; their results are listed in the checks of the pull request and in the Actions tab (branch \`release-${VERSION}\`)." \
+              > "${RUNNER_TEMP}/body.md"
+            url=$(gh pr create --head "release-${VERSION}" --base main \
+                    --title "build: bump the version to ${VERSION}" --body-file "${RUNNER_TEMP}/body.md")
+          fi
+          echo "pull request: ${url}"
+          echo "Merge ${url} to publish the release ${VERSION}." >> "$GITHUB_STEP_SUMMARY"
+
+      # not started by the pull request, as it was opened with the token of this workflow
+      - name: Start the CI and the builds of the packages
+        if: steps.version.outputs.release == 'false'
+        run: |
+          for workflow in ci.yml conda-packages.yml r-package.yml; do
+            gh workflow run "${workflow}" --ref "release-${VERSION}"
+          done
+
+  release:
+    name: publish the release
+    needs: prepare
+    # after a push, or if main had the requested version already
+    if: ${{ !cancelled() && !failure() && (github.event_name == 'push' || needs.prepare.outputs.release == 'true') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      # create the tag and the release
+      contents: write
+      # start the workflows that build and attach the packages
+      actions: write
+    env:
+      REQUESTED: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # nothing to do if the version was released from another commit already; the tag
+      # on this commit is the repeated run of a release, which is then completed
+      - name: Check the version
+        id: version
+        run: |
+          version=$(scripts/set_version.sh --check)
+          if [ -n "${REQUESTED}" ] && [ "${REQUESTED}" != "${version}" ]; then
+            echo "::error::main has the version ${version}, not ${REQUESTED}"
+            exit 1
+          fi
+          tagged=$(git ls-remote --tags origin "refs/tags/${version}" | cut -f1)
+          if [ -n "${tagged}" ] && [ "${tagged}" != "${GITHUB_SHA}" ]; then
+            echo "the version ${version} is released already (tag on ${tagged})"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "releasing the version ${version} from ${GITHUB_SHA}"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "VERSION=${version}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Create the tag and the release
+        if: steps.version.outputs.release == 'true'
+        run: |
+          if gh release view "${VERSION}" > /dev/null 2>&1; then
+            echo "the release ${VERSION} exists already"
+          else
+            gh release create "${VERSION}" --target "${GITHUB_SHA}" --title "${VERSION}" --generate-notes
+          fi
+          echo "Released the version ${VERSION}: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+
+      # not started by the release, as it was created with the token of this workflow
+      - name: Start the builds of the packages
+        if: steps.version.outputs.release == 'true'
+        run: |
+          for workflow in conda-packages.yml r-package.yml; do
+            gh workflow run "${workflow}" --ref "${VERSION}" -f tag="${VERSION}"
+          done

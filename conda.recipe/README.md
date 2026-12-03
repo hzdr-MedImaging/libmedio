@@ -124,6 +124,35 @@ conda install -c "file://$PWD/build-conda" -c conda-forge libmedio pmedio r-rmed
 
 ## New releases
 
+A release of libmedio, pmedio and Rmedio is made with the workflow
+[release](../.github/workflows/release.yml):
+
+1. The librtdebug release `RTDEBUG_VERSION` of `.github/workflows/ci.yml` is
+   published with its conda packages.
+2. Start the workflow `release` on `main` with the new version (Actions >
+   release > Run workflow, or `gh workflow run release.yml -f version=<version>`).
+   It sets the version in `CMakeLists.txt`, the recipes,
+   `python/pyproject.toml` and `r/DESCRIPTION` (`scripts/set_version.sh`),
+   opens the pull request `build: bump the version to <version>` and starts
+   the CI and the builds of the packages for it.
+3. Merge the pull request when its checks have passed. The workflow then
+   creates the tag `<version>` and the GitHub release with generated notes
+   from the merged commit and starts the workflows `conda packages` and
+   `R package`, which attach the packages to the release. The notes of the
+   release can be edited afterwards.
+
+The same happens for every commit on `main` whose `PKG_VERSION` has no tag,
+also if the version was changed by hand with `scripts/set_version.sh
+<version>` in a pull request. If `main` has the requested version already,
+step 2 publishes the release at once. The repository setting "Allow GitHub
+Actions to create and approve pull requests" (Settings > Actions > General)
+is needed for step 2.
+
+A release can still be created by hand on GitHub; its tag has to be the
+version of the tagged commit, otherwise the workflows of the packages fail in
+their check of the versions. If the build of a package fails, start its
+workflow again with the tag (`Run workflow`, input `tag`) after the fix.
+
 The bot of conda-forge (`regro-cf-autotick-bot`) finds new releases of
 libmedio and librtdebug on GitHub and opens a pull request with the new
 version and checksum in each feedstock; it is merged by a maintainer. Changed

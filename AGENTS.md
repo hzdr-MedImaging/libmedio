@@ -59,6 +59,7 @@ docs/                      # documentation (C++ API, header attributes, NIfTI, P
 .github/workflows/ci.yml   # CI: build/test matrix (Linux, macOS, Windows with MSYS2), install + Python bindings, R package, test data check
 .github/workflows/conda-packages.yml  # conda packages of the recipes, attached to the GitHub releases
 .github/workflows/r-package.yml       # R source package Rmedio_<version>.tar.gz, attached to the GitHub releases
+.github/workflows/release.yml         # releases: pull request with the version (scripts/set_version.sh), then tag, GitHub release and packages
 ```
 
 ## Build and test
@@ -167,11 +168,17 @@ because librtdebug or COREG were not available).
   written files incompatibly without an explicit maintainer decision. New public
   headers need an entry in `PUBLIC_HEADER` and an extension-less stub.
 - Do not bump `PKG_VERSION`, the conda recipes or the release/packaging setup
-  unless the task asks for it.
+  unless the task asks for it. The version is changed in all files at once
+  with `scripts/set_version.sh <version>`; a commit on `main` with a
+  `PKG_VERSION` that has no tag is published as a release by `release.yml`
+  (see [conda.recipe/README.md](conda.recipe/README.md#new-releases)).
 - GitHub Actions use versioned actions (`actions/checkout@v4`, ...) and
   read-only `permissions`. The only exceptions are the jobs of
   `conda-packages.yml` and `r-package.yml` that attach the packages to a
-  release (`contents: write`).
+  release (`contents: write`), and the jobs of `release.yml`, which push the
+  branch with the version, open its pull request, create the tag and the
+  release and start the other workflows (`contents: write`,
+  `pull-requests: write`, `actions: write`).
 - Never commit build directories (`build*/`), installed files or local test
   output.
 
