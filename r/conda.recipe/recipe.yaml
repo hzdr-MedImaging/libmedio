@@ -5,7 +5,7 @@
 # libmedio sources it bundles for CRAN.
 
 context:
-  version: "4.0.0"
+  version: "4.1.0"
 
 package:
   name: r-rmedio

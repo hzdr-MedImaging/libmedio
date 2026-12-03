@@ -3,7 +3,7 @@
 # (recipes/pmedio/recipe.yaml); see conda.recipe/README.md. pmedio has the version of libmedio.
 
 context:
-  version: "4.0.0"
+  version: "4.1.0"
 
 package:
   name: pmedio
