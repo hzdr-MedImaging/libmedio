@@ -60,6 +60,10 @@
       "RadionuclideCodeSequence": {
         "CodeMeaning": "^61^Copper"
       },
+      "SeriesType": [
+        "STATIC",
+        "IMAGE"
+      ],
       "Units": "BQML"
     },
     "frames": [

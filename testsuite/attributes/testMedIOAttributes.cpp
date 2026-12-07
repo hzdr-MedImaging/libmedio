@@ -131,6 +131,11 @@ class TestMedIOAttributes : public QObject
     void ecatReconstructionMethod();
     void ecatReconstructionType();
     void ecatNativeFieldsKept();
+    void ecatAcquisitionType();
+    void ecatAcquisitionTypeOfFile_data();
+    void ecatAcquisitionTypeOfFile();
+    void ecatSeriesType_data();
+    void ecatSeriesType();
 
     void philipsAttributes_data();
     void philipsAttributes();
@@ -193,7 +198,7 @@ void TestMedIOAttributes::dictionary()
       QCOMPARE(key->type, CMedIOHeaderDictionary::DateTime);
     else if(vr == "SQ")
       QCOMPARE(key->type, CMedIOHeaderDictionary::Code);
-    else if(QString::fromLatin1(key->vm) == "1-n")
+    else if(QString::fromLatin1(key->vm) != "1")
       QCOMPARE(key->type, CMedIOHeaderDictionary::Strings);
     else
       QCOMPARE(key->type, CMedIOHeaderDictionary::String);
@@ -773,6 +778,7 @@ void TestMedIOAttributes::ecatCalibrationUnits_data()
   QTest::newRow("CNTS")              << "CNTS"    << 0 << 0;
   QTest::newRow("counts")            << "counts"  << 0 << 0;
   QTest::newRow("1/cm")              << "1/cm"    << 0 << 0;   // attenuation map
+  QTest::newRow("1CM")               << "1CM"     << 0 << 0;   // (its DICOM code)
   QTest::newRow("Bq")                << "Bq"      << 0 << 0;   // an activity, no concentration
   QTest::newRow("calibrated, CNTS")  << "CNTS"    << 1 << 0;
   QTest::newRow("calibrated, 1/cm")  << "1/cm"    << 1 << 0;
@@ -799,6 +805,12 @@ void TestMedIOAttributes::ecatCalibrationUnits()
 
   QVERIFY(header.setAttribute("Units", units.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(units)));
   QCOMPARE(static_cast<int>(header.calibration_Units()), after);
+
+  // linear attenuation coefficients: 1/cm in the field, the DICOM code as attribute
+  if(units == "1CM" || units == "1/cm") {
+    QCOMPARE(QString(header.data_Units()), QString("1/cm"));
+    QCOMPARE(header.attribute("Units").toString(), QString("1CM"));
+  }
 
   // given with the native fields of a file (as the conversions do, the section first):
   // the Calibration_Units of the file are kept, as its units are not changed
@@ -935,6 +947,8 @@ void TestMedIOAttributes::ecatNativeFieldsKept()
                                                                        : CECAT7MainHeader::CalibrationUnits_Processed;
     const CECAT7SubHeaderImage::Recon_Type recon = variant == 0 ? CECAT7SubHeaderImage::FilteredBackProjection
                                                                 : CECAT7SubHeaderImage::FourierCPURecon;
+    const CECAT7MainHeader::Acquisition_Type acquisition = variant == 0 ? CECAT7MainHeader::DynamicEmission
+                                                                        : CECAT7MainHeader::EmissionRectilinear;
     {
       CECATFile file(sourceName, CECATMainHeader::ECAT7_Volume16);
       QVERIFY(file.open(QIODevice::WriteOnly));
@@ -946,6 +960,7 @@ void TestMedIOAttributes::ecatNativeFieldsKept()
       header.setData_Units("Bq/ml");
       header.setDistance_Scanned(distance);
       header.setCalibration_Units(calibration);
+      header.setAcquisition_Type(acquisition);
       QVERIFY(file.writeMainHeader(header));
 
       CECAT7SubHeaderImage subHeader(&file);
@@ -987,6 +1002,7 @@ void TestMedIOAttributes::ecatNativeFieldsKept()
     QCOMPARE(main->distance_Scanned(), distance);
     QCOMPARE(main->calibration_Units(), calibration);
     QCOMPARE(QString(main->data_Units()), QString("Bq/ml"));
+    QCOMPARE(main->acquisition_Type(), acquisition);
 
     QByteArray* data = NULL;
     CECATSubHeader* sh = NULL;
@@ -995,6 +1011,231 @@ void TestMedIOAttributes::ecatNativeFieldsKept()
     QScopedPointer<CECATSubHeader> shGuard(sh);
     QCOMPARE(static_cast<const CECAT7SubHeaderImage*>(sh)->recon_Type(), recon);
   }
+}
+
+//---------------------------------------------------------------------------------------------
+// The acquisition type of an ECAT7 main header follows the image until it is given
+
+void TestMedIOAttributes::ecatAcquisitionType()
+{
+  // a new header: the type of the numbers of frames and gates and of the units
+  CECAT7MainHeader header;
+  QVERIFY(header.hasAcquisition_Type() == false);
+  QCOMPARE(header.acquisition_Type(), CECAT7MainHeader::DynamicEmission);
+  QVERIFY(header.attributes().value("ECAT7").toObject().contains("Acquisition_Type") == false);
+  QVERIFY(header.attributes().contains("SeriesType") == false);
+  header.setNum_Frames(1);
+  QCOMPARE(header.acquisition_Type(), CECAT7MainHeader::StaticEmission);
+  header.setNum_Frames(3);
+  QCOMPARE(header.acquisition_Type(), CECAT7MainHeader::DynamicEmission);
+  header.setNum_Gates(1);
+  QCOMPARE(header.acquisition_Type(), CECAT7MainHeader::DynamicEmission);
+  header.setNum_Gates(8);
+  QCOMPARE(header.acquisition_Type(), CECAT7MainHeader::GatedEmission);
+  header.setNum_Frames(1);
+  QCOMPARE(header.acquisition_Type(), CECAT7MainHeader::GatedEmission);
+  header.setNum_Gates(1);
+  QCOMPARE(header.acquisition_Type(), CECAT7MainHeader::StaticEmission);
+  header.setData_Units("1/cm");
+  QCOMPARE(header.acquisition_Type(), CECAT7MainHeader::Transmission);
+  header.setData_Units("Bq/ml");
+  QCOMPARE(header.acquisition_Type(), CECAT7MainHeader::StaticEmission);
+  QVERIFY(header.hasAcquisition_Type() == false);
+
+  // copies follow the image as well
+  CECAT7MainHeader copy(header);
+  CECAT7MainHeader assigned;
+  assigned = header;
+  QScopedPointer<CMedIOHeader> clone(header.clone());
+  copy.setNum_Frames(2);
+  assigned.setNum_Frames(2);
+  static_cast<CECAT7MainHeader*>(clone.data())->setNum_Frames(2);
+  QCOMPARE(copy.acquisition_Type(), CECAT7MainHeader::DynamicEmission);
+  QCOMPARE(assigned.acquisition_Type(), CECAT7MainHeader::DynamicEmission);
+  QCOMPARE(static_cast<CECAT7MainHeader*>(clone.data())->acquisition_Type(), CECAT7MainHeader::DynamicEmission);
+
+  // a given type is kept, whatever the image is
+  header.setAcquisition_Type(CECAT7MainHeader::DynamicEmission);
+  QVERIFY(header.hasAcquisition_Type());
+  header.setNum_Frames(1);
+  header.setData_Units("1/cm");
+  QCOMPARE(header.acquisition_Type(), CECAT7MainHeader::DynamicEmission);
+  QCOMPARE(header.attributes().value("ECAT7").toObject().value("Acquisition_Type").toInt(-1), 4);
+  CECAT7MainHeader given(header);
+  given.setNum_Gates(4);
+  QCOMPARE(given.acquisition_Type(), CECAT7MainHeader::DynamicEmission);
+  assigned = header;
+  assigned.setNum_Gates(4);
+  QCOMPARE(assigned.acquisition_Type(), CECAT7MainHeader::DynamicEmission);
+
+  // the native field of the attributes is a given type
+  CECAT7MainHeader native;
+  QVERIFY(native.updateAttributes(QJsonObject{{"ECAT7", QJsonObject{{"Acquisition_Type", 7}}}}));
+  QVERIFY(native.hasAcquisition_Type());
+  native.setNum_Frames(1);
+  QCOMPARE(native.acquisition_Type(), CECAT7MainHeader::EmissionRectilinear);
+}
+
+// Files written matrix by matrix: the type of the file is the one of the matrices
+// written so far (the main header is written first, when their number is not known)
+
+void TestMedIOAttributes::ecatAcquisitionTypeOfFile_data()
+{
+  QTest::addColumn<int>("frames");
+  QTest::addColumn<int>("gates");
+  QTest::addColumn<QByteArray>("units");
+  QTest::addColumn<int>("given");
+  QTest::addColumn<int>("expected");
+
+  QTest::newRow("one frame") << 1 << 1 << QByteArray("Bq/ml") << -1 << 3;
+  QTest::newRow("two frames") << 2 << 1 << QByteArray("Bq/ml") << -1 << 4;
+  QTest::newRow("five frames") << 5 << 1 << QByteArray("Bq/ml") << -1 << 4;
+  QTest::newRow("gates") << 1 << 4 << QByteArray("Bq/ml") << -1 << 5;
+  QTest::newRow("frames and gates") << 2 << 2 << QByteArray("Bq/ml") << -1 << 5;
+  QTest::newRow("no units") << 1 << 1 << QByteArray() << -1 << 3;
+  QTest::newRow("attenuation map") << 1 << 1 << QByteArray("1/cm") << -1 << 2;
+  QTest::newRow("given, one frame") << 1 << 1 << QByteArray("Bq/ml") << 4 << 4;
+  QTest::newRow("given, two frames") << 2 << 1 << QByteArray("Bq/ml") << 3 << 3;
+  QTest::newRow("given, attenuation map") << 1 << 1 << QByteArray("1/cm") << 3 << 3;
+  QTest::newRow("undefined given") << 1 << 1 << QByteArray("Bq/ml") << 0 << 0;
+}
+
+static int acquisitionTypeOfFile(const QString& name)
+{
+  CECATFile file(name);
+  CECATMainHeader* mh = NULL;
+  if(file.open(QIODevice::ReadOnly) == false || file.readMainHeader(mh) == false || mh == NULL)
+    return -1;
+  QScopedPointer<CECATMainHeader> guard(mh);
+  const CECAT7MainHeader* main = static_cast<const CECAT7MainHeader*>(mh);
+  return main->hasAcquisition_Type() ? static_cast<int>(main->acquisition_Type()) : -2;
+}
+
+void TestMedIOAttributes::ecatAcquisitionTypeOfFile()
+{
+  QFETCH(int, frames);
+  QFETCH(int, gates);
+  QFETCH(QByteArray, units);
+  QFETCH(int, given);
+  QFETCH(int, expected);
+
+  const QString name = m_tmp.filePath(QString("acquisition-%1.v").arg(QString(QTest::currentDataTag()).replace(' ', '_').remove(',')));
+  {
+    CECATFile file(name, CECATMainHeader::ECAT7_Volume16);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    CECAT7MainHeader header(&file, CECATMainHeader::ECAT7_Volume16);
+    header.setNum_Planes(2);
+    header.setPlane_Separation(0.2f);
+    header.setCalibration_Factor(1.0f);
+    header.setData_Units(units.constData());
+    if(given >= 0)
+      header.setAcquisition_Type(static_cast<CECAT7MainHeader::Acquisition_Type>(given));
+    QVERIFY(file.writeMainHeader(header));
+
+    CECAT7SubHeaderImage subHeader(&file);
+    subHeader.setData_Type(CECATSubHeader::SunShort);
+    subHeader.setNum_Dimensions(3);
+    subHeader.setX_Dimension(2);
+    subHeader.setY_Dimension(2);
+    subHeader.setZ_Dimension(2);
+    subHeader.setX_Pixel_Size(0.2f);
+    subHeader.setY_Pixel_Size(0.2f);
+    subHeader.setZ_Pixel_Size(0.2f);
+    subHeader.setScale_Factor(1.0f);
+    subHeader.setFrame_Duration(60000);
+    for(int frame = 1; frame <= frames; frame++) {
+      for(int gate = 1; gate <= gates; gate++) {
+        QVERIFY(file.writeMatrix(QByteArray(16, 0), subHeader, frame, 1, gate));
+
+        // what is in the file after every matrix
+        const bool first = (frame == 1 && gate == 1);
+        const int soFar = given >= 0 ? given : units == "1/cm" ? 2 : gate > 1 || (gates > 1 && frame > 1) ? 5 : first ? 3 : 4;
+        file.flush();
+        QCOMPARE(acquisitionTypeOfFile(name), soFar);
+      }
+    }
+    file.close();
+  }
+  QCOMPARE(acquisitionTypeOfFile(name), expected);
+
+  // ECAT7 -> ECAT7 with the format independent API: the type of the file is kept,
+  // also if only its first frame is written
+  const QString copyName = name + ".copy.v";
+  QScopedPointer<CMedIOData> source(CMedIODataFactory::create(name));
+  QScopedPointer<CMedIOData> target(CMedIODataFactory::createForWriting(copyName, CMedIOData::ECAT));
+  QVERIFY(source.isNull() == false && target.isNull() == false);
+  QVERIFY(source->open(QIODevice::ReadOnly));
+  CMedIOHeader* header = NULL;
+  QVERIFY(source->readMainHeader(header, CMedIOData::ECAT));
+  QScopedPointer<CMedIOHeader> headerGuard(header);
+  QVERIFY(target->open(QIODevice::WriteOnly));
+  QVERIFY(target->writeMainHeader(*header));
+  CMedIOVolume volume;
+  QVERIFY(source->readVolume(volume, 1));
+  QVERIFY(target->writeVolume(volume, 1));
+  target->close();
+  QCOMPARE(acquisitionTypeOfFile(copyName), expected);
+}
+
+// The DICOM series type and the acquisition type
+
+void TestMedIOAttributes::ecatSeriesType_data()
+{
+  QTest::addColumn<QJsonValue>("seriesType");
+  QTest::addColumn<int>("acquisitionType");   // -1: not set by the series type
+  QTest::addColumn<QJsonValue>("read");       // the series type of the header then
+
+  const QJsonValue wholeBody(QJsonArray{"WHOLE BODY", "IMAGE"});
+  QTest::newRow("static") << QJsonValue(QJsonArray{"STATIC", "IMAGE"}) << 3 << QJsonValue(QJsonArray{"STATIC", "IMAGE"});
+  QTest::newRow("dynamic") << QJsonValue(QJsonArray{"DYNAMIC", "IMAGE"}) << 4 << QJsonValue(QJsonArray{"DYNAMIC", "IMAGE"});
+  QTest::newRow("gated") << QJsonValue(QJsonArray{"GATED", "IMAGE"}) << 5 << QJsonValue(QJsonArray{"GATED", "IMAGE"});
+  QTest::newRow("whole body") << wholeBody << 3 << wholeBody;
+  QTest::newRow("reprojection") << QJsonValue(QJsonArray{"WHOLE BODY", "REPROJECTION"}) << 3
+                                << QJsonValue(QJsonArray{"WHOLE BODY", "REPROJECTION"});
+  QTest::newRow("one value") << QJsonValue(QJsonArray{"DYNAMIC"}) << 4 << QJsonValue(QJsonArray{"DYNAMIC"});
+  QTest::newRow("lower case") << QJsonValue(QJsonArray{"whole body", "image"}) << 3 << QJsonValue(QJsonArray{"whole body", "image"});
+  QTest::newRow("unknown") << QJsonValue(QJsonArray{"TOMOGRAPHIC", "IMAGE"}) << -1 << QJsonValue(QJsonArray{"TOMOGRAPHIC", "IMAGE"});
+  QTest::newRow("empty") << QJsonValue(QJsonArray()) << -1 << QJsonValue(QJsonArray());
+}
+
+void TestMedIOAttributes::ecatSeriesType()
+{
+  QFETCH(QJsonValue, seriesType);
+  QFETCH(int, acquisitionType);
+  QFETCH(QJsonValue, read);
+
+  // the series type wins over the image: two frames and gates, an attenuation map
+  CECAT7MainHeader header(NULL, CECATMainHeader::ECAT7_Volume16);
+  header.setNum_Frames(acquisitionType == 4 ? 1 : 2);
+  header.setNum_Gates(acquisitionType == 5 ? 1 : 2);
+  header.setData_Units("1/cm");
+  header.setAttribute("SeriesType", seriesType);
+  QCOMPARE(header.hasAcquisition_Type(), acquisitionType >= 0);
+  QCOMPARE(static_cast<int>(header.acquisition_Type()), acquisitionType >= 0 ? acquisitionType : 2);
+  // (the attribute is kept as given, as long as the type is the one it gives)
+  QCOMPARE(header.attribute("SeriesType"), read);
+
+  if(acquisitionType < 0)
+    return;
+
+  // another type: its series type
+  header.setAcquisition_Type(acquisitionType == 4 ? CECAT7MainHeader::StaticEmission : CECAT7MainHeader::DynamicEmission);
+  QCOMPARE(header.attribute("SeriesType"),
+           QJsonValue(QJsonArray{acquisitionType == 4 ? "STATIC" : "DYNAMIC", "IMAGE"}));
+  header.setAcquisition_Type(CECAT7MainHeader::Transmission);
+  QVERIFY(header.attributes().contains("SeriesType") == false);
+
+  // the native field wins: given with the series type of its type (as the conversions
+  // do, the section first), it is not changed; another series type changes it
+  CECAT7MainHeader file(NULL, CECATMainHeader::ECAT7_Volume16);
+  QVERIFY(file.updateAttributes(QJsonObject{{"ECAT7", QJsonObject{{"Acquisition_Type", acquisitionType}}}}));
+  QVERIFY(file.updateAttributes(QJsonObject{{"SeriesType", file.attribute("SeriesType")}}));
+  QCOMPARE(static_cast<int>(file.acquisition_Type()), acquisitionType);
+
+  // sinograms have no series type
+  CECAT7MainHeader sinogram(NULL, CECATMainHeader::ECAT7_Sinogram3D_16);
+  sinogram.setAcquisition_Type(static_cast<CECAT7MainHeader::Acquisition_Type>(acquisitionType));
+  QVERIFY(sinogram.attributes().contains("SeriesType") == false);
 }
 
 //---------------------------------------------------------------------------------------------

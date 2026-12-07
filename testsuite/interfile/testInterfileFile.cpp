@@ -1029,15 +1029,17 @@ void TestInterfileFile::ecatFields_data()
   QTest::addColumn<double>("distanceScanned");
   QTest::addColumn<int>("calibrationUnits");
   QTest::addColumn<int>("reconType");
+  QTest::addColumn<int>("acquisitionType");
 
-  QTest::newRow("OSEM image") << QString() << QByteArray("Bq/ml") << QByteArray("TOF-PSF-OP-OSEM") << 0.8108 << 1 << 7;
-  QTest::newRow("attenuation map") << QString() << QByteArray("1/cm") << QByteArray("UW-OSEM") << 0.8108 << 0 << 7;
-  QTest::newRow("FORE+FBP") << QString() << QByteArray("Bq/ml") << QByteArray("FORE+FBP") << 0.8108 << 1 << 6;
-  QTest::newRow("no method, no units") << QString() << QByteArray() << QByteArray() << 0.8108 << 0 << 0;
-  QTest::newRow("unknown method") << QString() << QByteArray("Bq/ml") << QByteArray("SYSTEM-DEMO") << 0.8108 << 1 << 0;
+  // (one frame: a static emission image, the attenuation map a transmission image)
+  QTest::newRow("OSEM image") << QString() << QByteArray("Bq/ml") << QByteArray("TOF-PSF-OP-OSEM") << 0.8108 << 1 << 7 << 3;
+  QTest::newRow("attenuation map") << QString() << QByteArray("1/cm") << QByteArray("UW-OSEM") << 0.8108 << 0 << 7 << 2;
+  QTest::newRow("FORE+FBP") << QString() << QByteArray("Bq/ml") << QByteArray("FORE+FBP") << 0.8108 << 1 << 6 << 3;
+  QTest::newRow("no method, no units") << QString() << QByteArray() << QByteArray() << 0.8108 << 0 << 0 << 3;
+  QTest::newRow("unknown method") << QString() << QByteArray("Bq/ml") << QByteArray("SYSTEM-DEMO") << 0.8108 << 1 << 0 << 3;
   const QString dynamic = medioTestDataDir() + "/interfile/pet-bladder-dynamic.siemens/pet-bladder-dynamic.mhdr";
   if(QFileInfo::exists(dynamic))
-    QTest::newRow("pet-bladder-dynamic") << dynamic << QByteArray() << QByteArray() << 159 * 0.164557 << 1 << 7;
+    QTest::newRow("pet-bladder-dynamic") << dynamic << QByteArray() << QByteArray() << 159 * 0.164557 << 1 << 7 << 4;
 }
 
 void TestInterfileFile::ecatFields()
@@ -1048,6 +1050,7 @@ void TestInterfileFile::ecatFields()
   QFETCH(double, distanceScanned);
   QFETCH(int, calibrationUnits);
   QFETCH(int, reconType);
+  QFETCH(int, acquisitionType);
 
   const QString tag = QString(QTest::currentDataTag()).replace(' ', '_').replace(',', "").replace('+', '_');
   if(source.isEmpty())
@@ -1069,6 +1072,7 @@ void TestInterfileFile::ecatFields()
   QVERIFY2(std::fabs(main.value("Distance_Scanned").toDouble() - distanceScanned) < 1e-5,
            qPrintable(QString::number(main.value("Distance_Scanned").toDouble())));
   QCOMPARE(main.value("Calibration_Units").toInt(-1), calibrationUnits);
+  QCOMPARE(main.value("Acquisition_Type").toInt(-1), acquisitionType);
   const QJsonArray frames = attributes.value("Frames").toArray();
   QVERIFY(frames.isEmpty() == false);
   for(int f = 0; f < frames.size(); f++)
@@ -1080,6 +1084,22 @@ void TestInterfileFile::ecatFields()
   QVERIFY(image.isNull() == false);
   QVERIFY(image->readAttributes(sourceAttributes));
   QCOMPARE(attributes.value("Units"), sourceAttributes.value("Units"));
+  if(units == "1/cm" || units == "Bq/ml")
+    QCOMPARE(sourceAttributes.value("Units").toString(), QString(units == "1/cm" ? "1CM" : "BQML"));
+
+  // ... and those of an Interfile image written from the file
+  const QString interfileName = m_tmp.filePath("ecat-" + tag + "-interfile.hv");
+  QVERIFY(convertFile(ecatName, interfileName, CMedIOData::Interfile));
+  QScopedPointer<CMedIOData> interfile(openFile(interfileName));
+  QVERIFY(interfile.isNull() == false);
+  QJsonObject interfileAttributes;
+  QVERIFY(interfile->readAttributes(interfileAttributes));
+  QCOMPARE(interfileAttributes.value("Units"), sourceAttributes.value("Units"));
+  if(units == "1/cm") {
+    QFile written(interfileName);
+    QVERIFY(written.open(QIODevice::ReadOnly));
+    QVERIFY(written.readAll().contains("1/cm"));
+  }
 
   // through a NIfTI file, with CNIFTIConverter: the same fields
   const QString niftiName = m_tmp.filePath("ecat-" + tag + ".nii");
@@ -1094,6 +1114,7 @@ void TestInterfileFile::ecatFields()
   const QJsonObject convertedMain = convertedAttributes.value("ECAT7").toObject();
   QVERIFY(std::fabs(convertedMain.value("Distance_Scanned").toDouble() - distanceScanned) < 1e-5);
   QCOMPARE(convertedMain.value("Calibration_Units").toInt(-1), calibrationUnits);
+  QCOMPARE(convertedMain.value("Acquisition_Type").toInt(-1), acquisitionType);
   const QJsonArray convertedFrames = convertedAttributes.value("Frames").toArray();
   QCOMPARE(convertedFrames.size(), frames.size());
   for(int f = 0; f < convertedFrames.size(); f++)

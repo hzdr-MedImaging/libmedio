@@ -63,6 +63,16 @@ class CECAT7MainHeaderPrivate
   public:
     void updateMagicNumber(void);
 
+    // The acquisition type follows the image (see CECAT7MainHeader::hasAcquisition_Type())
+    // until it is set: the type of the numbers of frames and gates and of the data units
+    bool automaticAcquisitionType;
+    quint16 imageAcquisitionType(int frames, int gates) const;
+    void updateAcquisitionType(void)
+    {
+      if(automaticAcquisitionType)
+        header.Acquisition_Type = imageAcquisitionType(header.Num_Frames, header.Num_Gates);
+    }
+
     // text fields of the header: ECAT7 fills them up to their size without
     // terminating zero, so the getters return a zero terminated copy (one
     // buffer per field: the pointers of all fields stay valid together)
@@ -206,6 +216,7 @@ CECAT7MainHeader& CECAT7MainHeader::operator=(const CECAT7MainHeader& src)
     memcpy(&m_pData->header, 
            &src.m_pData->header, 
            sizeof(struct CECAT7MainHeaderPrivate::HeaderData));
+    m_pData->automaticAcquisitionType = src.m_pData->automaticAcquisitionType;
   }
 
   LEAVE();
@@ -238,7 +249,9 @@ void CECAT7MainHeader::clear()
   setDistance_Scanned(15.52f); // scanner depth [cm]
   setTransaxial_FOV(58.3f); // transaxial FOV of HR+ [cm]
   setAngular_Compression(CECAT7MainHeader::Mash2);
+  // (the type of an image without frames; it follows the image until it is set)
   setAcquisition_Type(CECAT7MainHeader::DynamicEmission);
+  m_pData->automaticAcquisitionType = true;
   setAcquisition_Mode(CECAT7MainHeader::Windowed);
   setCoin_Samp_Mode(CECAT7MainHeader::NetTrues);
   setAxial_Samp_Mode(CECAT7MainHeader::Normal);
@@ -373,6 +386,9 @@ bool CECAT7MainHeader::load(void)
     RETURN(false);
     return false;
   }
+
+  // the acquisition type is the one of the file
+  m_pData->automaticAcquisitionType = false;
 
   // now that we have streamed in all data in one run we
   // have to take care of correct endianness in the non-char
@@ -617,7 +633,10 @@ QTextStream& operator>>(QTextStream& stream, CECAT7MainHeader& mHeader)
       else if(typeString == "STUDY_DESCRIPTION")
         setTextField(mHeader.m_pData->header.Study_Description, sizeof(mHeader.m_pData->header.Study_Description), dataString.toLatin1());
       else if(typeString == "ACQUISITION_TYPE")
+      {
         mHeader.m_pData->header.Acquisition_Type = dataString.toShort(&convertSuccess);
+        mHeader.m_pData->automaticAcquisitionType = false;
+      }
       else if(typeString == "PATIENT_ORIENTATION")
         mHeader.m_pData->header.Patient_Orientation = dataString.toShort(&convertSuccess);
       else if(typeString == "FACILITY_NAME")
@@ -721,6 +740,11 @@ bool CECAT7MainHeader::save(void) const
   m_pData->header.Num_Frames = static_cast<quint16>(ecatFile->frameNumbers().size()); // numFrames() is the highest frame number
   m_pData->header.Num_Gates = ecatFile->numGates();
   m_pData->header.Num_Bed_Pos = ecatFile->numBedPos();
+
+  // The acquisition type of a header that got none is the one of the image in the
+  // file. The main header is written again with every new matrix, so the type follows
+  // the frames also if they are written one by one
+  m_pData->updateAcquisitionType();
   
   // now that we have streamed in all data in one run we
   // have to take care of correct endianness in the non-char
@@ -1665,6 +1689,7 @@ void CECAT7MainHeader::setStudy_Description(const char* descr)
 void CECAT7MainHeader::setAcquisition_Type(const Acquisition_Type type)                
 {
   m_pData->header.Acquisition_Type = type;
+  m_pData->automaticAcquisitionType = false;
 }
 
 void CECAT7MainHeader::setPatient_Orientation(const Patient_Orientation orient)                      
@@ -1685,11 +1710,13 @@ void CECAT7MainHeader::setNum_Planes(const short num)
 void CECAT7MainHeader::setNum_Frames(const short num)                                  
 {
   m_pData->header.Num_Frames = num;
+  m_pData->updateAcquisitionType();
 }
 
 void CECAT7MainHeader::setNum_Gates(const short num)                                  
 {
   m_pData->header.Num_Gates = num;
+  m_pData->updateAcquisitionType();
 }
 
 void CECAT7MainHeader::setNum_Bed_Pos(const short num)                                
@@ -1765,6 +1792,30 @@ void CECAT7MainHeader::setWell_Counter_Corr_Factor(const float fac)
 void CECAT7MainHeader::setData_Units(const char* units)                                
 { 
   setTextField(m_pData->header.Data_Units, sizeof(m_pData->header.Data_Units), units);
+  m_pData->updateAcquisitionType();
+}
+
+bool CECAT7MainHeader::hasAcquisition_Type(void) const
+{
+  return m_pData->automaticAcquisitionType == false;
+}
+
+quint16 CECAT7MainHeaderPrivate::imageAcquisitionType(int frames, int gates) const
+{
+  // linear attenuation coefficients are the result of a transmission measurement
+  // (also the attenuation maps made from a CT), whatever their number of frames
+  char units[sizeof(header.Data_Units) + 1];
+  memcpy(units, header.Data_Units, sizeof(header.Data_Units));
+  units[sizeof(header.Data_Units)] = '\0';
+  const QString u = QString::fromLatin1(units).toLower().remove(' ');
+  if(u == "1/cm" || u == "/cm" || u == "cm-1" || u == "cm^-1" || u == "1cm")
+    return CECAT7MainHeader::Transmission;
+
+  if(gates > 1)
+    return CECAT7MainHeader::GatedEmission;
+  if(frames == 1)
+    return CECAT7MainHeader::StaticEmission;
+  return CECAT7MainHeader::DynamicEmission;
 }
 
 void CECAT7MainHeader::setSepta_State(const Septa_State state)                        

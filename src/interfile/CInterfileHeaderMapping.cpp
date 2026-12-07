@@ -220,6 +220,9 @@ QString units(const QString& units)
     return "BQML";
   if(text == "kbq/ml" || text == "kbq/cc" || text == "kbq/cm3" || text == "kbqcc" || text == "kbqml")
     return "KBQCC";
+  // linear attenuation coefficients (the attenuation maps of the Siemens e7_tools)
+  if(text == "1/cm" || text == "/cm" || text == "cm-1" || text == "cm^-1" || text == "1cm")
+    return "1CM";
 
   return units.trimmed();
 }
@@ -357,7 +360,7 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
                                                                           << "energy window upper level"));
 
   // image
-  if(units == "BQML" || units == "KBQCC")
+  if(units == "BQML" || units == "KBQCC" || units == "1CM")
     json["Units"] = units;
   QString method = lookup(sources, QStringList() << "method of reconstruction");
   const QString iterations = lookup(sources, QStringList() << "number of iterations");
@@ -478,6 +481,8 @@ QList<QPair<QString, QString> > keysOfAttributes(const QJsonObject& attributes)
     keys << qMakePair(QString("units"), QString("Bq/ml"));
   else if(units == "KBQCC")
     keys << qMakePair(QString("units"), QString("kBq/cc"));
+  else if(units == "1CM")
+    keys << qMakePair(QString("units"), QString("1/cm"));
   else if(units.isEmpty() == false)
     keys << qMakePair(QString("units"), units);
   static const Entry methods[] = {

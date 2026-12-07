@@ -109,7 +109,7 @@ bool setPatientAge(MH& h, const QJsonValue& value)
 // DICOM units of the ECAT7 data units
 const struct { const char* ecat; const char* dicom; } units[] = {
   { "Bq/cc", "BQML" }, { "Bq/ml", "BQML" }, { "Bq/mL", "BQML" },
-  { "ECAT counts", "CNTS" }, { "counts", "CNTS" },
+  { "ECAT counts", "CNTS" }, { "counts", "CNTS" }, { "1/cm", "1CM" },
 };
 
 QJsonValue dataUnits(const MH& h)
@@ -125,6 +125,64 @@ QJsonValue dataUnits(const MH& h)
     return QJsonValue(s);
 
   return QJsonValue(QJsonValue::Undefined);
+}
+
+// The DICOM series type (STATIC, DYNAMIC, GATED or WHOLE BODY, then IMAGE or
+// REPROJECTION) of the acquisition type of an image: only of a type that was given
+// (CECAT7MainHeader::hasAcquisition_Type()), not of the one that follows the image
+QJsonValue seriesType(const MH& h)
+{
+  if(h.hasAcquisition_Type() == false)
+    return QJsonValue(QJsonValue::Undefined);
+
+  switch(h.file_Type()) {
+    case CECAT7MainHeader::Image8:
+    case CECAT7MainHeader::Image16:
+    case CECAT7MainHeader::Volume8:
+    case CECAT7MainHeader::Volume16:
+    break;
+    default:
+      return QJsonValue(QJsonValue::Undefined);
+  }
+
+  const char* type = NULL;
+  switch(h.acquisition_Type()) {
+    case CECAT7MainHeader::StaticEmission:  type = "STATIC";  break;
+    case CECAT7MainHeader::DynamicEmission: type = "DYNAMIC"; break;
+    case CECAT7MainHeader::GatedEmission:   type = "GATED";   break;
+    default:
+      return QJsonValue(QJsonValue::Undefined);
+  }
+  return QJsonArray{ QString::fromLatin1(type), QString("IMAGE") };
+}
+
+// The acquisition type of a series type (its first value; also given as one string
+// "WHOLE BODY\IMAGE"). A whole body image is a static one. A header whose native
+// fields are given with it (section "ECAT7") keeps its type, as the series type of
+// its type is not changed then.
+bool setSeriesType(MH& h, const QJsonValue& value)
+{
+  if(value.isNull())
+    return true;
+
+  QString type;
+  if(value.isArray())
+    type = value.toArray().isEmpty() ? QString() : value.toArray().first().toString();
+  else if(value.isString())
+    type = value.toString().section('\\', 0, 0);
+  else
+    return false;
+  type = type.simplified().toUpper().replace('_', ' ');
+
+  if(type == "STATIC" || type == "WHOLE BODY")
+    h.setAcquisition_Type(CECAT7MainHeader::StaticEmission);
+  else if(type == "DYNAMIC")
+    h.setAcquisition_Type(CECAT7MainHeader::DynamicEmission);
+  else if(type == "GATED")
+    h.setAcquisition_Type(CECAT7MainHeader::GatedEmission);
+  else
+    return false;
+  return true;
 }
 
 // true for the units of an activity concentration (DICOM "BQML", "Bq/ml", "kBq/cc", "MBq/ml", ...)
@@ -147,6 +205,8 @@ bool setDataUnits(MH& h, const QJsonValue& value)
     text = "Bq/ml";
   else if(code == "CNTS")
     text = "ECAT counts";
+  else if(code == "1CM")
+    text = "1/cm";
   h.setData_Units(text.constData());
 
   const bool activity = isActivityConcentration(code);
@@ -244,6 +304,7 @@ const Field mainKeys[] = {
             short v = 0; if(fromJson(value.isDouble() ? QJsonValue(qRound(value.toDouble())) : value, v) == false) return false;
             h.setUpr_True_Thres(v); return value.isNull() || value.toDouble() == v;),
   MEDIO_KEY(MH, "Units", dataUnits(h), return setDataUnits(h, value);),
+  MEDIO_DERIVED_KEY(MH, "SeriesType", seriesType(h), return setSeriesType(h, value);),
 };
 
 // native fields (without the fields describing the image data: magic number,
@@ -289,7 +350,11 @@ const Field mainNative[] = {
   MEDIO_NATIVE_TEXT(MH, "Physician_Name", physician_Name, setPhysician_Name),
   MEDIO_NATIVE_TEXT(MH, "Operator_Name", operator_Name, setOperator_Name),
   MEDIO_NATIVE_TEXT(MH, "Study_Description", study_Description, setStudy_Description),
-  MEDIO_NATIVE_ENUM(MH, "Acquisition_Type", acquisition_Type, setAcquisition_Type, CECAT7MainHeader::Acquisition_Type),
+  // (only a type that was given: the one that follows the image is not a value of the header)
+  MEDIO_KEY(MH, "Acquisition_Type",
+            h.hasAcquisition_Type() ? toJson(static_cast<int>(h.acquisition_Type())) : QJsonValue(QJsonValue::Undefined),
+            int v = 0; if(fromJson(value, v) == false) return false;
+            h.setAcquisition_Type(static_cast<CECAT7MainHeader::Acquisition_Type>(v)); return true;),
   MEDIO_NATIVE_ENUM(MH, "Patient_Orientation", patient_Orientation, setPatient_Orientation, CECAT7MainHeader::Patient_Orientation),
   MEDIO_NATIVE_TEXT(MH, "Facility_Name", facility_Name, setFacility_Name),
   MEDIO_NATIVE(MH, "Lwr_Sctr_Thres", lwr_Sctr_Thres, setLwr_Sctr_Thres, short),
