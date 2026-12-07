@@ -592,10 +592,35 @@ void TestMedIOAttributes::ecatBirthDate()
     QCOMPARE(header.attribute("PatientBirthDate").toString(), QString("1926-06-03"));
   }
 
-  // written by libmedio: midnight UTC
-  CECAT7MainHeader written;
-  QVERIFY(written.setAttribute("PatientBirthDate", QString("1926-06-03")));
-  QCOMPARE(static_cast<qint64>(written.patient_Birth_Date()), midnightUTC);
+  // written by libmedio: midnight of the local time, as the times of ECAT7 files are
+  // the local time of the scanner (CTI/Siemens, ROVER). Expected values: the offsets
+  // of the zones from UTC on 1980-06-15 (Europe/Berlin and America/Los_Angeles have
+  // daylight saving time) and their standard time on 1926-06-03 (before 1970 the
+  // daylight saving time is not known on every system). The date read is the same
+  // in every time zone.
+  const qint64 summer1980 = static_cast<qint64>(QDate(1970, 1, 1).daysTo(QDate(1980, 6, 15))) * 86400;
+  const struct { const char* zone; int offset1980; int offset1926; } zones[] = {
+    { "UTC", 0, 0 }, { "Europe/Berlin", 2, 1 }, { "Asia/Tokyo", 9, 9 }, { "America/Los_Angeles", -7, -8 },
+  };
+  for(unsigned i = 0; i < sizeof(zones) / sizeof(zones[0]); i++) {
+    CECAT7MainHeader written;
+    {
+      MedIOTestTimeZone zone(zones[i].zone);
+      QVERIFY(written.setAttribute("PatientBirthDate", QString("1980-06-15")));
+      QCOMPARE(static_cast<qint64>(written.patient_Birth_Date()), summer1980 - zones[i].offset1980 * 3600);
+      QCOMPARE(written.patient_Birth_Date_Qt(), QDate(1980, 6, 15));
+      QCOMPARE(written.attribute("PatientBirthDate").toString(), QString("1980-06-15"));
+    }
+    foreach(const char* reader, QList<const char*>() << "UTC" << "Europe/Berlin" << "Asia/Tokyo" << "America/Los_Angeles") {
+      MedIOTestTimeZone zone(reader);
+      QCOMPARE(written.attribute("PatientBirthDate").toString(), QString("1980-06-15"));
+    }
+
+    MedIOTestTimeZone zone(zones[i].zone);
+    QVERIFY(written.setAttribute("PatientBirthDate", QString("1926-06-03")));
+    QCOMPARE(static_cast<qint64>(written.patient_Birth_Date()), midnightUTC - zones[i].offset1926 * 3600);
+    QCOMPARE(written.attribute("PatientBirthDate").toString(), QString("1926-06-03"));
+  }
 
   // an unchanged date is not written again
   QVERIFY(header.setAttribute("PatientBirthDate", QString("1926-06-03")));

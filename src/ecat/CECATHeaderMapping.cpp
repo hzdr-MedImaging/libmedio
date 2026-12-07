@@ -23,7 +23,8 @@
 //! Units of the ECAT7 main header: patient height in cm, weight in kg, age in
 //! years, isotope half life in s, dosage in Bq (as written by libmedio, e.g.
 //! when converting from Philips, and by ROVER), energy thresholds in keV, scan
-//! and dose start time as Unix time (UTC), birth date as Unix time of midnight.
+//! and dose start time as Unix time (UTC), birth date as Unix time of midnight
+//! of the local time (read: the date of the nearest midnight UTC).
 //! The isotope name gives the code meaning of the RadionuclideCodeSequence.
 
 #include "CMedIOHeaderMapping.h"

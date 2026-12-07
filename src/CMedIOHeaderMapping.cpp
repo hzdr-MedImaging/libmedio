@@ -393,7 +393,16 @@ bool unixTimeOfDate(const QJsonValue& value, qint64& seconds)
   const QDate d = date(value);
   if(d.isValid() == false)
     return false;
-  seconds = static_cast<qint64>(QDate(1970, 1, 1).daysTo(d)) * 86400;
+
+  // midnight of the local time of this machine, as the times of ECAT7 files are
+  // the local time of the scanner (CTI/Siemens, ROVER and
+  // CECAT7MainHeader::setPatient_Birth_Date_Qt() write the birth date this way);
+  // midnight UTC for a day whose local midnight does not exist
+  const QDateTime midnight(d, QTime(0, 0), Qt::LocalTime);
+  if(midnight.isValid() && midnight.date() == d && midnight.time() == QTime(0, 0))
+    seconds = midnight.toMSecsSinceEpoch() / 1000;
+  else
+    seconds = static_cast<qint64>(QDate(1970, 1, 1).daysTo(d)) * 86400;
   return true;
 }
 

@@ -43,9 +43,11 @@
 //!   microPET or the BIDS sidecars of dcm2niix) are taken as local time of
 //!   this machine (the time zone of the TZ environment variable), as they are
 //!   the local time of the scanner
-//! - dates stored as Unix time (ECAT7 birth date) are the date of the nearest
-//!   midnight UTC, so that a birth date written at local midnight of any time
-//!   zone up to 12 hours from UTC gives the same date on every machine
+//! - dates stored as Unix time (ECAT7 birth date) are written as midnight of
+//!   the local time of this machine, like the other times of ECAT7 files
+//!   (CTI/Siemens, ROVER); they are read as the date of the nearest midnight
+//!   UTC, so that a birth date written at local midnight of any time zone up
+//!   to 12 hours from UTC gives the same date on every machine
 
 #ifndef CMEDIOHEADERMAPPING_H
 #define CMEDIOHEADERMAPPING_H
@@ -178,7 +180,7 @@ bool unixTimeOfDateTime(const QJsonValue& value, qint64& seconds);
 //! date of the nearest midnight UTC of a Unix time, Undefined for 0
 QJsonValue dateOfUnixTime(qint64 seconds);
 
-//! Unix time of midnight UTC of a date, 0 for Null
+//! Unix time of midnight of a date in the local time of this machine, 0 for Null
 bool unixTimeOfDate(const QJsonValue& value, qint64& seconds);
 
 //! date of a value (invalid date for Null)
