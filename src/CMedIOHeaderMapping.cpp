@@ -129,10 +129,15 @@ QJsonObject attributes(const CMedIOHeader& header, const QJsonObject& other)
     for(int i=0; i < a->keyCount; i++) {
       const QString key = QString::fromLatin1(a->keys[i].key);
       const QJsonValue value = a->keys[i].get(header);
+      if(a->keys[i].derived && json.contains(key) && json.value(key) != value) {
+        // (also without a value of the field: an attribute that would give the
+        // field another value is not the one of the header any more)
+        if(keptIsCurrent(header, a->keys[i], json.value(key), value))
+          continue;
+        if(value.isUndefined())
+          json.remove(key);
+      }
       if(value.isUndefined())
-        continue;
-      if(a->keys[i].derived && json.contains(key) && json.value(key) != value &&
-         keptIsCurrent(header, a->keys[i], json.value(key), value))
         continue;
       json[key] = value;
     }

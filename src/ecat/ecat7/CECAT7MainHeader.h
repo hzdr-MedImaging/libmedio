@@ -140,6 +140,13 @@ class CECAT7MainHeader : public CECATMainHeader
     const char* operator_Name(void) const;
     const char* study_Description(void) const;
     Acquisition_Type acquisition_Type(void) const;
+    //! Whether the acquisition type was given: read from a file, set with
+    //! setAcquisition_Type() or taken from the header of another format. Until then
+    //! it follows the image: Transmission for linear attenuation coefficients (data
+    //! units 1/cm), GatedEmission for more than one gate, StaticEmission for one frame
+    //! and DynamicEmission otherwise. save() takes the numbers of frames and gates of
+    //! the file, so the type is right also for frames that are written one by one.
+    bool hasAcquisition_Type(void) const;
     Patient_Orientation patient_Orientation(void) const;
     const char* facility_Name(void) const;
     short num_Planes(void) const;

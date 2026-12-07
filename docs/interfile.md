@@ -311,8 +311,9 @@ private.
   `%image slope/intercept` (Siemens). The values are not converted into other
   units, as for the other formats: `units`/`quantification units` Bq/ml (also
   Bq/cc) give the attribute `Units` `BQML`, kBq/cc (also kBq/ml) `KBQCC` (PMOD
-  writes kBq/cc for `pet-dynamic`, as in its NIfTI files); other units are kept
-  as given in the frame header.
+  writes kBq/cc for `pet-dynamic`, as in its NIfTI files), 1/cm (the attenuation
+  maps of the Siemens e7_tools) `1CM`; other units are kept as given in the
+  frame header.
 - Position of the voxels (`CInterfileFrameHeader::affine()`, LPS):
   - Siemens: x and y of the first voxel and the z of every plane from
     `%image info` (see [above](#images-of-siemens-reconstructions)), the axes

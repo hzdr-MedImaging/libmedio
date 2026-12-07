@@ -58,7 +58,8 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
   unless the native field of an ECAT7 source is given (section `ECAT7`):
   - `Calibration_Units` follows `Units`: 1 (calibrated) for an activity
     concentration (`BQML`, `Bq/ml`, `kBq/cc`, ...), 0 for counts, other units
-    (e.g. the `1/cm` of an attenuation map) or no units; 2 (processed) is kept.
+    (e.g. `1CM`, the `1/cm` of an attenuation map) or no units; 2 (processed)
+    is kept.
   - `Recon_Type` of the image sub headers is the type `ReconstructionMethod`
     names with one of its parts (separated by `-`, `_`, `+`, `/`, `,` or
     space, whatever their case): `OSEM`, `MLEM`, `EM`, `ITERATIVE` are 7
@@ -70,6 +71,17 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
     type.
   - `Distance_Scanned` (cm) is the axial length of the image, the number of
     planes times their distance.
+  - `Acquisition_Type` is the type `SeriesType` (DICOM (0054,1000), e.g.
+    `["WHOLE BODY", "IMAGE"]`) gives with its first value: `STATIC` and
+    `WHOLE BODY` are 3 (static emission), `DYNAMIC` 4, `GATED` 5. Without it
+    the type follows the image: 2 (transmission) for linear attenuation
+    coefficients (`Units` `1CM`, the `1/cm` of an attenuation map, also of
+    those made from a CT), 5 for more than one gate, 3 for one frame, 4 for
+    several frames. The main header is written before the frames, so the
+    type of the file changes with the frames written into it. Read from a
+    file, the types 3 to 5 of an image give `SeriesType` (`STATIC`,
+    `DYNAMIC` or `GATED`, then `IMAGE`). `CECAT7MainHeader::hasAcquisition_Type()`
+    says whether a header got a type or follows the image.
 - The other formats store only their own fields. The physical values of
   Philips slices scaled to SUV depend on the dose, times, half life and
   weight of the main header: change them before the frames are written.

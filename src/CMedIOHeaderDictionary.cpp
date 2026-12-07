@@ -94,6 +94,7 @@ const CMedIOHeaderDictionary::Entry entryTable[] = {
   { "EnergyWindowUpperLimit",           0x00540015, "DS", "1",   EnergyWindowRangeSequence, M, NUM, "keV" }, // (0054,0015)
 
   // image
+  { "SeriesType",                       0x00541000, "CS", "2",   0, M, STRS, ""   }, // (0054,1000) e.g. STATIC, IMAGE
   { "Units",                            0x00541001, "CS", "1",   0, M, STR,  ""   }, // (0054,1001) e.g. BQML
   { "DecayCorrection",                  0x00541102, "CS", "1",   0, M, STR,  ""   }, // (0054,1102) NONE, START, ADMIN
   { "DecayCorrectionDateTime",          0x00189701, "DT", "1",   0, M, DTM,  ""   }, // (0018,9701) time the values are decay corrected to

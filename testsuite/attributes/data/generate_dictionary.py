@@ -47,7 +47,7 @@ KEYWORDS = [
     "RadionuclideTotalDose", "RadionuclideHalfLife", "RadionuclidePositronFraction",
     "RadionuclideCodeSequence", "RadiopharmaceuticalCodeSequence",
     "EnergyWindowLowerLimit", "EnergyWindowUpperLimit",
-    "Units", "DecayCorrection", "DecayCorrectionDateTime", "CorrectedImage", "ReconstructionMethod",
+    "SeriesType", "Units", "DecayCorrection", "DecayCorrectionDateTime", "CorrectedImage", "ReconstructionMethod",
     "AttenuationCorrectionMethod", "ScatterCorrectionMethod",
     "ActualFrameDuration", "FrameReferenceTime", "DecayFactor", "DeadTimeFactor",
 ]

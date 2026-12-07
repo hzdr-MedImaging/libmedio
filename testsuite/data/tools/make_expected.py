@@ -120,7 +120,7 @@ def put(attributes, key, value):
 ECAT7_POSITIONS = {0: 'FFP', 1: 'HFP', 2: 'FFS', 3: 'HFS', 4: 'FFDR', 5: 'HFDR', 6: 'FFDL', 7: 'HFDL'}
 
 # ECAT7 data units -> DICOM units
-ECAT7_UNITS = {'bq/cc': 'BQML', 'bq/ml': 'BQML', 'ecat counts': 'CNTS', 'counts': 'CNTS'}
+ECAT7_UNITS = {'bq/cc': 'BQML', 'bq/ml': 'BQML', 'ecat counts': 'CNTS', 'counts': 'CNTS', '1/cm': '1CM'}
 
 
 # names of the elements in the DICOM code meanings of the radionuclides (e.g.
@@ -150,6 +150,11 @@ def radionuclide_code(isotope):
 # (0, filtered back projection, is also the value of a header that does not give the
 # type: no attribute)
 ECAT7_RECON_TYPES = {2: 'RAMP', 3: 'FAVOR', 4: 'SSRB', 5: 'MSRB', 6: 'FORE', 7: 'OSEM'}
+
+# ECAT7 acquisition type of the main header of an image (file types 2, 6, 7 and 10)
+# -> first value of the DICOM series type
+ECAT7_SERIES_TYPES = {3: 'STATIC', 4: 'DYNAMIC', 5: 'GATED'}
+ECAT7_IMAGE_FILE_TYPES = (2, 6, 7, 10)
 
 
 def ecat7_attributes(hdr, subheaders):
@@ -190,6 +195,9 @@ def ecat7_attributes(hdr, subheaders):
     put(m, 'RadionuclideCodeSequence', radionuclide_code(text('isotope_name')))
     put(m, 'EnergyWindowLowerLimit', int(hdr['lwr_true_thres']) if int(hdr['lwr_true_thres']) > 0 else None)
     put(m, 'EnergyWindowUpperLimit', int(hdr['upr_true_thres']) if int(hdr['upr_true_thres']) > 0 else None)
+    series_type = ECAT7_SERIES_TYPES.get(int(hdr['acquisition_type']))
+    put(m, 'SeriesType', [series_type, 'IMAGE']
+        if series_type and int(hdr['file_type']) in ECAT7_IMAGE_FILE_TYPES else None)
     # data units as text or as DICOM code (e.g. "BQML" written by ROVER)
     units = text('data_units')
     put(m, 'Units', ECAT7_UNITS.get(units.lower(), units if re.fullmatch('[A-Z0-9]{1,16}', units) else None))
