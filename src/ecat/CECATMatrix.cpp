@@ -240,6 +240,14 @@ bool writeEcatFrame(CECATFile* file, short frame, const CMedIOFrame& f)
   QScopedPointer<CMedIOHeader> headerGuard(header);
   CECAT7SubHeaderImage* s = static_cast<CECAT7SubHeaderImage*>(header);
 
+  // The reconstruction method is an attribute of the main header (kept in its object,
+  // as the ECAT7 main header has no field for it): it gives the reconstruction type of
+  // the frames that have neither a method nor a native reconstruction type of their own
+  const QJsonValue method = mh->attribute("ReconstructionMethod");
+  if(method.isString() && f.frameAttributes.contains("ReconstructionMethod") == false &&
+     f.frameAttributes.value("ECAT7").toObject().contains("Recon_Type") == false)
+    s->updateAttributes(QJsonObject{{"ReconstructionMethod", method}});
+
   // scale factor without the calibration factor of the file, position relative to its bed position
   s->setScale_Factor(s->scale_Factor() / calibration);
   s->setZ_Offset((f.volume.affine(2, 3) - bedPosition) / 10.0);

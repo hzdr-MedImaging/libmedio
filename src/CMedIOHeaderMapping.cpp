@@ -100,23 +100,16 @@ bool isArrayOfObjects(const QJsonValue& value)
   return true;
 }
 
-// true if a format stores a part of an object (e.g. ECAT7 the code meaning of
-// a RadionuclideCodeSequence as isotope name): all members of the stored
-// object are members of the complete one, with the same values
-bool isPartOf(const QJsonValue& stored, const QJsonValue& complete)
+// The value of a derived field (see Field::derived) for which the header object
+// keeps the attribute as given: true if the kept attribute is still the one of the
+// header, i.e. it gives the value the field has (or none: the format has no value
+// for it, as for an unknown reconstruction method).
+bool keptIsCurrent(const CMedIOHeader& header, const Field& field, const QJsonValue& kept, const QJsonValue& stored)
 {
-  if(stored.isObject() == false || complete.isObject() == false)
+  QScopedPointer<CMedIOHeader> copy(header.clone());
+  if(copy.isNull())
     return false;
-
-  const QJsonObject part = stored.toObject();
-  const QJsonObject all = complete.toObject();
-  if(part.isEmpty() || part.size() >= all.size())
-    return false;
-  for(QJsonObject::const_iterator it = part.begin(); it != part.end(); ++it) {
-    if(all.value(it.key()) != it.value())
-      return false;
-  }
-  return true;
+  return field.set(*copy, kept) == false || field.get(*copy) == stored;
 }
 
 } // namespace
@@ -132,12 +125,16 @@ QJsonObject attributes(const CMedIOHeader& header, const QJsonObject& other)
   if(a != NULL) {
     // the keys stored by the format: the values of its fields replace
     // values kept for keys the format could not store before (but not the
-    // complete object of which the format stores a part)
+    // attribute of which the format stores a derived value)
     for(int i=0; i < a->keyCount; i++) {
       const QString key = QString::fromLatin1(a->keys[i].key);
       const QJsonValue value = a->keys[i].get(header);
-      if(value.isUndefined() == false && isPartOf(value, json.value(key)) == false)
-        json[key] = value;
+      if(value.isUndefined())
+        continue;
+      if(a->keys[i].derived && json.contains(key) && json.value(key) != value &&
+         keptIsCurrent(header, a->keys[i], json.value(key), value))
+        continue;
+      json[key] = value;
     }
 
     QJsonObject native;
@@ -237,8 +234,8 @@ bool update(CMedIOHeader& header, QJsonObject& other, const QJsonObject& changes
         // the format cannot store the value: keep it in the header object
         field->set(header, QJsonValue(QJsonValue::Null));
         other[key] = value;
-      } else if(isPartOf(field->get(header), value)) {
-        // the format stores a part of the object: keep the complete one
+      } else if(field->derived && value.isNull() == false && field->get(header) != value) {
+        // the format stores a derived value: keep the attribute as given
         other[key] = value;
       }
     } else if(value.isNull()) {

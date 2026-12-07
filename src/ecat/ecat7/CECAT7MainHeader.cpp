@@ -1137,6 +1137,9 @@ bool CECAT7MainHeader::convertFrom(const CMedIOHeader* mainHeader, const CMedIOH
 
       // Conversion from mm (NIFTI) to cm (ECAT7)
       setPlane_Separation(geometry.pixelSize[2] / 10.0);
+      // the total distance scanned (cm): the axial length of the image (a native
+      // field Distance_Scanned is set with the attributes below)
+      setDistance_Scanned(static_cast<float>(geometry.dims[2] * geometry.pixelSize[2] / 10.0));
       setInit_Bed_Position(geometry.bedPosition / 10.0);
 
       // the attributes of the NIfTI header (metadata header extensions, e.g.

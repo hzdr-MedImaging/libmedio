@@ -28,6 +28,7 @@
 #include <CMedIOHeader.h>
 #include <CECAT7SubHeaderNorm.h>
 #include <CECATFile.h>
+#include <CMedIODataFactory.h>
 #include <CECAT7MainHeader.h>
 #include <CECAT7SubHeaderImage.h>
 #include <CMedIOVolume.h>
@@ -124,6 +125,12 @@ class TestMedIOAttributes : public QObject
     void ecatRadionuclide_data();
     void ecatRadionuclide();
     void ecatRadionuclideCode();
+    void ecatCalibrationUnits_data();
+    void ecatCalibrationUnits();
+    void ecatReconstructionMethod_data();
+    void ecatReconstructionMethod();
+    void ecatReconstructionType();
+    void ecatNativeFieldsKept();
 
     void philipsAttributes_data();
     void philipsAttributes();
@@ -744,6 +751,250 @@ void TestMedIOAttributes::ecatRadionuclideCode()
   QCOMPARE(QString(header.isotope_Name()), QString("FDG"));
   QVERIFY(header.setAttribute("RadionuclideCodeSequence", QJsonValue(QJsonValue::Null)));
   QCOMPARE(QString(header.isotope_Name()), QString("FDG"));
+}
+
+//---------------------------------------------------------------------------------------------
+// ECAT7 Calibration_Units (0 uncalibrated, 1 calibrated, 2 processed) follows the
+// attribute Units: an activity concentration is calibrated, counts, other units or no
+// units are not.
+
+void TestMedIOAttributes::ecatCalibrationUnits_data()
+{
+  QTest::addColumn<QString>("units");   // empty: removed
+  QTest::addColumn<int>("before");
+  QTest::addColumn<int>("after");
+
+  QTest::newRow("BQML")              << "BQML"    << 0 << 1;
+  QTest::newRow("Bq/ml")             << "Bq/ml"   << 0 << 1;
+  QTest::newRow("Bq/cc")             << "Bq/cc"   << 0 << 1;
+  QTest::newRow("kBq/ml")            << "kBq/ml"  << 0 << 1;
+  QTest::newRow("KBQCC")             << "KBQCC"   << 0 << 1;
+  QTest::newRow("MBq/ml")            << "MBq/ml"  << 0 << 1;
+  QTest::newRow("CNTS")              << "CNTS"    << 0 << 0;
+  QTest::newRow("counts")            << "counts"  << 0 << 0;
+  QTest::newRow("1/cm")              << "1/cm"    << 0 << 0;   // attenuation map
+  QTest::newRow("Bq")                << "Bq"      << 0 << 0;   // an activity, no concentration
+  QTest::newRow("calibrated, CNTS")  << "CNTS"    << 1 << 0;
+  QTest::newRow("calibrated, 1/cm")  << "1/cm"    << 1 << 0;
+  QTest::newRow("calibrated, none")  << ""        << 1 << 0;
+  QTest::newRow("calibrated, kBq")   << "KBQCC"   << 1 << 1;
+  QTest::newRow("processed, BQML")   << "BQML"    << 2 << 2;
+  QTest::newRow("processed, CNTS")   << "CNTS"    << 2 << 2;
+}
+
+void TestMedIOAttributes::ecatCalibrationUnits()
+{
+  QFETCH(QString, units);
+  QFETCH(int, before);
+  QFETCH(int, after);
+
+  CECAT7MainHeader header(NULL, CECATMainHeader::ECAT7_Volume16);
+  QCOMPARE(header.calibration_Units(), CECAT7MainHeader::Uncalibrated);
+  if(before == 1) {
+    QVERIFY(header.setAttribute("Units", QString("BQML")));
+    QCOMPARE(header.calibration_Units(), CECAT7MainHeader::Calibrated);
+  } else if(before == 2) {
+    header.setCalibration_Units(CECAT7MainHeader::CalibrationUnits_Processed);
+  }
+
+  QVERIFY(header.setAttribute("Units", units.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(units)));
+  QCOMPARE(static_cast<int>(header.calibration_Units()), after);
+
+  // given with the native fields of a file (as the conversions do, the section first):
+  // the Calibration_Units of the file are kept, as its units are not changed
+  CECAT7MainHeader file(NULL, CECATMainHeader::ECAT7_Volume16);
+  QVERIFY(file.updateAttributes(QJsonObject{{"ECAT7", QJsonObject{{"Data_Units", "Bq/ml"}, {"Calibration_Units", 0}}}}));
+  QVERIFY(file.updateAttributes(QJsonObject{{"Units", "BQML"}}));
+  QCOMPARE(file.calibration_Units(), CECAT7MainHeader::Uncalibrated);
+  QCOMPARE(file.attribute("Units").toString(), QString("BQML"));
+}
+
+//---------------------------------------------------------------------------------------------
+// ECAT7 Recon_Type of the image sub header and the attribute ReconstructionMethod (DICOM
+// (0054,1103), e.g. "TOF-PSF-OP-OSEM 2i 5s" of Siemens): the type the parts of the method
+// name; a method that names none does not change the type. The header object keeps the
+// method as given.
+
+void TestMedIOAttributes::ecatReconstructionMethod_data()
+{
+  QTest::addColumn<QString>("method");
+  QTest::addColumn<int>("type");   // -1: not changed
+
+  QTest::newRow("Siemens DICOM")     << "TOF-PSF-OP-OSEM 2i 5s"   << 7;
+  QTest::newRow("Siemens Interfile") << "TOF-PSF-OP-OSEM"         << 7;
+  QTest::newRow("UW-OSEM")           << "UW-OSEM"                 << 7;
+  QTest::newRow("lower case")        << "op_osem"                 << 7;
+  QTest::newRow("MLEM")              << "MLEM 40i"                << 7;
+  QTest::newRow("EM")                << "3D EM"                   << 7;
+  QTest::newRow("iterative")         << "Iterative"               << 7;
+  QTest::newRow("FORE and OSEM")     << "FORE+OSEM"               << 7;
+  QTest::newRow("FBP")               << "FBP"                     << 0;
+  QTest::newRow("filtered")          << "Filtered Backprojection" << 0;
+  QTest::newRow("backprojection")    << "3D-Backprojection"       << 0;
+  QTest::newRow("FORE and FBP")      << "FORE/FBP"                << 6;
+  QTest::newRow("SSRB")              << "ssrb fbp"                << 4;
+  QTest::newRow("MSRB")              << "MSRB"                    << 5;
+  QTest::newRow("FAVOR")             << "FAVOR"                   << 3;
+  QTest::newRow("RAMP")              << "3D_RAMP"                 << 2;
+  // parts of words name nothing
+  QTest::newRow("SYSTEM")            << "SYSTEM"                  << -1;
+  QTest::newRow("DEMO")              << "DEMO-RECON"              << -1;
+  QTest::newRow("BEFORE")            << "BEFORE"                  << -1;
+  QTest::newRow("OSEM3D")            << "OSEM3D"                  << -1;
+  QTest::newRow("other")             << "MAP-TR"                  << -1;
+}
+
+void TestMedIOAttributes::ecatReconstructionMethod()
+{
+  QFETCH(QString, method);
+  QFETCH(int, type);
+
+  // from the default (0) and from another type
+  foreach(CECAT7SubHeaderImage::Recon_Type before, QList<CECAT7SubHeaderImage::Recon_Type>()
+                                                       << CECAT7SubHeaderImage::FilteredBackProjection
+                                                       << CECAT7SubHeaderImage::FourierCPURecon) {
+    CECAT7SubHeaderImage header;
+    header.setRecon_Type(before);
+    QVERIFY(header.setAttribute("ReconstructionMethod", method));
+    QCOMPARE(static_cast<int>(header.recon_Type()), type < 0 ? static_cast<int>(before) : type);
+
+    // the method as given, also in a copy and when the attributes are given back
+    QCOMPARE(header.attribute("ReconstructionMethod").toString(), method);
+    QScopedPointer<CMedIOHeader> copy(header.clone());
+    QCOMPARE(copy->attribute("ReconstructionMethod").toString(), method);
+    QVERIFY(header.updateAttributes(header.attributes()));
+    QCOMPARE(header.attribute("ReconstructionMethod").toString(), method);
+    QCOMPARE(static_cast<int>(header.recon_Type()), type < 0 ? static_cast<int>(before) : type);
+
+    // removed: the type stays, the method is the one of the type
+    QVERIFY(header.setAttribute("ReconstructionMethod", QJsonValue(QJsonValue::Null)));
+    QCOMPARE(static_cast<int>(header.recon_Type()), type < 0 ? static_cast<int>(before) : type);
+    CECAT7SubHeaderImage sameType;
+    sameType.setRecon_Type(header.recon_Type());
+    QCOMPARE(header.attribute("ReconstructionMethod"), sameType.attribute("ReconstructionMethod"));
+  }
+}
+
+// the method of a reconstruction type, if nothing else is known: 0 (filtered back
+// projection) is the value of every header that does not give the type, also of files
+// of iterative reconstructions (ecat/pet-dynamic.v: TOF-PSF-OP-OSEM in its DICOM series),
+// and gives no attribute
+void TestMedIOAttributes::ecatReconstructionType()
+{
+  const struct { CECAT7SubHeaderImage::Recon_Type type; const char* method; } types[] = {
+    { CECAT7SubHeaderImage::FilteredBackProjection, "" }, { CECAT7SubHeaderImage::ForwardProjection3D, "" },
+    { CECAT7SubHeaderImage::Ramp3D, "RAMP" },              { CECAT7SubHeaderImage::Favor3D, "FAVOR" },
+    { CECAT7SubHeaderImage::SSRB, "SSRB" },                { CECAT7SubHeaderImage::MultiSliceRebinning, "MSRB" },
+    { CECAT7SubHeaderImage::FORE, "FORE" },                { CECAT7SubHeaderImage::BasicOsem, "OSEM" },
+    { CECAT7SubHeaderImage::CPUReconBase, "" },            { CECAT7SubHeaderImage::IterativeCPURecon, "" },
+  };
+  for(unsigned i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    CECAT7SubHeaderImage header;
+    header.setRecon_Type(types[i].type);
+    const QString method = QString::fromLatin1(types[i].method);
+    QCOMPARE(header.attributes().contains("ReconstructionMethod"), method.isEmpty() == false);
+    QCOMPARE(header.attribute("ReconstructionMethod").toString(), method);
+
+    // the method of the type gives the type
+    if(method.isEmpty() == false) {
+      CECAT7SubHeaderImage other;
+      QVERIFY(other.setAttribute("ReconstructionMethod", method));
+      QCOMPARE(other.recon_Type(), types[i].type);
+    }
+  }
+
+  // a more precise method is kept until the type of the header is another one
+  CECAT7SubHeaderImage header;
+  QVERIFY(header.setAttribute("ReconstructionMethod", QString("TOF-PSF-OP-OSEM 2i 5s")));
+  QCOMPARE(header.recon_Type(), CECAT7SubHeaderImage::BasicOsem);
+  QCOMPARE(header.attribute("ReconstructionMethod").toString(), QString("TOF-PSF-OP-OSEM 2i 5s"));
+  header.setRecon_Type(CECAT7SubHeaderImage::FORE);
+  QCOMPARE(header.attribute("ReconstructionMethod").toString(), QString("FORE"));
+
+  // the native field wins: given with the attribute of its type (as the conversions
+  // do, the section first), the type is not changed
+  CECAT7SubHeaderImage file;
+  QVERIFY(file.updateAttributes(QJsonObject{{"ECAT7", QJsonObject{{"Recon_Type", 6}}}}));
+  QVERIFY(file.updateAttributes(QJsonObject{{"ReconstructionMethod", "FORE"}}));
+  QCOMPARE(file.recon_Type(), CECAT7SubHeaderImage::FORE);
+}
+
+//---------------------------------------------------------------------------------------------
+// ECAT7 -> ECAT7 with the format independent API (main header, volumes): the native
+// fields are kept, also values the attributes would not give (a distance scanned that
+// is not the length of the image, "processed" values, uncalibrated values in Bq/ml, a
+// reconstruction type without a name)
+
+void TestMedIOAttributes::ecatNativeFieldsKept()
+{
+  for(int variant = 0; variant < 2; variant++) {
+    const QString sourceName = m_tmp.filePath(QString("native-%1.v").arg(variant));
+    const QString targetName = m_tmp.filePath(QString("native-%1-copy.v").arg(variant));
+    const float distance = variant == 0 ? 15.52f : 123.4f;
+    const CECAT7MainHeader::Calibration_Units calibration = variant == 0 ? CECAT7MainHeader::Uncalibrated
+                                                                       : CECAT7MainHeader::CalibrationUnits_Processed;
+    const CECAT7SubHeaderImage::Recon_Type recon = variant == 0 ? CECAT7SubHeaderImage::FilteredBackProjection
+                                                                : CECAT7SubHeaderImage::FourierCPURecon;
+    {
+      CECATFile file(sourceName, CECATMainHeader::ECAT7_Volume16);
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      CECAT7MainHeader header(&file, CECATMainHeader::ECAT7_Volume16);
+      header.setNum_Frames(1);
+      header.setNum_Planes(2);
+      header.setPlane_Separation(0.2f);
+      header.setCalibration_Factor(1.0f);
+      header.setData_Units("Bq/ml");
+      header.setDistance_Scanned(distance);
+      header.setCalibration_Units(calibration);
+      QVERIFY(file.writeMainHeader(header));
+
+      CECAT7SubHeaderImage subHeader(&file);
+      subHeader.setData_Type(CECATSubHeader::SunShort);
+      subHeader.setNum_Dimensions(3);
+      subHeader.setX_Dimension(2);
+      subHeader.setY_Dimension(2);
+      subHeader.setZ_Dimension(2);
+      subHeader.setX_Pixel_Size(0.2f);
+      subHeader.setY_Pixel_Size(0.2f);
+      subHeader.setZ_Pixel_Size(0.2f);
+      subHeader.setScale_Factor(1.0f);
+      subHeader.setFrame_Duration(60000);
+      subHeader.setRecon_Type(recon);
+      QVERIFY(file.writeMatrix(QByteArray(16, 0), subHeader, 1));
+      file.close();
+    }
+
+    QScopedPointer<CMedIOData> source(CMedIODataFactory::create(sourceName));
+    QScopedPointer<CMedIOData> target(CMedIODataFactory::createForWriting(targetName, CMedIOData::ECAT));
+    QVERIFY(source.isNull() == false && target.isNull() == false);
+    QVERIFY(source->open(QIODevice::ReadOnly));
+    CMedIOHeader* header = NULL;
+    QVERIFY(source->readMainHeader(header, CMedIOData::ECAT));
+    QScopedPointer<CMedIOHeader> headerGuard(header);
+    QVERIFY(target->open(QIODevice::WriteOnly));
+    QVERIFY(target->writeMainHeader(*header));
+    CMedIOVolume volume;
+    QVERIFY(source->readVolume(volume, 1));
+    QVERIFY(target->writeVolume(volume, 1));
+    target->close();
+
+    CECATFile written(targetName);
+    QVERIFY(written.open(QIODevice::ReadOnly));
+    CECATMainHeader* mh = NULL;
+    QVERIFY(written.readMainHeader(mh));
+    QScopedPointer<CECATMainHeader> mhGuard(mh);
+    const CECAT7MainHeader* main = static_cast<const CECAT7MainHeader*>(mh);
+    QCOMPARE(main->distance_Scanned(), distance);
+    QCOMPARE(main->calibration_Units(), calibration);
+    QCOMPARE(QString(main->data_Units()), QString("Bq/ml"));
+
+    QByteArray* data = NULL;
+    CECATSubHeader* sh = NULL;
+    QVERIFY(written.readMatrix(data, sh, 1));
+    QScopedPointer<QByteArray> dataGuard(data);
+    QScopedPointer<CECATSubHeader> shGuard(sh);
+    QCOMPARE(static_cast<const CECAT7SubHeaderImage*>(sh)->recon_Type(), recon);
+  }
 }
 
 //---------------------------------------------------------------------------------------------

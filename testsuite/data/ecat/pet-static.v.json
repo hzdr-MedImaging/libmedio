@@ -65,7 +65,8 @@
     "frames": [
       {
         "ActualFrameDuration": 1800000,
-        "DecayFactor": 1.0528
+        "DecayFactor": 1.0528,
+        "ReconstructionMethod": "OSEM"
       }
     ]
   }
