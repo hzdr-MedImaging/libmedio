@@ -57,6 +57,9 @@
       "RadionuclideTotalDose": 60780000.0,
       "RadionuclideHalfLife": 12020.4,
       "RadionuclidePositronFraction": 1.0,
+      "RadionuclideCodeSequence": {
+        "CodeMeaning": "^61^Copper"
+      },
       "Units": "BQML"
     },
     "frames": [

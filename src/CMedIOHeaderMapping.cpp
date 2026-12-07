@@ -100,6 +100,25 @@ bool isArrayOfObjects(const QJsonValue& value)
   return true;
 }
 
+// true if a format stores a part of an object (e.g. ECAT7 the code meaning of
+// a RadionuclideCodeSequence as isotope name): all members of the stored
+// object are members of the complete one, with the same values
+bool isPartOf(const QJsonValue& stored, const QJsonValue& complete)
+{
+  if(stored.isObject() == false || complete.isObject() == false)
+    return false;
+
+  const QJsonObject part = stored.toObject();
+  const QJsonObject all = complete.toObject();
+  if(part.isEmpty() || part.size() >= all.size())
+    return false;
+  for(QJsonObject::const_iterator it = part.begin(); it != part.end(); ++it) {
+    if(all.value(it.key()) != it.value())
+      return false;
+  }
+  return true;
+}
+
 } // namespace
 
 //=============================================================================================
@@ -112,11 +131,13 @@ QJsonObject attributes(const CMedIOHeader& header, const QJsonObject& other)
   const Adapter* a = adapter(header);
   if(a != NULL) {
     // the keys stored by the format: the values of its fields replace
-    // values kept for keys the format could not store before
+    // values kept for keys the format could not store before (but not the
+    // complete object of which the format stores a part)
     for(int i=0; i < a->keyCount; i++) {
+      const QString key = QString::fromLatin1(a->keys[i].key);
       const QJsonValue value = a->keys[i].get(header);
-      if(value.isUndefined() == false)
-        json[QString::fromLatin1(a->keys[i].key)] = value;
+      if(value.isUndefined() == false && isPartOf(value, json.value(key)) == false)
+        json[key] = value;
     }
 
     QJsonObject native;
@@ -215,6 +236,9 @@ bool update(CMedIOHeader& header, QJsonObject& other, const QJsonObject& changes
       if(field->set(header, value) == false) {
         // the format cannot store the value: keep it in the header object
         field->set(header, QJsonValue(QJsonValue::Null));
+        other[key] = value;
+      } else if(isPartOf(field->get(header), value)) {
+        // the format stores a part of the object: keep the complete one
         other[key] = value;
       }
     } else if(value.isNull()) {
@@ -401,6 +425,105 @@ QJsonValue code(const QString& value, const QString& scheme, const QString& vers
   if(version.trimmed().isEmpty() == false) item["CodingSchemeVersion"] = version.trimmed();
   if(meaning.trimmed().isEmpty() == false) item["CodeMeaning"] = meaning.trimmed();
   return item.isEmpty() ? QJsonValue(QJsonValue::Undefined) : QJsonValue(item);
+}
+
+//=============================================================================================
+// radionuclides
+
+namespace {
+
+// names (as in the DICOM code meanings, e.g. "^18^Fluorine") and chemical
+// symbols of the elements up to americium
+const struct { const char* name; const char* symbol; } elements[] = {
+  { "Hydrogen", "H" },      { "Helium", "He" },       { "Lithium", "Li" },      { "Beryllium", "Be" },
+  { "Boron", "B" },         { "Carbon", "C" },        { "Nitrogen", "N" },      { "Oxygen", "O" },
+  { "Fluorine", "F" },      { "Neon", "Ne" },         { "Sodium", "Na" },       { "Magnesium", "Mg" },
+  { "Aluminum", "Al" },     { "Silicon", "Si" },      { "Phosphorus", "P" },    { "Sulfur", "S" },
+  { "Chlorine", "Cl" },     { "Argon", "Ar" },        { "Potassium", "K" },     { "Calcium", "Ca" },
+  { "Scandium", "Sc" },     { "Titanium", "Ti" },     { "Vanadium", "V" },      { "Chromium", "Cr" },
+  { "Manganese", "Mn" },    { "Iron", "Fe" },         { "Cobalt", "Co" },       { "Nickel", "Ni" },
+  { "Copper", "Cu" },       { "Zinc", "Zn" },         { "Gallium", "Ga" },      { "Germanium", "Ge" },
+  { "Arsenic", "As" },      { "Selenium", "Se" },     { "Bromine", "Br" },      { "Krypton", "Kr" },
+  { "Rubidium", "Rb" },     { "Strontium", "Sr" },    { "Yttrium", "Y" },       { "Zirconium", "Zr" },
+  { "Niobium", "Nb" },      { "Molybdenum", "Mo" },   { "Technetium", "Tc" },   { "Ruthenium", "Ru" },
+  { "Rhodium", "Rh" },      { "Palladium", "Pd" },    { "Silver", "Ag" },       { "Cadmium", "Cd" },
+  { "Indium", "In" },       { "Tin", "Sn" },          { "Antimony", "Sb" },     { "Tellurium", "Te" },
+  { "Iodine", "I" },        { "Xenon", "Xe" },        { "Cesium", "Cs" },       { "Barium", "Ba" },
+  { "Lanthanum", "La" },    { "Cerium", "Ce" },       { "Praseodymium", "Pr" }, { "Neodymium", "Nd" },
+  { "Promethium", "Pm" },   { "Samarium", "Sm" },     { "Europium", "Eu" },     { "Gadolinium", "Gd" },
+  { "Terbium", "Tb" },      { "Dysprosium", "Dy" },   { "Holmium", "Ho" },      { "Erbium", "Er" },
+  { "Thulium", "Tm" },      { "Ytterbium", "Yb" },    { "Lutetium", "Lu" },     { "Hafnium", "Hf" },
+  { "Tantalum", "Ta" },     { "Tungsten", "W" },      { "Rhenium", "Re" },      { "Osmium", "Os" },
+  { "Iridium", "Ir" },      { "Platinum", "Pt" },     { "Gold", "Au" },         { "Mercury", "Hg" },
+  { "Thallium", "Tl" },     { "Lead", "Pb" },         { "Bismuth", "Bi" },      { "Polonium", "Po" },
+  { "Astatine", "At" },     { "Radon", "Rn" },        { "Francium", "Fr" },     { "Radium", "Ra" },
+  { "Actinium", "Ac" },     { "Thorium", "Th" },      { "Protactinium", "Pa" }, { "Uranium", "U" },
+  { "Neptunium", "Np" },    { "Plutonium", "Pu" },    { "Americium", "Am" },
+};
+
+} // namespace
+
+QString bidsRadionuclide(const QString& name)
+{
+  const QString s = QString(name).remove(QChar('^')).trimmed();
+  QRegExp symbolFirst("^([A-Za-z]+)[\\s_-]*(\\d{1,3})(m?)$");
+  QRegExp massFirst("^(\\d{1,3})(m?)[\\s_-]*([A-Za-z]+)$");
+
+  QString element, mass, metastable;
+  if(symbolFirst.exactMatch(s)) {
+    element = symbolFirst.cap(1);
+    mass = symbolFirst.cap(2);
+    metastable = symbolFirst.cap(3);
+  } else if(massFirst.exactMatch(s)) {
+    mass = massFirst.cap(1);
+    metastable = massFirst.cap(2);
+    element = massFirst.cap(3);
+  } else {
+    return QString();
+  }
+
+  QString symbol;
+  if(element.size() <= 2) {
+    symbol = element.left(1).toUpper() + element.mid(1).toLower();
+  } else {
+    for(unsigned i=0; i < sizeof(elements) / sizeof(elements[0]); i++) {
+      if(element.compare(QLatin1String(elements[i].name), Qt::CaseInsensitive) == 0)
+        symbol = QString::fromLatin1(elements[i].symbol);
+    }
+  }
+  if(symbol.isEmpty())
+    return QString();
+
+  return symbol + QString::number(mass.toInt()) + metastable;
+}
+
+void radionuclideNames(const QString& nuclide, QString& isotope, QString& meaning)
+{
+  isotope.clear();
+  meaning.clear();
+  QRegExp parts("^([A-Z][a-z]?)(\\d{1,3})(m?)$");
+  if(parts.exactMatch(nuclide) == false)
+    return;
+
+  isotope = parts.cap(1) + "-" + parts.cap(2) + parts.cap(3);
+  for(unsigned i=0; i < sizeof(elements) / sizeof(elements[0]); i++) {
+    if(parts.cap(1) == QLatin1String(elements[i].symbol))
+      meaning = "^" + parts.cap(2) + parts.cap(3) + "^" + QString::fromLatin1(elements[i].name);
+  }
+}
+
+QJsonValue radionuclideCode(const QString& name)
+{
+  QString isotope, meaning;
+  radionuclideNames(bidsRadionuclide(name), isotope, meaning);
+  return code(QString(), QString(), QString(), meaning);
+}
+
+QString isotopeOfRadionuclideCode(const QJsonValue& code)
+{
+  QString isotope, meaning;
+  radionuclideNames(bidsRadionuclide(code.toObject().value("CodeMeaning").toString()), isotope, meaning);
+  return meaning.isEmpty() ? QString() : isotope;
 }
 
 } // namespace MedIOHeaderMapping

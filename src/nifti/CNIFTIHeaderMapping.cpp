@@ -83,52 +83,6 @@ const char* const bidsKeys[] = { "TracerName", "InjectedRadioactivity", "Injecte
                                  "DecayCorrectionFactor", "TracerRadionuclide", "TimeZero", "ScanStart",
                                  "InjectionStart", "ImageDecayCorrectionTime" };
 
-// chemical symbols of the radionuclides used in PET and SPECT, for names like "^18^Fluorine"
-const struct { const char* name; const char* symbol; } elements[] = {
-  { "Arsenic", "As" }, { "Bromine", "Br" }, { "Carbon", "C" }, { "Cobalt", "Co" }, { "Copper", "Cu" },
-  { "Fluorine", "F" }, { "Gallium", "Ga" }, { "Indium", "In" }, { "Iodine", "I" }, { "Lanthanum", "La" },
-  { "Lutetium", "Lu" },
-  { "Manganese", "Mn" }, { "Nitrogen", "N" }, { "Oxygen", "O" }, { "Rubidium", "Rb" },
-  { "Scandium", "Sc" }, { "Technetium", "Tc" }, { "Terbium", "Tb" }, { "Thallium", "Tl" },
-  { "Titanium", "Ti" }, { "Yttrium", "Y" }, { "Zirconium", "Zr" },
-};
-
-// BIDS radionuclide ("F18", "Cu64", "Tc99m") of a name like "F-18", "18F",
-// "Cu-64", "^18^Fluorine" or "Fluorine-18", empty if unknown
-QString bidsRadionuclide(const QString& name)
-{
-  const QString s = QString(name).remove(QChar('^')).trimmed();
-  QRegExp symbolFirst("^([A-Za-z]+)[\\s_-]*(\\d{1,3})(m?)$");
-  QRegExp massFirst("^(\\d{1,3})(m?)[\\s_-]*([A-Za-z]+)$");
-
-  QString element, mass, metastable;
-  if(symbolFirst.exactMatch(s)) {
-    element = symbolFirst.cap(1);
-    mass = symbolFirst.cap(2);
-    metastable = symbolFirst.cap(3);
-  } else if(massFirst.exactMatch(s)) {
-    mass = massFirst.cap(1);
-    metastable = massFirst.cap(2);
-    element = massFirst.cap(3);
-  } else {
-    return QString();
-  }
-
-  QString symbol;
-  if(element.size() <= 2) {
-    symbol = element.left(1).toUpper() + element.mid(1).toLower();
-  } else {
-    for(unsigned i=0; i < sizeof(elements) / sizeof(elements[0]); i++) {
-      if(element.compare(QLatin1String(elements[i].name), Qt::CaseInsensitive) == 0)
-        symbol = QString::fromLatin1(elements[i].symbol);
-    }
-  }
-  if(symbol.isEmpty())
-    return QString();
-
-  return symbol + QString::number(mass.toInt()) + metastable;
-}
-
 // half-lives (s) of PET radionuclides, to recognize the radionuclide of
 // metadata that has only the half-life (e.g. the BIDS sidecars of dcm2niix)
 const struct { const char* nuclide; double halfLife; } halfLives[] = {
@@ -155,23 +109,6 @@ QString radionuclideOfHalfLife(const QJsonValue& value)
     }
   }
   return nuclide;
-}
-
-// ECAT7 isotope name ("F-18", "Tc-99m") and DICOM code meaning
-// ("^18^Fluorine") of a BIDS radionuclide ("F18")
-void radionuclideNames(const QString& nuclide, QString& isotope, QString& meaning)
-{
-  isotope.clear();
-  meaning.clear();
-  QRegExp parts("^([A-Z][a-z]?)(\\d{1,3})(m?)$");
-  if(parts.exactMatch(nuclide) == false)
-    return;
-
-  isotope = parts.cap(1) + "-" + parts.cap(2) + parts.cap(3);
-  for(unsigned i=0; i < sizeof(elements) / sizeof(elements[0]); i++) {
-    if(parts.cap(1) == QLatin1String(elements[i].symbol))
-      meaning = "^" + parts.cap(2) + parts.cap(3) + "^" + QString::fromLatin1(elements[i].name);
-  }
 }
 
 // BIDS radionuclide of the attributes: the isotope of the native sections or

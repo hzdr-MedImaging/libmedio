@@ -25,11 +25,14 @@
 
 #include <QtTest/QtTest>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopedPointer>
 #include <QTemporaryDir>
+#include <QtEndian>
 
 #include <cmath>
+#include <cstring>
 
 #include "CMedIOData.h"
 #include "CMedIODataFactory.h"
@@ -83,6 +86,77 @@ CMedIOData* openFile(const QString& fileName)
   return file;
 }
 
+// A Siemens image as e7_tools write it (main header <name>.mhdr, image header
+// <name>_000_000.v.hdr and data file) of 2 x 3 x 4 voxels with the values 1 ... 24 and a
+// frame of 900 s: the keys of the radiopharmaceutical and of the decay correction as
+// given, "%image info[n]" with the given text as decay correction factor of the planes
+// (no factors: no image info; "-": an entry that ends before the factor).
+// Returns the name of the main header, empty if a file cannot be written.
+QString writeSiemensImage(const QString& directory, const QString& name, const QByteArray& radiopharmaceutical,
+                          const QByteArray& decayCorrection, const QStringList& factors)
+{
+  const QString base = name + "_000_000.v";
+  QByteArray main = "!INTERFILE:=\r\n!originating system:=1104\r\n%SMS-MI header name space:=image main header\r\n"
+                    "%SMS-MI version number:=3.4\r\n\r\n!GENERAL DATA:=\r\ndata description:=image\r\n"
+                    "%study date (yyyy:mm:dd):=2026:03:10\r\n%study time (hh:mm:ss GMT+00:00):=17:13:23\r\n\r\n"
+                    "%DATA MATRIX DESCRIPTION:=\r\nnumber of time frames:=1\r\n\r\n%DATA SET DESCRIPTION:=\r\n"
+                    "!total number of data sets:=1\r\n";
+  main += "%data set[1]:={0," + base.toLatin1() + ".hdr," + base.toLatin1() + "}\r\n";
+
+  QByteArray text = "!INTERFILE:=\r\n!originating system:=1104\r\n%SMS-MI header name space:=image subheader\r\n"
+                    "%SMS-MI version number:=3.4\r\n\r\n!GENERAL DATA:=\r\n\r\n!GENERAL IMAGE DATA:=\r\n"
+                    "image data byte order:=LITTLEENDIAN\r\n%study date (yyyy:mm:dd):=2026:03:10\r\n"
+                    "%study time (hh:mm:ss GMT+00:00):=17:13:23\r\n";
+  text += radiopharmaceutical;
+  text += "!PET data type:=image\r\nnumber format:=float\r\n!number of bytes per pixel:=4\r\nnumber of dimensions:=3\r\n"
+          "matrix size[1]:=2\r\nmatrix size[2]:=3\r\nmatrix size[3]:=4\r\n"
+          "scale factor (mm/pixel) [1]:=4.07283\r\nscale factor (mm/pixel) [2]:=4.07283\r\n"
+          "scale factor (mm/pixel) [3]:=2.027\r\nstart horizontal bed position (mm):=-844.986\r\n"
+          "end horizontal bed position (mm):=-851.067\r\nstart vertical bed position (mm):=178\r\n\r\n"
+          "!IMAGE DATA DESCRIPTION:=\r\n!image relative start time (sec):=0.0\r\n!image duration (sec):=900\r\n"
+          "quantification units:=Bq/ml\r\n";
+  text += "!name of data file:=" + base.toLatin1() + "\r\n";
+  text += decayCorrection;
+  text += "%image orientation:={1,0,0,0,1,0}\r\n%patient orientation:=HFS\r\n";
+  for(int n = 1; n <= factors.size(); n++)
+  {
+    if(factors.at(n - 1) == "-")
+      text += QString("%image info[%1]:={%2,%3,-362.166,-546.248,0.0}\r\n")
+                  .arg(n).arg(n - 1).arg(-844.986 - (n - 1) * 2.027, 0, 'g', 10).toLatin1();
+    else
+      text += QString("%image info[%1]:={%2,%3,-362.166,-546.248,0.0,9.44855,1853.48,1,0.0,%4, 26.9159,0.0,900,"
+                      "1.07825e+009,no slice}\r\n")
+                  .arg(n).arg(n - 1).arg(-844.986 - (n - 1) * 2.027, 0, 'g', 10).arg(factors.at(n - 1)).toLatin1();
+  }
+
+  QByteArray values(2 * 3 * 4 * 4, '\0');
+  for(int i = 0; i < 24; i++)
+  {
+    const float value = float(i + 1);
+    quint32 bits = 0;
+    memcpy(&bits, &value, 4);
+    qToLittleEndian(bits, values.data() + i * 4);
+  }
+
+  const QDir dir(directory);
+  const QString names[] = { name + ".mhdr", base + ".hdr", base };
+  const QByteArray contents[] = { main, text, values };
+  for(int i = 0; i < 3; i++)
+  {
+    QFile file(dir.filePath(names[i]));
+    if(file.open(QIODevice::WriteOnly) == false || file.write(contents[i]) != contents[i].size())
+      return QString();
+  }
+  return dir.filePath(names[0]);
+}
+
+// the keys of the La-133 image of e7_tools the decay correction factor was checked with
+const char* const LanthanumKeys = "isotope name:=La-133\r\nisotope gamma halflife (sec):=14083.2\r\n"
+                                  "isotope branching factor:=0.072\r\nradiopharmaceutical:=Lanthanum\r\n";
+const char* const ReferenceTimeKeys = "%decay correction:=reftime\r\n"
+                                      "%decay correction reference time (hh:mm:ss GMT+00:00):=17:13:23\r\n"
+                                      "%decay correction reference date (yyyy:mm:dd):=2026:03:10\r\n";
+
 } // namespace
 
 class TestInterfileFile : public QObject
@@ -112,6 +186,10 @@ class TestInterfileFile : public QObject
     void openModes();
     void siemensPlaneOrder_data();
     void siemensPlaneOrder();
+    void siemensRadionuclide_data();
+    void siemensRadionuclide();
+    void radionuclideToOtherFormats_data();
+    void radionuclideToOtherFormats();
     void write_data();
     void write();
     void writePatientPositions_data();
@@ -443,6 +521,7 @@ void TestInterfileFile::attributes()
                                    << "EnergyWindowLowerLimit" << "EnergyWindowUpperLimit" << "Units";
   QJsonObject reference;
   QJsonArray referenceFrames;
+  bool siemens = false;
   if(const MedIOTestFile* ecat = sameDataset(m_data, QString("ecat/%1.v").arg(file.dataset)))
   {
     reference = ecat->expected.value("attributes").toObject().value("main").toObject();
@@ -456,6 +535,7 @@ void TestInterfileFile::attributes()
     referenceFrames = dicom->expected.value("attributes").toObject().value("frames").toArray();
     keys << "Manufacturer" << "ManufacturerModelName" << "PatientPosition" << "ReconstructionMethod"
          << "RadionuclidePositronFraction";
+    siemens = true;
 
     // the Siemens headers give the times in UTC, the DICOM series in the local time of the
     // scanner: the acquisition gives the offset of the local time (in steps of 15 minutes),
@@ -483,6 +563,15 @@ void TestInterfileFile::attributes()
   else
     QSKIP("no reference of the dataset");
 
+  // the name of the isotope ("F-18") as code meaning: the DICOM series of Siemens has
+  // "F^18^[^18^Fluorine]"
+  if(siemens)
+  {
+    const QString meaning = attributes.value("RadionuclideCodeSequence").toObject().value("CodeMeaning").toString();
+    QCOMPARE(meaning, QString("^18^Fluorine"));
+    QVERIFY(reference.value("RadionuclideCodeSequence").toObject().value("CodeMeaning").toString().contains(meaning));
+  }
+
   // the units as given (PMOD: kBq/cc for pet-dynamic, whose ECAT7 file gives Bq/cc)
   if(attributes.value("Units").toString() == "KBQCC")
   {
@@ -508,6 +597,19 @@ void TestInterfileFile::attributes()
   for(int f = 0; f < referenceFrames.size() && f < frames.size(); f++)
     QCOMPARE(frames.at(f).toObject().value("ActualFrameDuration").toDouble(),
              referenceFrames.at(f).toObject().value("ActualFrameDuration").toDouble());
+
+  // Siemens: the decay correction factor of the planes ("%image info[n]") is the
+  // DecayFactor of the DICOM series, also of the frames that start after the reference time
+  if(siemens)
+  {
+    QCOMPARE(frames.size(), referenceFrames.size());
+    for(int f = 0; f < frames.size(); f++)
+    {
+      QVERIFY(referenceFrames.at(f).toObject().value("DecayFactor").toDouble() > 1.0);
+      QCOMPARE(frames.at(f).toObject().value("DecayFactor").toDouble(),
+               referenceFrames.at(f).toObject().value("DecayFactor").toDouble());
+    }
+  }
 }
 
 //-----------------------------------------------------------------------------------------
@@ -644,6 +746,260 @@ void TestInterfileFile::siemensPlaneOrder()
     // x: -nx / 2 * dx - gantry offset x, y: -ny / 2 * dy - vertical bed - gantry offset y
     QVERIFY(std::fabs(p[0] - (-1.0 * 22.6875 + 0.858)) < 1e-6);
     QVERIFY(std::fabs(p[1] - (-1.5 * 22.6875 - 178.0 - 0.255)) < 1e-6);
+  }
+}
+
+//-----------------------------------------------------------------------------------------
+// Siemens (e7_tools): the name of the isotope as RadionuclideCodeSequence (code meaning)
+// and the decay correction factor of the planes ("%image info[n]", 10th value) as
+// DecayFactor of the frame.
+// The header of the La-133 row has the values of a reconstruction of e7_tools: a frame
+// of 900 s that starts at the reference time, half-life 14083.2 s. Its factor 1.02231 is
+// the DecayFactor of the DICOM series IF2Dicom makes of the image, and the decay within
+// the frame: lambda * T / (1 - exp(-lambda * T)), lambda = ln(2) / 14083.2 s, T = 900 s.
+// (The frames of the test datasets, with their DICOM series, are checked in attributes().)
+
+void TestInterfileFile::siemensRadionuclide_data()
+{
+  QTest::addColumn<QByteArray>("radiopharmaceutical");
+  QTest::addColumn<QByteArray>("decayCorrection");
+  QTest::addColumn<QStringList>("factors");
+  QTest::addColumn<QString>("meaning");
+  QTest::addColumn<double>("decayFactor");   // 0: no attribute
+
+  const QByteArray lanthanum(LanthanumKeys);
+  const QByteArray reference(ReferenceTimeKeys);
+  const QStringList same = QStringList() << "1.02231" << "1.02231" << "1.02231" << "1.02231";
+  const QStringList one = QStringList() << "1" << "1" << "1" << "1";
+
+  QTest::newRow("La-133") << lanthanum << reference << same << "^133^Lanthanum" << 1.02231;
+  QTest::newRow("radionuclide name") << QByteArray("radionuclide name:=Tc-99m\r\n") << reference << same
+                                     << "^99m^Technetium" << 1.02231;
+  QTest::newRow("applied corrections")
+      << lanthanum << QByteArray("applied corrections:={normalization,decay correction,xy-smoothing}\r\n") << same
+      << "^133^Lanthanum" << 1.02231;
+  // an attenuation map: no isotope, no decay correction, 1 as factor of the planes
+  QTest::newRow("umap") << QByteArray("isotope name:=\r\nisotope gamma halflife (sec):=\r\n") << QByteArray() << one
+                        << "" << 0.0;
+  QTest::newRow("no decay correction") << lanthanum << QByteArray("%decay correction:=none\r\n") << one
+                                       << "^133^Lanthanum" << 0.0;
+  QTest::newRow("unknown isotope") << QByteArray("isotope name:=N/A\r\n") << reference << same << "" << 1.02231;
+  QTest::newRow("no image info") << lanthanum << reference << QStringList() << "^133^Lanthanum" << 0.0;
+  QTest::newRow("short image info") << lanthanum << reference << (QStringList() << "-" << "-" << "-" << "-")
+                                    << "^133^Lanthanum" << 0.0;
+  QTest::newRow("one short image info") << lanthanum << reference
+                                        << (QStringList() << "1.02231" << "-" << "1.02231" << "1.02231")
+                                        << "^133^Lanthanum" << 0.0;
+  QTest::newRow("factor is no number") << lanthanum << reference
+                                       << (QStringList() << "abc" << "abc" << "abc" << "abc")
+                                       << "^133^Lanthanum" << 0.0;
+  QTest::newRow("factor is not positive") << lanthanum << reference << (QStringList() << "0.0" << "0.0" << "0.0" << "0.0")
+                                          << "^133^Lanthanum" << 0.0;
+  QTest::newRow("factors differ") << lanthanum << reference
+                                  << (QStringList() << "1.02231" << "1.02231" << "1.5" << "1.02231")
+                                  << "^133^Lanthanum" << 0.0;
+}
+
+void TestInterfileFile::siemensRadionuclide()
+{
+  QFETCH(QByteArray, radiopharmaceutical);
+  QFETCH(QByteArray, decayCorrection);
+  QFETCH(QStringList, factors);
+  QFETCH(QString, meaning);
+  QFETCH(double, decayFactor);
+
+  const QString name = writeSiemensImage(m_tmp.path(), QString("radionuclide-%1").arg(QTest::currentDataTag()).replace(' ', '_'),
+                                         radiopharmaceutical, decayCorrection, factors);
+  QVERIFY(name.isEmpty() == false);
+
+  // the image is read in any case
+  QScopedPointer<CMedIOData> file(openFile(name));
+  QVERIFY(file.isNull() == false);
+  QCOMPARE(file->frameNumbers().size(), 1);
+  CMedIOVolume v;
+  QVERIFY(file->readVolume(v, 1));
+  QCOMPARE(v.voxelCount(), qint64(24));
+  QCOMPARE(v.frameDuration(), 900.0);
+
+  QJsonObject attributes;
+  QVERIFY(file->readAttributes(attributes));
+  if(meaning.isEmpty())
+    QVERIFY(attributes.contains("RadionuclideCodeSequence") == false);
+  else
+    QCOMPARE(attributes.value("RadionuclideCodeSequence").toObject(), (QJsonObject{{"CodeMeaning", meaning}}));
+
+  const QJsonObject frame = attributes.value("Frames").toArray().at(0).toObject();
+  QCOMPARE(frame.value("ActualFrameDuration").toDouble(), 900000.0);
+  if(decayFactor == 0.0)
+    QVERIFY(frame.contains("DecayFactor") == false);
+  else
+    QCOMPARE(frame.value("DecayFactor").toDouble(), decayFactor);
+  QCOMPARE(v.attributes().value("DecayFactor"), frame.value("DecayFactor"));
+
+  // the decay within the frame (6 digits in the header)
+  if(QByteArray(QTest::currentDataTag()) == "La-133")
+  {
+    const double lambdaT = std::log(2.0) / 14083.2 * 900.0;
+    QVERIFY(std::fabs(decayFactor - lambdaT / (1.0 - std::exp(-lambdaT))) < 5e-6);
+  }
+}
+
+//-----------------------------------------------------------------------------------------
+// the radionuclide and the decay correction factor of a Siemens image in the other
+// formats: ECAT7 (isotope name of the main header, decay correction factor of the sub
+// headers), NIfTI (JSON header extension: TracerRadionuclide of BIDS, DecayFactor of the
+// frames) and Interfile ("radionuclide name[1]" as STIR writes it); from ECAT7 on into
+// Interfile and NIfTI.
+// Expected values: the La-133 image of siemensRadionuclide() and the DICOM series of the
+// test dataset (DecayFactor 1.00316 and 1.00952, see attributes()).
+
+void TestInterfileFile::radionuclideToOtherFormats_data()
+{
+  QTest::addColumn<QString>("source");
+  QTest::addColumn<QString>("isotope");
+  QTest::addColumn<QString>("meaning");
+  QTest::addColumn<QString>("tracerRadionuclide");
+  QTest::addColumn<QList<double> >("decayFactors");
+
+  QTest::newRow("La-133") << QString() << "La-133" << "^133^Lanthanum" << "La133" << (QList<double>() << 1.02231);
+  QTest::newRow("no isotope, no decay correction") << QString() << "" << "" << "" << (QList<double>() << 0.0);
+  const QString dynamic = medioTestDataDir() + "/interfile/pet-bladder-dynamic.siemens/pet-bladder-dynamic.mhdr";
+  if(QFileInfo::exists(dynamic))
+    QTest::newRow("pet-bladder-dynamic") << dynamic << "F-18" << "^18^Fluorine" << "F18"
+                                         << (QList<double>() << 1.00316 << 1.00952);
+}
+
+// converts a file with the format independent API (main header, volumes with their attributes)
+static bool convertFile(const QString& sourceName, const QString& targetName, CMedIOData::Format format)
+{
+  QScopedPointer<CMedIOData> source(CMedIODataFactory::create(sourceName));
+  QScopedPointer<CMedIOData> target(CMedIODataFactory::createForWriting(targetName, format));
+  if(source.isNull() || target.isNull() || source->open(QIODevice::ReadOnly) == false)
+    return false;
+
+  CMedIOHeader* header = NULL;
+  if(source->readMainHeader(header, format) == false)
+    return false;
+  QScopedPointer<CMedIOHeader> mainHeader(header);
+  if(target->open(QIODevice::WriteOnly) == false || target->writeMainHeader(*mainHeader) == false)
+    return false;
+
+  const QList<short> numbers = source->frameNumbers();
+  for(int f = 0; f < numbers.size(); f++)
+  {
+    CMedIOVolume v;
+    if(source->readVolume(v, numbers.at(f)) == false || target->writeVolume(v, short(f + 1)) == false)
+      return false;
+  }
+  target->close();
+  return true;
+}
+
+void TestInterfileFile::radionuclideToOtherFormats()
+{
+  QFETCH(QString, source);
+  QFETCH(QString, isotope);
+  QFETCH(QString, meaning);
+  QFETCH(QString, tracerRadionuclide);
+  QFETCH(QList<double>, decayFactors);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_').replace(',', "");
+  if(source.isEmpty())
+  {
+    const bool none = isotope.isEmpty();
+    source = writeSiemensImage(m_tmp.path(), "formats-" + tag, none ? QByteArray("isotope name:=\r\n") : QByteArray(LanthanumKeys),
+                               none ? QByteArray() : QByteArray(ReferenceTimeKeys),
+                               QStringList() << (none ? "1" : "1.02231") << (none ? "1" : "1.02231")
+                                             << (none ? "1" : "1.02231") << (none ? "1" : "1.02231"));
+    QVERIFY(source.isEmpty() == false);
+  }
+  const QJsonValue code = meaning.isEmpty() ? QJsonValue(QJsonValue::Undefined)
+                                            : QJsonValue(QJsonObject{{"CodeMeaning", meaning}});
+
+  // the radionuclide and the decay correction factors of a file
+  const auto check = [&](const QString& name, bool frameAttributes) {
+    QScopedPointer<CMedIOData> file(openFile(name));
+    QVERIFY2(file.isNull() == false, qPrintable(name));
+    QJsonObject attributes;
+    QVERIFY(file->readAttributes(attributes));
+    QVERIFY2(attributes.value("RadionuclideCodeSequence") == code, qPrintable(name));
+    QCOMPARE(file->frameNumbers().size(), decayFactors.size());
+    const QJsonArray frames = attributes.value("Frames").toArray();
+    for(int f = 0; frameAttributes && f < decayFactors.size(); f++)
+    {
+      const QJsonObject frame = frames.at(f).toObject();
+      if(decayFactors.at(f) == 0.0)
+        QVERIFY2(frame.contains("DecayFactor") == false, qPrintable(name));
+      else   // ECAT7 stores a float
+        QVERIFY2(std::fabs(frame.value("DecayFactor").toDouble() - decayFactors.at(f)) < 1e-6, qPrintable(name));
+    }
+  };
+
+  // ECAT7
+  const QString ecatName = m_tmp.filePath("formats-" + tag + ".v");
+  QVERIFY(convertFile(source, ecatName, CMedIOData::ECAT));
+  check(ecatName, true);
+  if(QTest::currentTestFailed())
+    return;
+  {
+    QScopedPointer<CMedIOData> ecat(openFile(ecatName));
+    QVERIFY(ecat.isNull() == false);
+    QJsonObject attributes;
+    QVERIFY(ecat->readAttributes(attributes));
+    QCOMPARE(attributes.value("ECAT7").toObject().value("Isotope_Name").toString(), isotope);
+    const QJsonArray frames = attributes.value("Frames").toArray();
+    QCOMPARE(frames.size(), decayFactors.size());
+    for(int f = 0; f < decayFactors.size(); f++)
+      QCOMPARE(float(frames.at(f).toObject().value("ECAT7").toObject().value("Decay_Corr_Fctr").toDouble()),
+               float(decayFactors.at(f)));
+  }
+
+  // NIfTI, from the Interfile image and from the ECAT7 file: the attributes and the keys of BIDS
+  foreach(const QString& from, QStringList() << source << ecatName)
+  {
+    const QString niftiName = m_tmp.filePath("formats-" + tag + (from == source ? "-interfile.nii" : "-ecat.nii"));
+    QVERIFY(convertFile(from, niftiName, CMedIOData::NIFTI));
+    check(niftiName, true);
+    if(QTest::currentTestFailed())
+      return;
+
+    // the JSON header extension follows the header of 348 bytes: 4 bytes, size, code (6)
+    QFile nifti(niftiName);
+    QVERIFY(nifti.open(QIODevice::ReadOnly));
+    const QByteArray bytes = nifti.readAll();
+    QVERIFY(bytes.size() > 360);
+    const qint32 size = qFromLittleEndian<qint32>(bytes.constData() + 352);
+    const qint32 extensionCode = qFromLittleEndian<qint32>(bytes.constData() + 356);
+    QCOMPARE(extensionCode, 6);
+    QByteArray text = bytes.mid(360, size - 8);
+    while(text.endsWith('\0'))
+      text.chop(1);
+    const QJsonObject json = QJsonDocument::fromJson(text).object();
+    QVERIFY(json.isEmpty() == false);
+    QCOMPARE(json.contains("TracerRadionuclide"), tracerRadionuclide.isEmpty() == false);
+    QCOMPARE(json.value("TracerRadionuclide").toString(), tracerRadionuclide);
+  }
+
+  // Interfile, from the Interfile image and from the ECAT7 file: the name of the isotope;
+  // the header of all frames has no key for the decay correction factors
+  foreach(const QString& from, QStringList() << source << ecatName)
+  {
+    const QString interfileName = m_tmp.filePath("formats-" + tag + (from == source ? "-interfile.hv" : "-ecat.hv"));
+    QVERIFY(convertFile(from, interfileName, CMedIOData::Interfile));
+    check(interfileName, false);
+    if(QTest::currentTestFailed())
+      return;
+
+    QFile header(interfileName);
+    QVERIFY(header.open(QIODevice::ReadOnly));
+    const QList<QByteArray> lines = header.readAll().split('\n');
+    QStringList names;
+    foreach(const QByteArray& line, lines)
+    {
+      if(line.trimmed().startsWith("radionuclide name") || line.trimmed().startsWith("isotope name"))
+        names << QString::fromLatin1(line.trimmed());
+    }
+    QCOMPARE(names, isotope.isEmpty() ? QStringList() : (QStringList() << "radionuclide name[1] := " + isotope));
   }
 }
 
@@ -795,7 +1151,8 @@ void TestInterfileFile::write()
                                             << "AcquisitionDateTime" << "ManufacturerModelName"
                                             << "Radiopharmaceutical" << "RadiopharmaceuticalStartDateTime"
                                             << "RadionuclideTotalDose" << "RadionuclideHalfLife"
-                                            << "RadionuclidePositronFraction" << "EnergyWindowLowerLimit"
+                                            << "RadionuclidePositronFraction" << "RadionuclideCodeSequence"
+                                            << "EnergyWindowLowerLimit"
                                             << "EnergyWindowUpperLimit" << "Units" << "AttenuationCorrectionMethod"
                                             << "ScatterCorrectionMethod")
   {

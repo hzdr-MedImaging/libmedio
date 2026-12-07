@@ -190,6 +190,25 @@ QJsonValue strings(const QJsonValue& string);
 //! first string of an array of strings (Null for Null or an empty array)
 QJsonValue firstString(const QJsonValue& strings);
 
+//! BIDS radionuclide (chemical symbol and mass number: "F18", "Cu64", "Tc99m")
+//! of a name like "F-18", "18F", "Cu-64", "^18^Fluorine" or "Fluorine-18",
+//! empty if the name is not recognized
+QString bidsRadionuclide(const QString& name);
+
+//! isotope name as written by ECAT7 and Interfile ("F-18", "Tc-99m") and DICOM
+//! code meaning ("^18^Fluorine", "^99m^Technetium") of a BIDS radionuclide
+//! ("F18"); both empty if it is no radionuclide, the meaning also if the
+//! chemical symbol is unknown
+void radionuclideNames(const QString& nuclide, QString& isotope, QString& meaning);
+
+//! RadionuclideCodeSequence of the name of an isotope ("La-133" gives the code
+//! meaning "^133^Lanthanum"), undefined if the name is not recognized
+QJsonValue radionuclideCode(const QString& name);
+
+//! isotope name ("La-133") of a RadionuclideCodeSequence (of its code
+//! meaning), empty if it is not recognized
+QString isotopeOfRadionuclideCode(const QJsonValue& code);
+
 //! code sequence item with the given strings (empty ones are left out), Undefined if all are empty
 QJsonValue code(const QString& value, const QString& scheme, const QString& version, const QString& meaning);
 
