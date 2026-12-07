@@ -36,7 +36,10 @@
 //   float32.
 // - ECAT7 files are written as 16 bit integers with a scale factor per frame
 //   and calibration factor 1. 8/16 bit integer NIfTI data without scl_inter
-//   is kept as it is, other data is requantized per frame.
+//   is kept as it is, other data is requantized per frame: a frame of only
+//   integer values within -32768..32767 (e.g. a label image or CT values in
+//   HU stored as float32) gets the scale factor 1 and keeps its values,
+//   other frames get their largest absolute value / 32767 as scale factor.
 //
 // Geometry
 // - ECAT7 voxel (i, j, k) is located at (DICOM patient coordinates LPS, mm)

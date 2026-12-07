@@ -342,6 +342,7 @@ class TestNIFTIConversion : public QObject
     void addEcatRows(bool withVariants);
     QString writeSyntheticNifti(const QString& name, const double affine[3][4], bool useQform, int units,
                                 int frames, double pixdim4, double toffset);
+    QString writeValuesNifti(const QString& name, int datatype, double slope, int frames, const QVector<double>& stored);
 
   private slots:
     void initTestCase();
@@ -360,6 +361,9 @@ class TestNIFTIConversion : public QObject
 
     void niftiToEcatOrientation_data();
     void niftiToEcatOrientation();
+
+    void niftiToEcatIntegerValues_data();
+    void niftiToEcatIntegerValues();
 
     void philipsToNifti_data();
     void philipsToNifti();
@@ -1015,6 +1019,158 @@ void TestNIFTIConversion::niftiToEcatOrientation()
 //---------------------------------------------------------------------------------------------
 // Philips -> NIfTI, compared with the NIfTI file converted from the ECAT7 file
 // of the same dataset (the Philips and ECAT7 files hold the same data)
+
+//---------------------------------------------------------------------------------------------
+// NIfTI -> ECAT7: frames of integer values (label images, CT values in HU stored
+// as float) keep their values exactly (scale factor 1), all other frames get the
+// scale factor of their largest absolute value
+
+// NIfTI file (4 x 3 x 2 voxels, sform LPS) with the given stored values of all frames
+QString TestNIFTIConversion::writeValuesNifti(const QString& name, int datatype, double slope, int frames,
+                                              const QVector<double>& stored)
+{
+  const QString path = tmpFile(name);
+  const int nx = 4, ny = 3, nz = 2;
+  const qint64 count = static_cast<qint64>(nx) * ny * nz * frames;
+  if(stored.size() != count)
+    return QString();
+
+  CNIFTIFile file(path, CNIFTIMainHeader::NIFTI1);
+  if(file.open(QIODevice::WriteOnly) == false)
+    return QString();
+
+  QScopedPointer<CNIFTIMainHeader> header(file.createEmptyHeader());
+  CNIFTI1MainHeader* h = static_cast<CNIFTI1MainHeader*>(header.data());
+
+  int bytes = 0;
+  switch(datatype) {
+    case 4:   bytes = 2; break;   // DT_INT16
+    case 512: bytes = 2; break;   // DT_UINT16
+    case 8:   bytes = 4; break;   // DT_INT32
+    case 16:  bytes = 4; break;   // DT_FLOAT32
+    case 64:  bytes = 8; break;   // DT_FLOAT64
+    default:  return QString();
+  }
+
+  h->setDim(0, frames > 1 ? 4 : 3);
+  h->setDim(1, nx); h->setDim(2, ny); h->setDim(3, nz); h->setDim(4, frames);
+  for(short i=5; i < 8; i++) h->setDim(i, 1);
+  h->setPix_Dim(0, 1.0);
+  h->setPix_Dim(1, 2.0); h->setPix_Dim(2, 2.0); h->setPix_Dim(3, 2.0); h->setPix_Dim(4, 1.0);
+  h->setXyzt_Units(10);
+  h->setDataType(static_cast<short>(datatype));
+  h->setBit_Pix(static_cast<short>(8 * bytes));
+  h->setScl_Slope(slope);
+  h->setScl_Inter(0.0);
+  h->setQform_Code(0);
+  h->setSform_Code(2);
+  const double affine[3][4] = { { -2, 0, 0, 0 }, { 0, -2, 0, 0 }, { 0, 0, 2, 0 } };
+  for(short i=0; i < 4; i++) {
+    h->setSrow_X(i, affine[0][i]);
+    h->setSrow_Y(i, affine[1][i]);
+    h->setSrow_Z(i, affine[2][i]);
+  }
+
+  QByteArray data(static_cast<int>(count * bytes), '\0');
+  for(qint64 i=0; i < count; i++) {
+    const double v = stored[i];
+    switch(datatype) {
+      case 4:   reinterpret_cast<qint16*>(data.data())[i] = static_cast<qint16>(v); break;
+      case 512: reinterpret_cast<quint16*>(data.data())[i] = static_cast<quint16>(v); break;
+      case 8:   reinterpret_cast<qint32*>(data.data())[i] = static_cast<qint32>(v); break;
+      case 16:  reinterpret_cast<float*>(data.data())[i] = static_cast<float>(v); break;
+      case 64:  reinterpret_cast<double*>(data.data())[i] = v; break;
+    }
+  }
+
+  if(file.writeMainHeader(*h) == false || file.writeMatrix(data) == false)
+    return QString();
+  file.close();
+
+  return path;
+}
+
+void TestNIFTIConversion::niftiToEcatIntegerValues_data()
+{
+  QTest::addColumn<int>("datatype");
+  QTest::addColumn<double>("slope");
+  QTest::addColumn<int>("frames");
+  QTest::addColumn<QVector<double> >("stored");
+  QTest::addColumn<QVector<bool> >("integerFrames");   // frames expected with the scale factor 1
+
+  const int n = 4 * 3 * 2;
+  QVector<double> labels, hu, large, fractional, mixed, int32Values, uint16Large, halves;
+  for(int i=0; i < n; i++) {
+    labels << (i % 3);                          // 0, 1, 2
+    hu << (i == 0 ? -1024.0 : -1000.0 + 137.0 * i);  // -1024 ... 2151
+    large << (i == 0 ? -32768.0 : 32767.0 - i);
+    fractional << 0.5 + i;
+    int32Values << 1000.0 * i;                  // 0 ... 23000
+    uint16Large << 40000.0 + i;                 // integers beyond the range of int16
+    halves << i;                                // with scl_slope 0.5: 0, 0.5, ... 11.5
+  }
+  mixed << labels << fractional;
+
+  QTest::newRow("float32 labels")      << 16  << 1.0 << 1 << labels      << (QVector<bool>() << true);
+  QTest::newRow("float32 HU")          << 16  << 1.0 << 1 << hu          << (QVector<bool>() << true);
+  QTest::newRow("float64 int16 range") << 64  << 1.0 << 1 << large       << (QVector<bool>() << true);
+  QTest::newRow("int32 integers")      << 8   << 1.0 << 1 << int32Values << (QVector<bool>() << true);
+  QTest::newRow("float32 fractions")   << 16  << 1.0 << 1 << fractional  << (QVector<bool>() << false);
+  QTest::newRow("uint16 beyond int16") << 512 << 1.0 << 1 << uint16Large << (QVector<bool>() << false);
+  QTest::newRow("int32 with slope 0.5")<< 8   << 0.5 << 1 << halves      << (QVector<bool>() << false);
+  QTest::newRow("float32 mixed frames")<< 16  << 1.0 << 2 << mixed       << (QVector<bool>() << true << false);
+}
+
+void TestNIFTIConversion::niftiToEcatIntegerValues()
+{
+  QFETCH(int, datatype);
+  QFETCH(double, slope);
+  QFETCH(int, frames);
+  QFETCH(QVector<double>, stored);
+  QFETCH(QVector<bool>, integerFrames);
+
+  const QString name = QString("integers-%1").arg(QTest::currentDataTag()).replace(QRegExp("[^a-zA-Z0-9-]"), "_");
+  const QString in = writeValuesNifti(name + ".nii", datatype, slope, frames, stored);
+  QVERIFY(in.isEmpty() == false);
+
+  QString error;
+  QVERIFY2(CNIFTIConverter::niftiToEcat(in, tmpFile(name + ".v"), &error), qPrintable(error));
+
+  EcatVolume e;
+  QVERIFY(readEcat(tmpFile(name + ".v"), e));
+  QCOMPARE(e.frames, frames);
+  const qint64 volume = static_cast<qint64>(e.nx) * e.ny * e.nz;
+  QCOMPARE(volume, static_cast<qint64>(stored.size() / frames));
+
+  // the ECAT7 voxel (i, j, k) is NIfTI voxel (i, j, nz-1-k), see CNIFTIConverter.h
+  for(int f=0; f < frames; f++) {
+    QCOMPARE(e.frameInfo[f].dataType, static_cast<int>(CECATSubHeader::SunShort));
+    double m = 0.0;
+    for(qint64 i=0; i < volume; i++)
+      m = qMax(m, std::fabs(stored[f * volume + i] * slope));
+
+    if(integerFrames[f]) {
+      QCOMPARE(e.frameInfo[f].scale, 1.0);
+    } else {
+      QVERIFY2(std::fabs(e.frameInfo[f].scale - m / 32767.0) <= 1e-6 * m / 32767.0,
+               qPrintable(QString("frame %1: scale factor %2 instead of %3").arg(f+1).arg(e.frameInfo[f].scale).arg(m / 32767.0)));
+    }
+
+    for(int k=0; k < e.nz; k++) {
+      for(int j=0; j < e.ny; j++) {
+        for(int i=0; i < e.nx; i++) {
+          const double expected = stored[f * volume + i + e.nx * (j + e.ny * (e.nz - 1 - k))] * slope;
+          const double value = e.value(i, j, k, f);
+          if(integerFrames[f])
+            QCOMPARE(value, expected);
+          else
+            QVERIFY2(std::fabs(value - expected) <= 0.5 * e.frameInfo[f].scale * (1.0 + 1e-6),
+                     qPrintable(QString("frame %1 voxel (%2, %3, %4): %5 instead of %6").arg(f+1).arg(i).arg(j).arg(k).arg(value).arg(expected)));
+        }
+      }
+    }
+  }
+}
 
 void TestNIFTIConversion::philipsToNifti_data()
 {

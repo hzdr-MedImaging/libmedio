@@ -723,18 +723,27 @@ bool loadNifti(const QString& niftiFileName, EcatImage& image, QString* error)
     };
 
     // 16 bit integers with a scale factor per frame (from the largest
-    // absolute value of all voxels of the frame)
+    // absolute value of all voxels of the frame). A frame of only integer
+    // values that fit into 16 bit integers (e.g. a label image or CT values
+    // in HU stored as float) is stored with the scale factor 1, so its
+    // values stay integers.
     double scale = info.slope;
     if(keepStored == false) {
       double maxAbs = 0.0;
+      bool integers = true;
+      auto check = [&](double v) {
+        maxAbs = qMax(maxAbs, std::fabs(v));
+        if(integers && (v != std::floor(v) || v < -32768.0 || v > 32767.0))
+          integers = false;
+      };
       if(resampled) {
         for(qint64 i=0; i < frameVoxels; i++)
-          maxAbs = qMax(maxAbs, std::fabs(aligned.value(i)));
+          check(aligned.value(i));
       } else {
         for(qint64 i=0; i < voxels; i++)
-          maxAbs = qMax(maxAbs, std::fabs(value(i)));
+          check(value(i));
       }
-      scale = (maxAbs > 0.0) ? maxAbs / 32767.0 : 1.0;
+      scale = (integers || maxAbs <= 0.0) ? 1.0 : maxAbs / 32767.0;
     }
 
     // reorder the voxels of this frame into the ECAT7 voxel order

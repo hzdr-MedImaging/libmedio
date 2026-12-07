@@ -17,6 +17,11 @@ nifti2philips input.nii[.gz]|input.hdr[.gz]|input.img[.gz] [output.img|output.sy
 - NIfTI files hold the physical values (stored value × scale factor ×
   calibration factor, e.g. Bq/ml); data with a scale factor per frame or
   (Philips) per slice, or with `--float`, is written as float32.
+- `nifti2ecat` and `nifti2philips` write 16 bit integers with a scale
+  factor per frame. A frame of only integer values that fit into 16 bit
+  integers (e.g. a label image or CT values in HU, also stored as float)
+  gets the scale factor 1, so its values stay exactly the same; other
+  frames are scaled by their largest absolute value.
 - ECAT7 voxel (i, j, k) is written as NIfTI voxel (i, j, nz-1-k) with qform
   and sform describing its position. NIfTI files of any orientation are
   reordered into the ECAT7 voxel order.

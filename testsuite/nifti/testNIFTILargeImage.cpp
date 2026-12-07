@@ -188,7 +188,8 @@ void TestNIFTILargeImage::niftiToEcatLargerThan2GB()
   QCOMPARE(file.frameNumbers().size(), FRAMES);
 
   // 16 bit integers with a scale factor per frame: the largest absolute value
-  // of frame f is 15000 x frameScale(f), stored as 32767
+  // of frame f is 15000 x frameScale(f), stored as 32767 (frames of only
+  // integer values in the range of 16 bit integers: scale factor 1)
   for(int f=0; f < FRAMES; f++) {
     QByteArray* matrixPtr = NULL;
     CECATSubHeader* subHeaderPtr = NULL;
@@ -204,8 +205,11 @@ void TestNIFTILargeImage::niftiToEcatLargerThan2GB()
     QCOMPARE(static_cast<int>(s->data_Type()), static_cast<int>(CECATSubHeader::SunShort));
     QVERIFY(static_cast<qint64>(matrix->size()) >= voxels * static_cast<qint64>(sizeof(qint16)));
 
+    // frames of only integer values that fit into 16 bit integers (here
+    // frameScale() 1 and 2) are stored exactly with the scale factor 1
     const double scale = s->scale_Factor();
-    const double expectedScale = 15000.0 * frameScale(f) / 32767.0;
+    const bool integers = frameScale(f) == std::floor(frameScale(f)) && 15000.0 * frameScale(f) <= 32767.0;
+    const double expectedScale = integers ? 1.0 : 15000.0 * frameScale(f) / 32767.0;
     QVERIFY2(std::fabs(scale - expectedScale) <= 1e-6 * expectedScale, qPrintable(QString("frame %1: scale factor %2").arg(f + 1).arg(scale)));
 
     // the NIfTI planes are reversed again: ECAT7 voxel order of the original;
