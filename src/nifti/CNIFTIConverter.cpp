@@ -504,6 +504,10 @@ bool saveNifti(const EcatImage& image, const QString& niftiFileName, const CNIFT
     // timing in s (BIDS PET naming)
     MedIOHeaderMapping::transfer(image.mainAttributes, *header, MedIOHeaderMapping::frameKeys());
     QJsonObject json;
+    // the radionuclide code is the one of the source: not the code the ECAT7
+    // header gives for its isotope name if the source (Philips) has none
+    if(image.mainAttributes.contains("RadionuclideCodeSequence") == false)
+      json["RadionuclideCodeSequence"] = QJsonValue(QJsonValue::Null);
     QJsonArray frameAttributes, start, durations;
     bool anyFrameAttributes = false;
     for(int f=0; f < frames; f++) {

@@ -56,8 +56,9 @@ QJsonObject section(const CInterfileKeys& keys, int begin, int end);
 QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const CInterfileKeys* dataSet,
                            const QString& units);
 
-//! @brief attributes of a frame: ActualFrameDuration (ms) and the keys [begin, end) as
-//!        section "Interfile"; the data set of a sinogram has its type ("scan data type",
+//! @brief attributes of a frame: ActualFrameDuration (ms), DecayFactor (the decay
+//!        correction factor of the planes of a decay corrected Siemens image, 10th value
+//!        of "%image info[n]") and the keys [begin, end) as section "Interfile"; the data set of a sinogram has its type ("scan data type",
 //!        e.g. "prompts", "randoms") and TOF bin ("TOF bin", counted from 1 in the order
 //!        of the file) in this section
 QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, double duration,
@@ -65,7 +66,7 @@ QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, doub
 
 //! @brief the keys of a header written by libmedio for the attributes of a main header
 //!        (key as written, value), read again by mainAttributes(): patient, study,
-//!        equipment, radiopharmaceutical, energy window, units and reconstruction;
+//!        equipment, radiopharmaceutical (with the name of the isotope), energy window, units and reconstruction;
 //!        times with a zone are written in UTC ("GMT+00:00" in the name of the key)
 QList<QPair<QString, QString> > keysOfAttributes(const QJsonObject& attributes);
 

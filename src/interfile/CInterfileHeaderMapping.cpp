@@ -23,6 +23,7 @@
 
 #include "CInterfileHeaderMapping.h"
 #include "CInterfileKeys.h"
+#include "CMedIOHeaderMapping.h"
 
 #include <QDate>
 #include <QDateTime>
@@ -325,6 +326,11 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
 
   // radiopharmaceutical
   putString(json, "Radiopharmaceutical", lookup(sources, QStringList() << "radiopharmaceutical"));
+  // the name of the isotope ("La-133") as code meaning ("^133^Lanthanum"), if it is recognized
+  const QJsonValue radionuclide = MedIOHeaderMapping::radionuclideCode(
+      lookup(sources, QStringList() << "isotope name" << "radionuclide name" << "isotope" << "radionuclide"));
+  if(radionuclide.isUndefined() == false)
+    json["RadionuclideCodeSequence"] = radionuclide;
   putNumber(json, "RadionuclideHalfLife", lookup(sources, QStringList() << "isotope gamma halflife (sec)"
                                                                         << "radionuclide halflife (sec)"
                                                                         << "isotope halflife (sec)"
@@ -448,8 +454,12 @@ QList<QPair<QString, QString> > keysOfAttributes(const QJsonObject& attributes)
                       textOf(attributes.value("RadionuclideTotalDose")));
   putDateTime(keys, attributes.value("RadiopharmaceuticalStartDateTime").toString(), "tracer injection date",
               "tracer injection time");
-  if(attributes.value("RadionuclideHalfLife").isDouble() || attributes.value("RadionuclidePositronFraction").isDouble())
+  const QString isotope = MedIOHeaderMapping::isotopeOfRadionuclideCode(attributes.value("RadionuclideCodeSequence"));
+  if(isotope.isEmpty() == false || attributes.value("RadionuclideHalfLife").isDouble() ||
+     attributes.value("RadionuclidePositronFraction").isDouble())
     keys << qMakePair(QString("number of radionuclides"), QString("1"));
+  if(isotope.isEmpty() == false)
+    keys << qMakePair(QString("radionuclide name[1]"), isotope);
   if(attributes.value("RadionuclideHalfLife").isDouble())
     keys << qMakePair(QString("radionuclide halflife (sec)[1]"), textOf(attributes.value("RadionuclideHalfLife")));
   if(attributes.value("RadionuclidePositronFraction").isDouble())
@@ -485,6 +495,64 @@ QList<QPair<QString, QString> > keysOfAttributes(const QJsonObject& attributes)
   return keys;
 }
 
+namespace {
+
+// index of the decay correction factor in the Siemens "%image info[n]:={...}" of a plane
+const int ImageInfoDecayFactor = 9;
+
+// Decay correction factor of a frame of a Siemens image (e7_tools): the factor the
+// values of the frame were multiplied with to correct them to the reference time
+// ("%decay correction:=reftime", "%decay correction reference time"), i.e. the decay
+// from the reference time to the start of the frame and within the frame,
+// exp(lambda * t) * lambda * T / (1 - exp(-lambda * T)), as DICOM DecayFactor and
+// ECAT7 Decay_Corr_Fctr. It is only given with each plane ("%image info[n]", 10th
+// value) and is the same for all planes of a frame.
+// False if the header does not say that the values are decay corrected, has no image
+// info or the factors cannot be read or differ.
+bool decayFactor(const CInterfileKeys& keys, int begin, int end, double* factor)
+{
+  bool corrected = false;
+  bool found = false;
+
+  for(int i = qMax(begin, 0); i < end && i < keys.count(); i++)
+  {
+    const CInterfileKey& key = keys.at(i);
+    if(key.comment)
+      continue;
+
+    if(key.name == "decay correction")
+    {
+      const QString mode = key.value.trimmed().toLower();
+      if(mode.isEmpty() == false && mode != "none" && mode != "no" && mode != "off")
+        corrected = true;
+    }
+    else if(key.name == "applied corrections")
+    {
+      foreach(const QString& correction, CInterfileKeys::toList(key.value))
+      {
+        if(correction.trimmed().toLower() == "decay correction")
+          corrected = true;
+      }
+    }
+    else if(key.name == "image info")
+    {
+      const QStringList info = CInterfileKeys::toList(key.value);
+      double value = 0.0;
+      if(info.size() <= ImageInfoDecayFactor || toNumber(info.at(ImageInfoDecayFactor).trimmed(), &value) == false ||
+         value <= 0.0)
+        return false;
+      if(found && std::fabs(value - *factor) > 1e-6 * std::fabs(*factor))
+        return false;
+      *factor = value;
+      found = true;
+    }
+  }
+
+  return corrected && found;
+}
+
+} // namespace
+
 QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, double duration,
                             const QString& scanDataType, int tofBin)
 {
@@ -492,6 +560,9 @@ QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, doub
 
   if(duration > 0.0)
     json["ActualFrameDuration"] = std::floor(duration * 1000.0 + 0.5);
+  double factor = 0.0;
+  if(decayFactor(keys, begin, end, &factor))
+    json["DecayFactor"] = factor;
 
   QJsonObject keysOfFrame = section(keys, begin, end);
   if(scanDataType.isEmpty() == false)

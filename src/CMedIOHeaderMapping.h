@@ -43,9 +43,11 @@
 //!   microPET or the BIDS sidecars of dcm2niix) are taken as local time of
 //!   this machine (the time zone of the TZ environment variable), as they are
 //!   the local time of the scanner
-//! - dates stored as Unix time (ECAT7 birth date) are the date of the nearest
-//!   midnight UTC, so that a birth date written at local midnight of any time
-//!   zone up to 12 hours from UTC gives the same date on every machine
+//! - dates stored as Unix time (ECAT7 birth date) are written as midnight of
+//!   the local time of this machine, like the other times of ECAT7 files
+//!   (CTI/Siemens, ROVER); they are read as the date of the nearest midnight
+//!   UTC, so that a birth date written at local midnight of any time zone up
+//!   to 12 hours from UTC gives the same date on every machine
 
 #ifndef CMEDIOHEADERMAPPING_H
 #define CMEDIOHEADERMAPPING_H
@@ -178,7 +180,7 @@ bool unixTimeOfDateTime(const QJsonValue& value, qint64& seconds);
 //! date of the nearest midnight UTC of a Unix time, Undefined for 0
 QJsonValue dateOfUnixTime(qint64 seconds);
 
-//! Unix time of midnight UTC of a date, 0 for Null
+//! Unix time of midnight of a date in the local time of this machine, 0 for Null
 bool unixTimeOfDate(const QJsonValue& value, qint64& seconds);
 
 //! date of a value (invalid date for Null)
@@ -189,6 +191,25 @@ QJsonValue strings(const QJsonValue& string);
 
 //! first string of an array of strings (Null for Null or an empty array)
 QJsonValue firstString(const QJsonValue& strings);
+
+//! BIDS radionuclide (chemical symbol and mass number: "F18", "Cu64", "Tc99m")
+//! of a name like "F-18", "18F", "Cu-64", "^18^Fluorine" or "Fluorine-18",
+//! empty if the name is not recognized
+QString bidsRadionuclide(const QString& name);
+
+//! isotope name as written by ECAT7 and Interfile ("F-18", "Tc-99m") and DICOM
+//! code meaning ("^18^Fluorine", "^99m^Technetium") of a BIDS radionuclide
+//! ("F18"); both empty if it is no radionuclide, the meaning also if the
+//! chemical symbol is unknown
+void radionuclideNames(const QString& nuclide, QString& isotope, QString& meaning);
+
+//! RadionuclideCodeSequence of the name of an isotope ("La-133" gives the code
+//! meaning "^133^Lanthanum"), undefined if the name is not recognized
+QJsonValue radionuclideCode(const QString& name);
+
+//! isotope name ("La-133") of a RadionuclideCodeSequence (of its code
+//! meaning), empty if it is not recognized
+QString isotopeOfRadionuclideCode(const QJsonValue& code);
 
 //! code sequence item with the given strings (empty ones are left out), Undefined if all are empty
 QJsonValue code(const QString& value, const QString& scheme, const QString& version, const QString& meaning);

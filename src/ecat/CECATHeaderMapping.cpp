@@ -23,7 +23,9 @@
 //! Units of the ECAT7 main header: patient height in cm, weight in kg, age in
 //! years, isotope half life in s, dosage in Bq (as written by libmedio, e.g.
 //! when converting from Philips, and by ROVER), energy thresholds in keV, scan
-//! and dose start time as Unix time (UTC), birth date as Unix time of midnight.
+//! and dose start time as Unix time (UTC), birth date as Unix time of midnight
+//! of the local time (read: the date of the nearest midnight UTC).
+//! The isotope name gives the code meaning of the RadionuclideCodeSequence.
 
 #include "CMedIOHeaderMapping.h"
 #include "CECAT7MainHeader.h"
@@ -133,6 +135,25 @@ bool setDataUnits(MH& h, const QJsonValue& value)
   return true;
 }
 
+// The isotope name ("F-18", "La-133") is the code meaning of the DICOM
+// radionuclide code ("^18^Fluorine", "^133^Lanthanum"); other names of the
+// isotope (e.g. "18F") are read as well and are kept as they are.
+bool setRadionuclideCode(MH& h, const QJsonValue& value)
+{
+  if(value.isNull()) {
+    // only an isotope name that gives the attribute
+    if(radionuclideCode(QString::fromLatin1(h.isotope_Name())).isUndefined() == false)
+      h.setIsotope_Name("");
+    return true;
+  }
+
+  const QString isotope = isotopeOfRadionuclideCode(value);
+  if(isotope.isEmpty())
+    return false;
+  h.setIsotope_Name(isotope.toLatin1().constData());
+  return true;
+}
+
 //---------------------------------------------------------------------------------------------
 // main header
 
@@ -190,6 +211,8 @@ const Field mainKeys[] = {
   MEDIO_KEY(MH, "RadionuclidePositronFraction",
             h.branching_Fraction() > 0.0f ? floatNumber(h.branching_Fraction()) : QJsonValue(QJsonValue::Undefined),
             h.setBranching_Fraction(static_cast<float>(value.toDouble())); return true;),
+  MEDIO_KEY(MH, "RadionuclideCodeSequence", radionuclideCode(QString::fromLatin1(h.isotope_Name())),
+            return setRadionuclideCode(h, value);),
   MEDIO_KEY(MH, "EnergyWindowLowerLimit",
             h.lwr_True_Thres() > 0 ? toJson(h.lwr_True_Thres()) : QJsonValue(QJsonValue::Undefined),
             short v = 0; if(fromJson(value.isDouble() ? QJsonValue(qRound(value.toDouble())) : value, v) == false) return false;

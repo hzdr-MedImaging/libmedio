@@ -123,6 +123,29 @@ ECAT7_POSITIONS = {0: 'FFP', 1: 'HFP', 2: 'FFS', 3: 'HFS', 4: 'FFDR', 5: 'HFDR',
 ECAT7_UNITS = {'bq/cc': 'BQML', 'bq/ml': 'BQML', 'ecat counts': 'CNTS', 'counts': 'CNTS'}
 
 
+# names of the elements in the DICOM code meanings of the radionuclides (e.g.
+# "^18^Fluorine", context groups 18 and 4020 of DICOM PS3.16) by chemical symbol:
+# the radionuclides of PET and their generators
+ELEMENTS = {'C': 'Carbon', 'N': 'Nitrogen', 'O': 'Oxygen', 'F': 'Fluorine', 'Na': 'Sodium', 'Sc': 'Scandium',
+            'Ti': 'Titanium', 'Mn': 'Manganese', 'Co': 'Cobalt', 'Cu': 'Copper', 'Ga': 'Gallium', 'Ge': 'Germanium',
+            'As': 'Arsenic', 'Br': 'Bromine', 'Rb': 'Rubidium', 'Y': 'Yttrium', 'Zr': 'Zirconium',
+            'Tc': 'Technetium', 'I': 'Iodine', 'La': 'Lanthanum', 'Tb': 'Terbium'}
+
+
+def radionuclide_code(isotope):
+    """RadionuclideCodeSequence (only the code meaning, e.g. "^18^Fluorine") of an
+    ECAT7 isotope name ("F-18", "18F", "Tc-99m"), None for other text."""
+    match = (re.fullmatch(r'(?P<symbol>[A-Za-z]{1,2})[\s_-]*(?P<mass>\d{1,3}m?)', isotope) or
+             re.fullmatch(r'(?P<mass>\d{1,3}m?)[\s_-]*(?P<symbol>[A-Za-z]{1,2})', isotope))
+    if not match:
+        return None
+    symbol = match.group('symbol').capitalize()
+    if symbol not in ELEMENTS:
+        raise ValueError(f'element of the isotope {isotope} is missing in ELEMENTS')
+    return {'CodeMeaning': f"^{int(match.group('mass').rstrip('m'))}{'m' if match.group('mass').endswith('m') else ''}"
+                           f"^{ELEMENTS[symbol]}"}
+
+
 def ecat7_attributes(hdr, subheaders):
     """Attributes of an ECAT7 main header and its image sub headers (units of
     ECAT7: height in cm, weight in kg, age in years, half life in s, dosage in
@@ -158,6 +181,7 @@ def ecat7_attributes(hdr, subheaders):
     put(m, 'RadionuclideTotalDose', positive('dosage'))
     put(m, 'RadionuclideHalfLife', positive('isotope_halflife'))
     put(m, 'RadionuclidePositronFraction', positive('branching_fraction'))
+    put(m, 'RadionuclideCodeSequence', radionuclide_code(text('isotope_name')))
     put(m, 'EnergyWindowLowerLimit', int(hdr['lwr_true_thres']) if int(hdr['lwr_true_thres']) > 0 else None)
     put(m, 'EnergyWindowUpperLimit', int(hdr['upr_true_thres']) if int(hdr['upr_true_thres']) > 0 else None)
     # data units as text or as DICOM code (e.g. "BQML" written by ROVER)

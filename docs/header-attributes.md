@@ -49,6 +49,11 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
   is only given by formats that store it (the reference date and time of
   Siemens Interfile headers, `ImageDecayCorrectionTime` of BIDS sidecars) and
   never derived from other values.
+- `RadionuclideCodeSequence`: ECAT7 and Interfile only have the name of the
+  isotope (`Isotope_Name`, `isotope name`, e.g. `F-18`, `Tc-99m`, `La-133`).
+  It is the code meaning of the attribute (`^18^Fluorine`, `^99m^Technetium`,
+  `^133^Lanthanum`) and is set from it when a file is written; other parts of
+  a code (code value, coding scheme) are kept in the header object only.
 - The other formats store only their own fields. The physical values of
   Philips slices scaled to SUV depend on the dose, times, half life and
   weight of the main header: change them before the frames are written.

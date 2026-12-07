@@ -64,7 +64,7 @@ they describe the same kind of data.
 | patient | `patient name`, `!patient ID`, `patient dob` (`yyyy:mm:dd`), `patient sex` | + `patient weight (kg)`, `patient height (cm)` | |
 | study | `study date` (`yyyy:mm:dd`), `study time` (`hh:mm:ss`) | `study date`, `study time` | `%study date (yyyy:mm:dd)`, `%study time (hh:mm:ss GMT+00:00)` (UTC) |
 | dose | PMOD: `pmod tracer activity` | `tracer activity at time of injection (MBq)`, `relative time of tracer injection (sec)` | `tracer activity at time of injection (Bq)`, `%tracer injection date (yyyy:mm:dd)`, `%tracer injection time (hh:mm:ss GMT+00:00)` |
-| decay | | | `%decay correction` (`reftime`), `%decay correction reference date`/`time`, `%image info[n]` (factor per plane, to be verified) |
+| decay | | | `%decay correction` (`reftime`), `%decay correction reference date`/`time`, `%image info[n]` (decay correction factor per plane, the DICOM Decay Factor) |
 | system | `!originating system` | `originating system` | `originating system` |
 
 Pitfalls the support has to handle:
@@ -128,7 +128,7 @@ The files and keys:
   | 2 | z position (mm) |
   | 3, 4 | x and y position (mm) of the first voxel of the plane (DICOM Image Position Patient) |
   | 5, 6, 7 | minimum, mean (not checked), maximum of the plane |
-  | 10 | decay factor (DICOM Decay Factor) |
+  | 10 | decay correction factor (DICOM Decay Factor): the factor the values were multiplied with to correct them to the reference time (`%decay correction:=reftime`), exp(λt) · λT / (1 - exp(-λT)) for a frame of the duration T that starts t after the reference time; the same for all planes of a frame |
   | 11 | scatter fraction (DICOM Scatter Fraction Factor) |
   | 12 | start time of the slice (s) relative to the start of the frame (continuous bed motion; 0 for step and shoot) |
   | 13 | duration of the slice (s) (DICOM Actual Frame Duration) |
@@ -339,6 +339,7 @@ private.
   | `AcquisitionDateTime` | `pmod scan datetime UTC` (ms since 1970), `study date` + `study time` (with the zone of the key, Siemens `GMT+00:00`: UTC) |
   | `Manufacturer`, `ManufacturerModelName` | `SIEMENS` for Siemens headers; `originating system` |
   | `Radiopharmaceutical`, `RadionuclideHalfLife`, `RadionuclidePositronFraction` | `radiopharmaceutical`; `isotope gamma halflife (sec)`, `radionuclide halflife (sec)`, `isotope halflife`; `isotope branching factor` |
+  | `RadionuclideCodeSequence` (code meaning, e.g. `^133^Lanthanum` for `La-133`; not set if the name is empty or no isotope) | `isotope name`, `radionuclide name`, `isotope`, `radionuclide` |
   | `RadionuclideTotalDose` (Bq) | `tracer activity at time of injection (Bq)`, `(MBq)`, `pmod tracer activity` (MBq) |
   | `RadiopharmaceuticalStartDateTime` | `pmod administration datetime UTC`, `%tracer injection date` + `time` |
   | `EnergyWindowLowerLimit`, `EnergyWindowUpperLimit` | `energy window lower/upper level [1]` (also with `(keV)`) |
@@ -346,6 +347,7 @@ private.
   | `ReconstructionMethod` | `method of reconstruction` (Siemens: with ` <n>i <m>s` of `number of iterations` and `%number of subsets`, as in the DICOM series) |
   | `AttenuationCorrectionMethod`, `ScatterCorrectionMethod` | `method of attenuation correction`, `method of scatter correction` |
   | `ActualFrameDuration` (frames) | the duration of the frame |
+  | `DecayFactor` (frames) | Siemens: element 10 of `%image info[n]`, if the header says that the values are decay corrected (`%decay correction` other than `none`, or `decay correction` in `applied corrections`) and all planes have the same readable factor; otherwise not set |
 
   The section `"Interfile"` holds the keys as written that do not describe the
   layout, geometry, scaling or timing of the image data (repeated keys as
@@ -398,7 +400,8 @@ with their positions:
   `study date (yyyy:mm:dd)` + `study time (hh:mm:ss GMT+00:00)` (UTC; without
   zone: `study date`/`study time`), `radiopharmaceutical`, `tracer activity at
   time of injection (Bq)`, `tracer injection date/time`, `radionuclide
-  halflife (sec)[1]`, `radionuclide branching factor[1]`, `energy window
+  name[1]` (the isotope of the `RadionuclideCodeSequence`, e.g. `La-133`),
+  `radionuclide halflife (sec)[1]`, `radionuclide branching factor[1]`, `energy window
   lower/upper level[1]`, `units` (`Bq/ml`, `kBq/cc`), `method of
   reconstruction`, `method of attenuation correction`, `method of scatter
   correction`. STIR reads the radionuclide, energy window and patient position

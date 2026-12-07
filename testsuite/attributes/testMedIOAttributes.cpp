@@ -121,6 +121,9 @@ class TestMedIOAttributes : public QObject
     void ecatAttributes();
     void ecatWrite();
     void ecatBirthDate();
+    void ecatRadionuclide_data();
+    void ecatRadionuclide();
+    void ecatRadionuclideCode();
 
     void philipsAttributes_data();
     void philipsAttributes();
@@ -589,10 +592,35 @@ void TestMedIOAttributes::ecatBirthDate()
     QCOMPARE(header.attribute("PatientBirthDate").toString(), QString("1926-06-03"));
   }
 
-  // written by libmedio: midnight UTC
-  CECAT7MainHeader written;
-  QVERIFY(written.setAttribute("PatientBirthDate", QString("1926-06-03")));
-  QCOMPARE(static_cast<qint64>(written.patient_Birth_Date()), midnightUTC);
+  // written by libmedio: midnight of the local time, as the times of ECAT7 files are
+  // the local time of the scanner (CTI/Siemens, ROVER). Expected values: the offsets
+  // of the zones from UTC on 1980-06-15 (Europe/Berlin and America/Los_Angeles have
+  // daylight saving time) and their standard time on 1926-06-03 (before 1970 the
+  // daylight saving time is not known on every system). The date read is the same
+  // in every time zone.
+  const qint64 summer1980 = static_cast<qint64>(QDate(1970, 1, 1).daysTo(QDate(1980, 6, 15))) * 86400;
+  const struct { const char* zone; int offset1980; int offset1926; } zones[] = {
+    { "UTC", 0, 0 }, { "Europe/Berlin", 2, 1 }, { "Asia/Tokyo", 9, 9 }, { "America/Los_Angeles", -7, -8 },
+  };
+  for(unsigned i = 0; i < sizeof(zones) / sizeof(zones[0]); i++) {
+    CECAT7MainHeader written;
+    {
+      MedIOTestTimeZone zone(zones[i].zone);
+      QVERIFY(written.setAttribute("PatientBirthDate", QString("1980-06-15")));
+      QCOMPARE(static_cast<qint64>(written.patient_Birth_Date()), summer1980 - zones[i].offset1980 * 3600);
+      QCOMPARE(written.patient_Birth_Date_Qt(), QDate(1980, 6, 15));
+      QCOMPARE(written.attribute("PatientBirthDate").toString(), QString("1980-06-15"));
+    }
+    foreach(const char* reader, QList<const char*>() << "UTC" << "Europe/Berlin" << "Asia/Tokyo" << "America/Los_Angeles") {
+      MedIOTestTimeZone zone(reader);
+      QCOMPARE(written.attribute("PatientBirthDate").toString(), QString("1980-06-15"));
+    }
+
+    MedIOTestTimeZone zone(zones[i].zone);
+    QVERIFY(written.setAttribute("PatientBirthDate", QString("1926-06-03")));
+    QCOMPARE(static_cast<qint64>(written.patient_Birth_Date()), midnightUTC - zones[i].offset1926 * 3600);
+    QCOMPARE(written.attribute("PatientBirthDate").toString(), QString("1926-06-03"));
+  }
 
   // an unchanged date is not written again
   QVERIFY(header.setAttribute("PatientBirthDate", QString("1926-06-03")));
@@ -600,6 +628,122 @@ void TestMedIOAttributes::ecatBirthDate()
 
   QVERIFY(header.setAttribute("PatientBirthDate", QJsonValue(QJsonValue::Null)));
   QVERIFY(header.attribute("PatientBirthDate").isUndefined());
+}
+
+//---------------------------------------------------------------------------------------------
+// ECAT7 isotope name ("F-18") and the code meaning of the DICOM radionuclide code
+// ("^18^Fluorine"): the name gives the attribute and the attribute sets the name.
+// Expected values: the code meanings of the radionuclides of DICOM PS3.16 (context
+// groups 18 and 4020) and the isotope names as CTI/Siemens and ROVER write them.
+
+void TestMedIOAttributes::ecatRadionuclide_data()
+{
+  QTest::addColumn<QString>("isotope");
+  QTest::addColumn<QString>("meaning");
+
+  QTest::newRow("C-11")   << "C-11"   << "^11^Carbon";
+  QTest::newRow("N-13")   << "N-13"   << "^13^Nitrogen";
+  QTest::newRow("O-15")   << "O-15"   << "^15^Oxygen";
+  QTest::newRow("F-18")   << "F-18"   << "^18^Fluorine";
+  QTest::newRow("Cu-64")  << "Cu-64"  << "^64^Copper";
+  QTest::newRow("Ga-68")  << "Ga-68"  << "^68^Gallium";
+  QTest::newRow("Ge-68")  << "Ge-68"  << "^68^Germanium";
+  QTest::newRow("Rb-82")  << "Rb-82"  << "^82^Rubidium";
+  QTest::newRow("Zr-89")  << "Zr-89"  << "^89^Zirconium";
+  QTest::newRow("Tc-99m") << "Tc-99m" << "^99m^Technetium";
+  QTest::newRow("I-124")  << "I-124"  << "^124^Iodine";
+  QTest::newRow("La-133") << "La-133" << "^133^Lanthanum";
+}
+
+void TestMedIOAttributes::ecatRadionuclide()
+{
+  QFETCH(QString, isotope);
+  QFETCH(QString, meaning);
+  const QJsonObject code{{"CodeMeaning", meaning}};
+
+  // the isotope name gives the attribute
+  CECAT7MainHeader named(NULL, CECATMainHeader::ECAT7_Volume16);
+  named.setIsotope_Name(isotope.toLatin1().constData());
+  QCOMPARE(named.attribute("RadionuclideCodeSequence").toObject(), code);
+
+  // the attribute sets the isotope name, also in a file
+  CECAT7MainHeader header(NULL, CECATMainHeader::ECAT7_Volume16);
+  QVERIFY(header.setAttribute("RadionuclideCodeSequence", code));
+  QCOMPARE(QString(header.isotope_Name()), isotope);
+  QCOMPARE(header.attribute("RadionuclideCodeSequence").toObject(), code);
+
+  const QString path = m_tmp.filePath("radionuclide-" + isotope + ".v");
+  {
+    CECATFile file(path, CECATMainHeader::ECAT7_Volume16);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    header.setMedIOData(&file);
+    QVERIFY(file.writeMainHeader(header));
+    header.setMedIOData(NULL);
+    CMedIOVolume volume;
+    QVERIFY(volume.setData(2, 2, 2, CMedIOVolume::Int16, QByteArray(16, 0)));
+    QVERIFY(file.writeVolume(volume, 1));
+    file.close();
+  }
+  CECATFile file(path);
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  CECATMainHeader* mh = NULL;
+  QVERIFY(file.readMainHeader(mh));
+  QScopedPointer<CECATMainHeader> mhGuard(mh);
+  QCOMPARE(QString(static_cast<CECAT7MainHeader*>(mh)->isotope_Name()), isotope);
+  QCOMPARE(mh->attribute("RadionuclideCodeSequence").toObject(), code);
+}
+
+void TestMedIOAttributes::ecatRadionuclideCode()
+{
+  const QJsonObject fluorine{{"CodeMeaning", "^18^Fluorine"}};
+
+  // other spellings of the isotope are read, and kept if the same radionuclide is set
+  foreach(const QString& name, QStringList() << "18F" << "F18" << "f-18" << "F 18") {
+    CECAT7MainHeader header;
+    header.setIsotope_Name(name.toLatin1().constData());
+    QCOMPARE(header.attribute("RadionuclideCodeSequence").toObject(), fluorine);
+    QVERIFY(header.updateAttributes(header.attributes()));
+    QVERIFY(header.setAttribute("RadionuclideCodeSequence", fluorine));
+    QCOMPARE(QString(header.isotope_Name()), name);
+  }
+
+  // text that is no isotope gives no attribute
+  foreach(const QString& name, QStringList() << "" << "N/A" << "FDG" << "Xx-12" << "18") {
+    CECAT7MainHeader header;
+    header.setIsotope_Name(name.toLatin1().constData());
+    QVERIFY2(header.attribute("RadionuclideCodeSequence").isUndefined(), qPrintable(name));
+  }
+
+  // a complete code: ECAT7 stores the radionuclide, the header object keeps the code
+  const QJsonObject complete{{"CodeValue", "C-111A1"}, {"CodingSchemeDesignator", "SRT"}, {"CodeMeaning", "^18^Fluorine"}};
+  CECAT7MainHeader header;
+  QVERIFY(header.setAttribute("RadionuclideCodeSequence", complete));
+  QCOMPARE(QString(header.isotope_Name()), QString("F-18"));
+  QCOMPARE(header.attribute("RadionuclideCodeSequence").toObject(), complete);
+  QScopedPointer<CMedIOHeader> copy(header.clone());
+  QCOMPARE(copy->attribute("RadionuclideCodeSequence").toObject(), complete);
+
+  // the isotope name of the header wins over a code of another radionuclide
+  header.setIsotope_Name("C-11");
+  QCOMPARE(header.attribute("RadionuclideCodeSequence").toObject(), (QJsonObject{{"CodeMeaning", "^11^Carbon"}}));
+
+  // a code without a known radionuclide is kept in the object, the isotope name is cleared
+  const QJsonObject unknown{{"CodeMeaning", "^1^Unobtainium"}};
+  QVERIFY(header.setAttribute("RadionuclideCodeSequence", unknown));
+  QCOMPARE(QString(header.isotope_Name()), QString(""));
+  QCOMPARE(header.attribute("RadionuclideCodeSequence").toObject(), unknown);
+
+  // removed: no isotope name; text that is no isotope stays
+  QVERIFY(header.setAttribute("RadionuclideCodeSequence", fluorine));
+  QCOMPARE(QString(header.isotope_Name()), QString("F-18"));
+  QVERIFY(header.setAttribute("RadionuclideCodeSequence", QJsonValue(QJsonValue::Null)));
+  QCOMPARE(QString(header.isotope_Name()), QString(""));
+  QVERIFY(header.attribute("RadionuclideCodeSequence").isUndefined());
+  header.setIsotope_Name("FDG");
+  QVERIFY(header.setAttribute("RadionuclideCodeSequence", unknown));
+  QCOMPARE(QString(header.isotope_Name()), QString("FDG"));
+  QVERIFY(header.setAttribute("RadionuclideCodeSequence", QJsonValue(QJsonValue::Null)));
+  QCOMPARE(QString(header.isotope_Name()), QString("FDG"));
 }
 
 //---------------------------------------------------------------------------------------------
@@ -892,13 +1036,15 @@ void TestMedIOAttributes::niftiEarlierAttributes()
   QCOMPARE(json["Frame_Duration"].toInt(), 600);
   QVERIFY(json.contains("NIfTI"));
 
-  // no attributes of ECAT7 defaults (e.g. the energy window of a new ECAT7 header)
+  // no attributes of ECAT7 defaults (e.g. the energy window of a new ECAT7 header);
+  // the isotope name gives the radionuclide code
   QStringList keys;
   foreach(const CMedIOHeaderDictionary::Entry* k, CMedIOHeaderDictionary::entries()) {
     if(json.contains(QString::fromLatin1(k->keyword)))
       keys.append(QString::fromLatin1(k->keyword));
   }
-  QCOMPARE(keys, QStringList() << "RadionuclideTotalDose");
+  QCOMPARE(keys, QStringList() << "RadionuclideTotalDose" << "RadionuclideCodeSequence");
+  QCOMPARE(json["RadionuclideCodeSequence"].toObject(), (QJsonObject{{"CodeMeaning", "^18^Fluorine"}}));
 }
 
 //---------------------------------------------------------------------------------------------
