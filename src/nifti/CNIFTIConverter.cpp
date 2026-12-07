@@ -768,6 +768,12 @@ bool loadNifti(const QString& niftiFileName, EcatImage& image, QString* error)
     // attributes of the frame
     image.frameAttributes.append(f < frameAttributes.size() ? frameAttributes[f].toObject() : QJsonObject());
     MedIOHeaderMapping::transfer(image.frameAttributes.last(), *subHeader);
+    // the reconstruction method of the image gives the reconstruction type of the frames
+    // that have neither a method nor a native reconstruction type of their own
+    const QJsonValue method = image.mainAttributes.value("ReconstructionMethod");
+    if(method.isString() && image.frameAttributes.last().contains("ReconstructionMethod") == false &&
+       image.frameAttributes.last().value("ECAT7").toObject().contains("Recon_Type") == false)
+      subHeader->updateAttributes(QJsonObject{{"ReconstructionMethod", method}});
 
     subHeader->setData_Type(CECATSubHeader::SunShort);
     subHeader->setScale_Factor(scale);

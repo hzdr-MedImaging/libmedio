@@ -39,6 +39,7 @@
 #include "CMedIOHeader.h"
 #include "CMedIOVolume.h"
 #include "CInterfileFile.h"
+#include "CNIFTIConverter.h"
 #include "CInterfileFrameHeader.h"
 #include "CInterfileKeys.h"
 #include "CInterfileMainHeader.h"
@@ -89,11 +90,13 @@ CMedIOData* openFile(const QString& fileName)
 // A Siemens image as e7_tools write it (main header <name>.mhdr, image header
 // <name>_000_000.v.hdr and data file) of 2 x 3 x 4 voxels with the values 1 ... 24 and a
 // frame of 900 s: the keys of the radiopharmaceutical and of the decay correction as
-// given, "%image info[n]" with the given text as decay correction factor of the planes
-// (no factors: no image info; "-": an entry that ends before the factor).
+// given (also other keys of the image header, e.g. the method of reconstruction), "%image
+// info[n]" with the given text as decay correction factor of the planes (no factors: no
+// image info; "-": an entry that ends before the factor), the values in the given units.
 // Returns the name of the main header, empty if a file cannot be written.
 QString writeSiemensImage(const QString& directory, const QString& name, const QByteArray& radiopharmaceutical,
-                          const QByteArray& decayCorrection, const QStringList& factors)
+                          const QByteArray& decayCorrection, const QStringList& factors,
+                          const QByteArray& units = "Bq/ml")
 {
   const QString base = name + "_000_000.v";
   QByteArray main = "!INTERFILE:=\r\n!originating system:=1104\r\n%SMS-MI header name space:=image main header\r\n"
@@ -114,7 +117,8 @@ QString writeSiemensImage(const QString& directory, const QString& name, const Q
           "scale factor (mm/pixel) [3]:=2.027\r\nstart horizontal bed position (mm):=-844.986\r\n"
           "end horizontal bed position (mm):=-851.067\r\nstart vertical bed position (mm):=178\r\n\r\n"
           "!IMAGE DATA DESCRIPTION:=\r\n!image relative start time (sec):=0.0\r\n!image duration (sec):=900\r\n"
-          "quantification units:=Bq/ml\r\n";
+          "quantification units:=";
+  text += units + "\r\n";
   text += "!name of data file:=" + base.toLatin1() + "\r\n";
   text += decayCorrection;
   text += "%image orientation:={1,0,0,0,1,0}\r\n%patient orientation:=HFS\r\n";
@@ -190,6 +194,8 @@ class TestInterfileFile : public QObject
     void siemensRadionuclide();
     void radionuclideToOtherFormats_data();
     void radionuclideToOtherFormats();
+    void ecatFields_data();
+    void ecatFields();
     void write_data();
     void write();
     void writePatientPositions_data();
@@ -1001,6 +1007,107 @@ void TestInterfileFile::radionuclideToOtherFormats()
     }
     QCOMPARE(names, isotope.isEmpty() ? QStringList() : (QStringList() << "radionuclide name[1] := " + isotope));
   }
+}
+
+//-----------------------------------------------------------------------------------------
+// ECAT7 files of Interfile images: the fields the attributes and the volume give.
+// - Distance_Scanned (main header, cm) is the axial length of the image: planes x
+//   distance of the planes,
+// - Calibration_Units (main header) is 1 (calibrated) for an activity concentration and
+//   0 for other units, e.g. the 1/cm of an attenuation map,
+// - Recon_Type (image sub header) is the type the method of reconstruction names:
+//   7 (BasicOsem) for the iterative methods of e7_tools. The header of an attenuation
+//   map of e7_tools names "UW-OSEM" as well, although it is made from the CT.
+// Expected values: by hand from the values of the headers (4 planes of 2.027 mm; the
+// test dataset has 159 planes of 1.64557 mm, Bq/ml and TOF-PSF-OP-OSEM).
+
+void TestInterfileFile::ecatFields_data()
+{
+  QTest::addColumn<QString>("source");
+  QTest::addColumn<QByteArray>("units");
+  QTest::addColumn<QByteArray>("method");
+  QTest::addColumn<double>("distanceScanned");
+  QTest::addColumn<int>("calibrationUnits");
+  QTest::addColumn<int>("reconType");
+
+  QTest::newRow("OSEM image") << QString() << QByteArray("Bq/ml") << QByteArray("TOF-PSF-OP-OSEM") << 0.8108 << 1 << 7;
+  QTest::newRow("attenuation map") << QString() << QByteArray("1/cm") << QByteArray("UW-OSEM") << 0.8108 << 0 << 7;
+  QTest::newRow("FORE+FBP") << QString() << QByteArray("Bq/ml") << QByteArray("FORE+FBP") << 0.8108 << 1 << 6;
+  QTest::newRow("no method, no units") << QString() << QByteArray() << QByteArray() << 0.8108 << 0 << 0;
+  QTest::newRow("unknown method") << QString() << QByteArray("Bq/ml") << QByteArray("SYSTEM-DEMO") << 0.8108 << 1 << 0;
+  const QString dynamic = medioTestDataDir() + "/interfile/pet-bladder-dynamic.siemens/pet-bladder-dynamic.mhdr";
+  if(QFileInfo::exists(dynamic))
+    QTest::newRow("pet-bladder-dynamic") << dynamic << QByteArray() << QByteArray() << 159 * 0.164557 << 1 << 7;
+}
+
+void TestInterfileFile::ecatFields()
+{
+  QFETCH(QString, source);
+  QFETCH(QByteArray, units);
+  QFETCH(QByteArray, method);
+  QFETCH(double, distanceScanned);
+  QFETCH(int, calibrationUnits);
+  QFETCH(int, reconType);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_').replace(',', "").replace('+', '_');
+  if(source.isEmpty())
+  {
+    source = writeSiemensImage(m_tmp.path(), "ecat-" + tag, QByteArray(LanthanumKeys),
+                               method.isEmpty() ? QByteArray() : "method of reconstruction:=" + method + "\r\n",
+                               QStringList(), units);
+    QVERIFY(source.isEmpty() == false);
+  }
+
+  const QString ecatName = m_tmp.filePath("ecat-" + tag + ".v");
+  QVERIFY(convertFile(source, ecatName, CMedIOData::ECAT));
+
+  QScopedPointer<CMedIOData> ecat(openFile(ecatName));
+  QVERIFY(ecat.isNull() == false);
+  QJsonObject attributes;
+  QVERIFY(ecat->readAttributes(attributes));
+  const QJsonObject main = attributes.value("ECAT7").toObject();
+  QVERIFY2(std::fabs(main.value("Distance_Scanned").toDouble() - distanceScanned) < 1e-5,
+           qPrintable(QString::number(main.value("Distance_Scanned").toDouble())));
+  QCOMPARE(main.value("Calibration_Units").toInt(-1), calibrationUnits);
+  const QJsonArray frames = attributes.value("Frames").toArray();
+  QVERIFY(frames.isEmpty() == false);
+  for(int f = 0; f < frames.size(); f++)
+    QCOMPARE(frames.at(f).toObject().value("ECAT7").toObject().value("Recon_Type").toInt(-1), reconType);
+
+  // the units of the file are those of the image
+  QJsonObject sourceAttributes;
+  QScopedPointer<CMedIOData> image(openFile(source));
+  QVERIFY(image.isNull() == false);
+  QVERIFY(image->readAttributes(sourceAttributes));
+  QCOMPARE(attributes.value("Units"), sourceAttributes.value("Units"));
+
+  // through a NIfTI file, with CNIFTIConverter: the same fields
+  const QString niftiName = m_tmp.filePath("ecat-" + tag + ".nii");
+  const QString convertedName = m_tmp.filePath("ecat-" + tag + "-nifti.v");
+  QVERIFY(convertFile(source, niftiName, CMedIOData::NIFTI));
+  QString error;
+  QVERIFY2(CNIFTIConverter::niftiToEcat(niftiName, convertedName, &error), qPrintable(error));
+  QScopedPointer<CMedIOData> converted(openFile(convertedName));
+  QVERIFY(converted.isNull() == false);
+  QJsonObject convertedAttributes;
+  QVERIFY(converted->readAttributes(convertedAttributes));
+  const QJsonObject convertedMain = convertedAttributes.value("ECAT7").toObject();
+  QVERIFY(std::fabs(convertedMain.value("Distance_Scanned").toDouble() - distanceScanned) < 1e-5);
+  QCOMPARE(convertedMain.value("Calibration_Units").toInt(-1), calibrationUnits);
+  const QJsonArray convertedFrames = convertedAttributes.value("Frames").toArray();
+  QCOMPARE(convertedFrames.size(), frames.size());
+  for(int f = 0; f < convertedFrames.size(); f++)
+    QCOMPARE(convertedFrames.at(f).toObject().value("ECAT7").toObject().value("Recon_Type").toInt(-1), reconType);
+
+  // ECAT7 -> ECAT7: the fields of the file are kept
+  const QString copyName = m_tmp.filePath("ecat-" + tag + "-copy.v");
+  QVERIFY(convertFile(ecatName, copyName, CMedIOData::ECAT));
+  QScopedPointer<CMedIOData> copy(openFile(copyName));
+  QVERIFY(copy.isNull() == false);
+  QJsonObject copied;
+  QVERIFY(copy->readAttributes(copied));
+  QCOMPARE(copied.value("ECAT7").toObject(), main);
+  QCOMPARE(copied.value("Frames").toArray(), frames);
 }
 
 void TestInterfileFile::openModes()

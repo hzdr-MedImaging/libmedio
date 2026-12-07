@@ -419,11 +419,17 @@ bool CMedIOData::writeVolume(const CMedIOVolume& volume, short frame)
   if(result) {
     // the attributes of the volume for the sub header of the frame, without what the
     // volume itself describes: the frame duration, and the native fields of the format
-    // of this file (dimensions, data type, scaling, geometry, timing)
+    // of this file (dimensions, data type, scaling, geometry, timing). The reconstruction
+    // type of an ECAT7 frame does not describe the volume and is kept.
     f.frameAttributes = volume.attributes();
     f.frameAttributes.remove("ActualFrameDuration");
     switch(dataFormat()) {
-      case CMedIOData::ECAT:      f.frameAttributes.remove("ECAT7");     break;
+      case CMedIOData::ECAT: {
+        const QJsonValue reconType = f.frameAttributes.take("ECAT7").toObject().value("Recon_Type");
+        if(reconType.isUndefined() == false)
+          f.frameAttributes["ECAT7"] = QJsonObject{{"Recon_Type", reconType}};
+      }
+      break;
       case CMedIOData::NIFTI:     f.frameAttributes.remove("NIfTI");     break;
       case CMedIOData::Philips:   f.frameAttributes.remove("Philips");   break;
       case CMedIOData::Interfile: f.frameAttributes.remove("Interfile"); break;

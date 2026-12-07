@@ -54,6 +54,22 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
   It is the code meaning of the attribute (`^18^Fluorine`, `^99m^Technetium`,
   `^133^Lanthanum`) and is set from it when a file is written; other parts of
   a code (code value, coding scheme) are kept in the header object only.
+- ECAT7 fields set from the attributes and the image when a file is written,
+  unless the native field of an ECAT7 source is given (section `ECAT7`):
+  - `Calibration_Units` follows `Units`: 1 (calibrated) for an activity
+    concentration (`BQML`, `Bq/ml`, `kBq/cc`, ...), 0 for counts, other units
+    (e.g. the `1/cm` of an attenuation map) or no units; 2 (processed) is kept.
+  - `Recon_Type` of the image sub headers is the type `ReconstructionMethod`
+    names with one of its parts (separated by `-`, `_`, `+`, `/`, `,` or
+    space, whatever their case): `OSEM`, `MLEM`, `EM`, `ITERATIVE` are 7
+    (as ROVER writes iterative reconstructions), `FORE` 6, `SSRB` 4, `MSRB` 5,
+    `FAVOR` 3, `RAMP` 2, `FBP`, `FILTERED`, `BACKPROJECTION` 0; other methods
+    do not change the type. Read from a file, the types 2 to 7 give
+    `ReconstructionMethod` (`OSEM`, `FORE`, ...) as attribute of the frame. The
+    type 0 gives none: it is also the value of files that do not give the
+    type.
+  - `Distance_Scanned` (cm) is the axial length of the image, the number of
+    planes times their distance.
 - The other formats store only their own fields. The physical values of
   Philips slices scaled to SUV depend on the dose, times, half life and
   weight of the main header: change them before the frames are written.

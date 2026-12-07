@@ -313,6 +313,9 @@ void setEcatGeometry(const CMedIOVolume& v, CECAT7MainHeader& mainHeader, CECAT7
   mainHeader.setInit_Bed_Position(p[2] / 10.0);
   mainHeader.setPlane_Separation(v.voxelSize(2) / 10.0);
   mainHeader.setNum_Planes(nz);
+  // the total distance scanned (cm): the axial length of the image (a native field
+  // Distance_Scanned of the source is set with its attributes afterwards)
+  mainHeader.setDistance_Scanned(static_cast<float>(nz * v.voxelSize(2) / 10.0));
 }
 
 ObliqueOptions::ObliqueOptions()

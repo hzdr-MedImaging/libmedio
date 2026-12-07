@@ -25,7 +25,10 @@
 //! when converting from Philips, and by ROVER), energy thresholds in keV, scan
 //! and dose start time as Unix time (UTC), birth date as Unix time of midnight
 //! of the local time (read: the date of the nearest midnight UTC).
-//! The isotope name gives the code meaning of the RadionuclideCodeSequence.
+//! The isotope name gives the code meaning of the RadionuclideCodeSequence, the
+//! data units say whether the values are calibrated (Calibration_Units), and
+//! the reconstruction type of the image sub header is the one the
+//! ReconstructionMethod names.
 
 #include "CMedIOHeaderMapping.h"
 #include "CECAT7MainHeader.h"
@@ -33,6 +36,7 @@
 
 #include <QJsonArray>
 #include <QRegExp>
+#include <QStringList>
 
 #include <climits>
 
@@ -123,6 +127,18 @@ QJsonValue dataUnits(const MH& h)
   return QJsonValue(QJsonValue::Undefined);
 }
 
+// true for the units of an activity concentration (DICOM "BQML", "Bq/ml", "kBq/cc", "MBq/ml", ...)
+bool isActivityConcentration(const QString& units)
+{
+  const QString text = QString(units).remove(QChar(' ')).toLower();
+  return QRegExp("^[kmg]?bq/?(ml|cc|cm3|cm\\^3)$").exactMatch(text);
+}
+
+// The data units, and whether the values are calibrated (Calibration_Units): units of
+// an activity concentration make an uncalibrated header calibrated, other units, counts
+// or no units a calibrated one uncalibrated ("processed" is kept). A file whose native
+// fields are given with it (section "ECAT7") keeps its Calibration_Units, as the
+// attribute Units of its Data_Units is not changed then.
 bool setDataUnits(MH& h, const QJsonValue& value)
 {
   const QString code = value.toString();
@@ -132,6 +148,12 @@ bool setDataUnits(MH& h, const QJsonValue& value)
   else if(code == "CNTS")
     text = "ECAT counts";
   h.setData_Units(text.constData());
+
+  const bool activity = isActivityConcentration(code);
+  if(activity && h.calibration_Units() == CECAT7MainHeader::Uncalibrated)
+    h.setCalibration_Units(CECAT7MainHeader::Calibrated);
+  else if(activity == false && h.calibration_Units() == CECAT7MainHeader::Calibrated)
+    h.setCalibration_Units(CECAT7MainHeader::Uncalibrated);
   return true;
 }
 
@@ -211,7 +233,7 @@ const Field mainKeys[] = {
   MEDIO_KEY(MH, "RadionuclidePositronFraction",
             h.branching_Fraction() > 0.0f ? floatNumber(h.branching_Fraction()) : QJsonValue(QJsonValue::Undefined),
             h.setBranching_Fraction(static_cast<float>(value.toDouble())); return true;),
-  MEDIO_KEY(MH, "RadionuclideCodeSequence", radionuclideCode(QString::fromLatin1(h.isotope_Name())),
+  MEDIO_DERIVED_KEY(MH, "RadionuclideCodeSequence", radionuclideCode(QString::fromLatin1(h.isotope_Name())),
             return setRadionuclideCode(h, value);),
   MEDIO_KEY(MH, "EnergyWindowLowerLimit",
             h.lwr_True_Thres() > 0 ? toJson(h.lwr_True_Thres()) : QJsonValue(QJsonValue::Undefined),
@@ -287,12 +309,70 @@ const Field mainNative[] = {
 //---------------------------------------------------------------------------------------------
 // image sub header
 
+// The reconstruction type of the names of a reconstruction method (DICOM
+// ReconstructionMethod, e.g. "TOF-PSF-OP-OSEM 2i 5s", "UW-OSEM", "FORE+FBP"): the method
+// is taken from its parts (separated by "-", "_", "+", "/", "," or white space),
+// whatever their case; iterative methods are BasicOsem, as ROVER writes them.
+const struct { const char* name; CECAT7SubHeaderImage::Recon_Type type; } reconNames[] = {
+  // in the order of their precedence if a method has several of them
+  { "OSEM", SH::BasicOsem }, { "MLEM", SH::BasicOsem }, { "EM", SH::BasicOsem }, { "ITERATIVE", SH::BasicOsem },
+  { "FORE", SH::FORE }, { "SSRB", SH::SSRB }, { "MSRB", SH::MultiSliceRebinning },
+  { "FAVOR", SH::Favor3D }, { "RAMP", SH::Ramp3D },
+  { "FBP", SH::FilteredBackProjection }, { "FILTERED", SH::FilteredBackProjection },
+  { "BACKPROJECTION", SH::FilteredBackProjection },
+};
+
+bool reconType(const QString& method, CECAT7SubHeaderImage::Recon_Type& type)
+{
+  QString text = method.toUpper();
+  text.replace(QRegExp("[-_+/,]"), " ");
+  const QStringList parts = text.simplified().split(QChar(' '));
+  for(unsigned i=0; i < sizeof(reconNames) / sizeof(reconNames[0]); i++) {
+    if(parts.contains(QLatin1String(reconNames[i].name))) {
+      type = reconNames[i].type;
+      return true;
+    }
+  }
+  return false;
+}
+
+// The reconstruction method of a reconstruction type, as far as it says something:
+// FilteredBackProjection is 0, the value of every header that does not give the
+// type (it is what ECAT7 files of iterative reconstructions written by libmedio and
+// other tools have as well), so it gives no attribute.
+QJsonValue reconstructionMethod(const SH& h)
+{
+  switch(h.recon_Type()) {
+    case SH::BasicOsem:           return QJsonValue(QString("OSEM"));
+    case SH::FORE:                return QJsonValue(QString("FORE"));
+    case SH::SSRB:                return QJsonValue(QString("SSRB"));
+    case SH::MultiSliceRebinning: return QJsonValue(QString("MSRB"));
+    case SH::Favor3D:             return QJsonValue(QString("FAVOR"));
+    case SH::Ramp3D:              return QJsonValue(QString("RAMP"));
+    default:                      return QJsonValue(QJsonValue::Undefined);
+  }
+}
+
+// a method that names no reconstruction type does not change the type
+bool setReconstructionMethod(SH& h, const QJsonValue& value)
+{
+  if(value.isNull())
+    return true;
+
+  CECAT7SubHeaderImage::Recon_Type type = SH::FilteredBackProjection;
+  if(reconType(value.toString(), type) == false)
+    return false;
+  h.setRecon_Type(type);
+  return true;
+}
+
 const Field imageKeys[] = {
   MEDIO_KEY(SH, "ActualFrameDuration", h.frame_Duration() > 0 ? toJson(h.frame_Duration()) : QJsonValue(QJsonValue::Undefined),
             unsigned int v = 0; if(fromJson(value.isDouble() ? QJsonValue(qRound64(value.toDouble())) : value, v) == false) return false;
             h.setFrame_Duration(v); return true;),
   MEDIO_KEY(SH, "DecayFactor", h.decay_Corr_Fctr() > 0.0f ? floatNumber(h.decay_Corr_Fctr()) : QJsonValue(QJsonValue::Undefined),
             h.setDecay_Corr_Fctr(static_cast<float>(value.toDouble())); return true;),
+  MEDIO_DERIVED_KEY(SH, "ReconstructionMethod", reconstructionMethod(h), return setReconstructionMethod(h, value);),
 };
 
 // native fields (without the fields describing the image data: data type,

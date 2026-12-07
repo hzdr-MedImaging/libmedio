@@ -146,6 +146,12 @@ def radionuclide_code(isotope):
                            f"^{ELEMENTS[symbol]}"}
 
 
+# ECAT7 reconstruction type of the image sub header -> name of the reconstruction method
+# (0, filtered back projection, is also the value of a header that does not give the
+# type: no attribute)
+ECAT7_RECON_TYPES = {2: 'RAMP', 3: 'FAVOR', 4: 'SSRB', 5: 'MSRB', 6: 'FORE', 7: 'OSEM'}
+
+
 def ecat7_attributes(hdr, subheaders):
     """Attributes of an ECAT7 main header and its image sub headers (units of
     ECAT7: height in cm, weight in kg, age in years, half life in s, dosage in
@@ -193,6 +199,7 @@ def ecat7_attributes(hdr, subheaders):
         f = {}
         put(f, 'ActualFrameDuration', int(sh['frame_duration']) if int(sh['frame_duration']) > 0 else None)
         put(f, 'DecayFactor', float32_number(sh['decay_corr_fctr']) if float(sh['decay_corr_fctr']) > 0 else None)
+        put(f, 'ReconstructionMethod', ECAT7_RECON_TYPES.get(int(sh['recon_type'])))
         frames.append(f)
 
     return {'main': m, 'frames': frames}

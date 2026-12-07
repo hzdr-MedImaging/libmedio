@@ -79,6 +79,12 @@ struct Field {
   const char* key;   //!< DICOM keyword or name of the native field
   Getter get;
   Setter set;
+  //! the format stores a value derived from the attribute, which says less than
+  //! the attribute (ECAT7: the isotope name of a RadionuclideCodeSequence, the
+  //! reconstruction type of a ReconstructionMethod): the attribute as given is
+  //! kept in the header object and returned as long as the field has the value
+  //! it gives
+  bool derived;
 };
 
 struct Adapter {
@@ -315,7 +321,7 @@ inline bool fromJson(const QJsonValue& v, unsigned char& out)  { return fromJson
       return MedIOHeaderMapping::toJson(static_cast<const H&>(header).getter()); }, \
     [](CMedIOHeader& header, const QJsonValue& value) -> bool { \
       T v; if(MedIOHeaderMapping::fromJson(value, v) == false) return false; \
-      static_cast<H&>(header).setter(v); return true; } }
+      static_cast<H&>(header).setter(v); return true; }, false }
 
 //! native text field (const char* getter and setter)
 #define MEDIO_NATIVE_TEXT(H, name, getter, setter) \
@@ -324,7 +330,7 @@ inline bool fromJson(const QJsonValue& v, unsigned char& out)  { return fromJson
       return MedIOHeaderMapping::toJson(static_cast<const H&>(header).getter()); }, \
     [](CMedIOHeader& header, const QJsonValue& value) -> bool { \
       QByteArray v; if(MedIOHeaderMapping::fromJson(value, v) == false) return false; \
-      static_cast<H&>(header).setter(v.constData()); return true; } }
+      static_cast<H&>(header).setter(v.constData()); return true; }, false }
 
 //! native enumeration field (stored as number)
 #define MEDIO_NATIVE_ENUM(H, name, getter, setter, E) \
@@ -333,14 +339,21 @@ inline bool fromJson(const QJsonValue& v, unsigned char& out)  { return fromJson
       return MedIOHeaderMapping::toJson(static_cast<int>(static_cast<const H&>(header).getter())); }, \
     [](CMedIOHeader& header, const QJsonValue& value) -> bool { \
       int v; if(MedIOHeaderMapping::fromJson(value, v) == false) return false; \
-      static_cast<H&>(header).setter(static_cast<E>(v)); return true; } }
+      static_cast<H&>(header).setter(static_cast<E>(v)); return true; }, false }
 
 //! attribute (getter: expression of h, setter: statements with h and value)
 #define MEDIO_KEY(H, keyword, getExpression, setStatements) \
+  MEDIO_KEY_FIELD(H, keyword, getExpression, setStatements, false)
+
+//! attribute of which the format stores a derived value (see Field::derived)
+#define MEDIO_DERIVED_KEY(H, keyword, getExpression, setStatements) \
+  MEDIO_KEY_FIELD(H, keyword, getExpression, setStatements, true)
+
+#define MEDIO_KEY_FIELD(H, keyword, getExpression, setStatements, isDerived) \
   { keyword, \
     [](const CMedIOHeader& header) -> QJsonValue { \
       const H& h = static_cast<const H&>(header); Q_UNUSED(h); return getExpression; }, \
     [](CMedIOHeader& header, const QJsonValue& value) -> bool { \
-      H& h = static_cast<H&>(header); Q_UNUSED(h); Q_UNUSED(value); setStatements } }
+      H& h = static_cast<H&>(header); Q_UNUSED(h); Q_UNUSED(value); setStatements }, isDerived }
 
 #endif // CMEDIOHEADERMAPPING_H
