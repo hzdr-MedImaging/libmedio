@@ -245,7 +245,8 @@ void CECAT7MainHeader::clear()
   setSW_Version(72); // use 7.2 as default ECAT version
   setSystem_Type(962); // set ECAT Moduel 962 (HR+) as default
   setFile_Type(CECAT7MainHeader::Unknown);
-  setSerial_Number("1");
+  // (no serial number, study description or energy window: what is not known is
+  // left empty, as these fields are read as attributes of the image)
   setDistance_Scanned(15.52f); // scanner depth [cm]
   setTransaxial_FOV(58.3f); // transaxial FOV of HR+ [cm]
   setAngular_Compression(CECAT7MainHeader::Mash2);
@@ -261,10 +262,7 @@ void CECAT7MainHeader::clear()
   setPatient_Sex(CECAT7MainHeader::Sex_Unknown);
   setPatient_Dexterity(CECAT7MainHeader::Dext_Unknown);
   setPatient_Orientation(CECAT7MainHeader::Orient_Unknown);
-  setStudy_Description(QString("Created with %1 v%2").arg(PROJECT_LONGNAME).arg(PROJECT_VERSION).toLatin1().constData());
   setTransm_Source_Type(CECAT7MainHeader::SRC_RING);
-  setLwr_True_Thres(350); // [keV]
-  setUpr_True_Thres(650); // [keV]
   setBin_Size(0.225f); // [cm]
   setBranching_Fraction(1.0f);
   setSepta_State(CECAT7MainHeader::Retracted);
@@ -1123,17 +1121,21 @@ bool CECAT7MainHeader::convertFrom(const CMedIOHeader* mainHeader, const CMedIOH
     case CMedIOHeader::NIFTIMainHeader:
     {
       const CNIFTIMainHeader* baseNiftiHeader = static_cast<const CNIFTIMainHeader*>(mainHeader); // cast to the nifti header
-      // Default values 
-      // We have to set some default values for the ECAT7 header because we don't have all the information in the NIFTI header (setter functions)
-      setOriginal_File_Name("NIFTI_CONVERTED");
+      // A NIfTI header only has the geometry and the data: what it does not say is
+      // left empty or 0 (unknown) and set by the attributes of the NIfTI file below, if
+      // it has them (header extensions). No placeholders, as the fields are read as
+      // attributes of the image: no scanner model (System_Type), radiopharmaceutical,
+      // isotope or positron fraction (Branching_Fraction). The calibration factor has to
+      // be 1, as the values of the frames are scaled by their scale factors alone.
+      setOriginal_File_Name("");
       setSW_Version(72);
-      setSystem_Type(962);
+      setSystem_Type(0);
       setFile_Type(CECAT7MainHeader::Volume16);
 
-      setRadiopharmaceutical("N/A");
-      setIsotope_Name("N/A");
+      setRadiopharmaceutical("");
+      setIsotope_Name("");
       setIsotope_Halflife(0.0f);
-      setTransaxial_FOV(60.0f);
+      setBranching_Fraction(0.0f);
       setCalibration_Factor(1.0f);
 
       // the energy window is unknown (not the one of the HR+ scanner of the
@@ -1141,9 +1143,7 @@ bool CECAT7MainHeader::convertFrom(const CMedIOHeader* mainHeader, const CMedIOH
       setLwr_True_Thres(0);
       setUpr_True_Thres(0);
 
-      // Transfer the only available information from the NIFTI header to the ECAT7 header 
-      setStudy_Description("NIFTI_CONVERTED");
-
+      setStudy_Description("");
 
       // geometry of the corresponding ECAT7 image (see CNIFTIGeometry.h)
       ECATGeometryFromNIFTI geometry;
@@ -1164,6 +1164,9 @@ bool CECAT7MainHeader::convertFrom(const CMedIOHeader* mainHeader, const CMedIOH
       // the total distance scanned (cm): the axial length of the image (a native
       // field Distance_Scanned is set with the attributes below)
       setDistance_Scanned(static_cast<float>(geometry.dims[2] * geometry.pixelSize[2] / 10.0));
+      // the transaxial field of view (cm): the width of the image (the attribute
+      // ReconstructionDiameter or a native field Transaxial_FOV is set below)
+      setTransaxial_FOV(static_cast<float>(geometry.dims[0] * geometry.pixelSize[0] / 10.0));
       setInit_Bed_Position(geometry.bedPosition / 10.0);
 
       // the attributes of the NIfTI header (metadata header extensions, e.g.

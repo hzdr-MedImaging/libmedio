@@ -196,6 +196,8 @@ class TestInterfileFile : public QObject
     void radionuclideToOtherFormats();
     void ecatFields_data();
     void ecatFields();
+    void metadataChains_data();
+    void metadataChains();
     void write_data();
     void write();
     void writePatientPositions_data();
@@ -1129,6 +1131,208 @@ void TestInterfileFile::ecatFields()
   QVERIFY(copy->readAttributes(copied));
   QCOMPARE(copied.value("ECAT7").toObject(), main);
   QCOMPARE(copied.value("Frames").toArray(), frames);
+}
+
+//-----------------------------------------------------------------------------------------
+// Chains of conversions between ECAT7, NIfTI and Interfile (.hv as libmedio writes it),
+// frame by frame: a Siemens image into each of the three, then each of them into each
+// other format and back. The attributes of the frames survive (the .hv headers have
+// keys for them), the ECAT7 files keep their fields, and no file gets values nobody
+// gave: no serial number, study description, energy window or scanner model of the
+// defaults of a new ECAT7 header.
+
+void TestInterfileFile::metadataChains_data()
+{
+  QTest::addColumn<QString>("source");
+  QTest::addColumn<QByteArray>("units");
+  QTest::addColumn<QList<double> >("decayFactors");
+  QTest::addColumn<int>("reconType");
+  QTest::addColumn<double>("diameter");   // mm, 0: not given
+  QTest::addColumn<double>("width");      // of the image, mm
+
+  QTest::newRow("static") << QString() << QByteArray("Bq/ml") << (QList<double>() << 1.02231) << 7 << 7.5 << 2 * 4.07283;
+  QTest::newRow("attenuation map") << QString() << QByteArray("1/cm") << QList<double>() << 7 << 0.0 << 2 * 4.07283;
+  const QString dynamic = medioTestDataDir() + "/interfile/pet-bladder-dynamic.siemens/pet-bladder-dynamic.mhdr";
+  if(QFileInfo::exists(dynamic))
+    QTest::newRow("pet-bladder-dynamic") << dynamic << QByteArray() << (QList<double>() << 1.00316 << 1.00952) << 7
+                                         << -1.0 << -1.0;
+}
+
+static QJsonObject attributesOfFile(const QString& name)
+{
+  QJsonObject attributes;
+  QScopedPointer<CMedIOData> file(openFile(name));
+  if(file.isNull() || file->readAttributes(attributes) == false)
+    return QJsonObject();
+  return attributes;
+}
+
+void TestInterfileFile::metadataChains()
+{
+  QFETCH(QString, source);
+  QFETCH(QByteArray, units);
+  QFETCH(QList<double>, decayFactors);
+  QFETCH(int, reconType);
+  QFETCH(double, diameter);
+  QFETCH(double, width);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_');
+  if(source.isEmpty())
+  {
+    const bool map = (units == "1/cm");
+    QByteArray keys = map ? QByteArray("method of reconstruction:=UW-OSEM\r\n")
+                          : QByteArray(ReferenceTimeKeys) + "method of reconstruction:=TOF-PSF-OP-OSEM\r\n";
+    if(diameter > 0.0)
+      keys += "%reconstruction diameter (mm):=" + QByteArray::number(diameter) + "\r\n";
+    source = writeSiemensImage(m_tmp.path(), "chain-" + tag, map ? QByteArray("isotope name:=\r\n") : QByteArray(LanthanumKeys),
+                               keys, map ? (QStringList() << "1" << "1" << "1" << "1")
+                                         : (QStringList() << "1.02231" << "1.02231" << "1.02231" << "1.02231"), units);
+    QVERIFY(source.isEmpty() == false);
+  }
+
+  const QJsonObject original = attributesOfFile(source);
+  QVERIFY(original.isEmpty() == false);
+  const int frameCount = original.value("Frames").toArray().size();
+  QVERIFY(frameCount > 0);
+  QCOMPARE(original.contains("DecayCorrectionDateTime"), decayFactors.isEmpty() == false);
+  if(diameter > 0.0)
+    QCOMPARE(original.value("ReconstructionDiameter").toDouble(), diameter);
+  else if(diameter < 0.0)
+    diameter = original.value("ReconstructionDiameter").toDouble();
+  QVERIFY(original.contains("DeviceSerialNumber") == false && original.contains("StudyDescription") == false);
+
+  static const struct { const char* name; const char* suffix; CMedIOData::Format format; } formats[] = {
+    { "ecat", ".v", CMedIOData::ECAT }, { "nifti", ".nii", CMedIOData::NIFTI }, { "hv", ".hv", CMedIOData::Interfile },
+  };
+
+  // every file of the chains: name, format, how it was made, whether its format was
+  // an Interfile header (.hv) somewhere on the way
+  struct Made { QString name; int format; QString chain; };
+  QList<Made> files;
+  QString first[3];
+  for(int a = 0; a < 3; a++)
+  {
+    first[a] = m_tmp.filePath(QString("chain-%1-%2%3").arg(tag, formats[a].name, formats[a].suffix));
+    QVERIFY2(convertFile(source, first[a], formats[a].format), formats[a].name);
+    const Made made = { first[a], a, QString("source -> %1").arg(formats[a].name) };
+    files << made;
+  }
+  for(int a = 0; a < 3; a++)
+  {
+    for(int b = 0; b < 3; b++)
+    {
+      if(a == b)
+        continue;
+      const QString chain = QString("%1 -> %2").arg(formats[a].name, formats[b].name);
+      const QString there = m_tmp.filePath(QString("chain-%1-%2-%3%4").arg(tag, formats[a].name, formats[b].name, formats[b].suffix));
+      const QString back = m_tmp.filePath(QString("chain-%1-%2-%3-back%4").arg(tag, formats[a].name, formats[b].name, formats[a].suffix));
+      QVERIFY2(convertFile(first[a], there, formats[b].format), qPrintable(chain));
+      QVERIFY2(convertFile(there, back, formats[a].format), qPrintable(chain));
+      const Made madeThere = { there, b, chain };
+      const Made madeBack = { back, a, chain + " -> " + formats[a].name };
+      files << madeThere << madeBack;
+    }
+  }
+
+  const QJsonObject firstEcat = attributesOfFile(first[0]);
+  foreach(const Made& made, files)
+  {
+    const QByteArray chain = made.chain.toLatin1();
+    const QJsonObject attributes = attributesOfFile(made.name);
+    QVERIFY2(attributes.isEmpty() == false, chain.constData());
+
+    // the decay correction factors of the frames
+    const QJsonArray frames = attributes.value("Frames").toArray();
+    QVERIFY2(frames.size() == frameCount, chain.constData());
+    for(int f = 0; f < frameCount; f++)
+    {
+      const QJsonObject frame = frames.at(f).toObject();
+      if(decayFactors.isEmpty())
+        QVERIFY2(frame.contains("DecayFactor") == false, chain.constData());
+      else
+        QVERIFY2(std::fabs(frame.value("DecayFactor").toDouble() - decayFactors.at(f)) < 1e-6, chain.constData());
+      QVERIFY2(frame.value("ActualFrameDuration") == original.value("Frames").toArray().at(f).toObject().value("ActualFrameDuration"),
+               chain.constData());
+    }
+
+    // nothing the source does not give
+    QVERIFY2(attributes.contains("DeviceSerialNumber") == false, chain.constData());
+    QVERIFY2(attributes.contains("StudyDescription") == false, chain.constData());
+    foreach(const QString& key, QStringList() << "EnergyWindowLowerLimit" << "EnergyWindowUpperLimit" << "ManufacturerModelName"
+                                              << "RadionuclidePositronFraction" << "Radiopharmaceutical" << "Units"
+                                              << "RadionuclideCodeSequence" << "RadionuclideHalfLife")
+    {
+      if(original.contains(key) == false)
+        QVERIFY2(attributes.contains(key) == false, (chain + ": " + key.toLatin1()).constData());
+      else if(original.value(key).isDouble())
+        QVERIFY2(std::fabs(attributes.value(key).toDouble() - original.value(key).toDouble()) <=
+                 1e-6 * std::fabs(original.value(key).toDouble()), (chain + ": " + key.toLatin1()).constData());
+      else
+        QVERIFY2(attributes.value(key) == original.value(key), (chain + ": " + key.toLatin1()).constData());
+    }
+
+    // the reference time of the decay correction: kept by NIfTI and .hv files (ECAT7
+    // files have no field for it)
+    if(made.chain.contains("ecat") == false)
+      QVERIFY2(attributes.value("DecayCorrectionDateTime") == original.value("DecayCorrectionDateTime"), chain.constData());
+
+    if(made.format == 0)
+    {
+      // ECAT7: the fields of the first file, whatever the way was
+      const QJsonObject main = attributes.value("ECAT7").toObject();
+      const QJsonObject expected = firstEcat.value("ECAT7").toObject();
+      foreach(const QString& key, main.keys())
+      {
+        // (the diameter of the reconstruction is not in an ECAT7 file: the files made
+        // from it have the width of the image as field of view)
+        if(key == "Transaxial_FOV")
+          continue;
+        // (numbers: the float32 values of a NIfTI header on the way)
+        if(main.value(key).isDouble() && expected.value(key).isDouble())
+          QVERIFY2(std::fabs(main.value(key).toDouble() - expected.value(key).toDouble()) <=
+                   1e-5 * std::fabs(expected.value(key).toDouble()), (chain + ": " + key.toLatin1()).constData());
+        else
+          QVERIFY2(main.value(key) == expected.value(key), (chain + ": " + key.toLatin1()).constData());
+      }
+      QVERIFY2(main.value("Serial_Number").toString().isEmpty(), chain.constData());
+      QVERIFY2(main.value("Study_Description").toString().isEmpty(), chain.constData());
+      QVERIFY2(main.value("Original_File_Name").toString().isEmpty(), chain.constData());
+      if(original.contains("EnergyWindowLowerLimit") == false)
+        QVERIFY2(main.value("Lwr_True_Thres").toInt(-1) == 0 && main.value("Upr_True_Thres").toInt(-1) == 0, chain.constData());
+
+      const double fov = main.value("Transaxial_FOV").toDouble() * 10.0;
+      const double imageWidth = width > 0.0 ? width : -1.0;
+      const bool direct = (made.chain.contains("hv") == false || made.chain.startsWith("source -> ecat")) &&
+                          (made.chain.startsWith("ecat ->") == false);
+      if(diameter > 0.0 && direct)
+        QVERIFY2(std::fabs(fov - diameter) < 1e-4 * diameter, chain.constData());
+      else if(imageWidth > 0.0 && diameter <= 0.0)
+        QVERIFY2(std::fabs(fov - imageWidth) < 1e-4 * imageWidth, chain.constData());
+      QVERIFY2(fov > 0.0 && std::fabs(fov - 583.0) > 1.0 && std::fabs(fov - 600.0) > 1.0, chain.constData());
+
+      for(int f = 0; f < frameCount; f++)
+      {
+        const QJsonObject native = frames.at(f).toObject().value("ECAT7").toObject();
+        QVERIFY2(native.value("Recon_Type").toInt(-1) == reconType, chain.constData());
+        QVERIFY2(std::fabs(native.value("Decay_Corr_Fctr").toDouble() - (decayFactors.isEmpty() ? 0.0 : decayFactors.at(f))) < 1e-6,
+                 chain.constData());
+      }
+    }
+    else if(made.format == 2)
+    {
+      // .hv: the keys of the frames, of the reference time and of the method
+      QFile header(made.name);
+      QVERIFY(header.open(QIODevice::ReadOnly));
+      const QByteArray text = header.readAll();
+      for(int f = 0; f < frameCount; f++)
+        QVERIFY2(text.contains(QString("decay correction factor[%1]").arg(f + 1).toLatin1()) == (decayFactors.isEmpty() == false),
+                 chain.constData());
+      QVERIFY2(text.contains("%decay correction reference date") ==
+               (decayFactors.isEmpty() == false && made.chain.contains("ecat") == false), chain.constData());
+      QVERIFY2(text.contains("method of reconstruction"), chain.constData());
+      QVERIFY2(attributes.value("ReconstructionMethod").toString().contains("OSEM"), chain.constData());
+    }
+  }
 }
 
 void TestInterfileFile::openModes()

@@ -1647,7 +1647,8 @@ void TestNIFTIFormat::testOtherToolMetadata()
   const QJsonObject e = mainHeader.attributes();
   QCOMPARE(e.value("AcquisitionDateTime").toString(), acquisition);
   QCOMPARE(e.value("RadiopharmaceuticalStartDateTime").toString(), injection);
-  QCOMPARE(QString::fromLatin1(mainHeader.isotope_Name()), isotope.isEmpty() ? QString("N/A") : isotope);
+  // (no placeholder for an isotope the metadata does not give)
+  QCOMPARE(QString::fromLatin1(mainHeader.isotope_Name()), isotope);
   QCOMPARE(QString::fromLatin1(mainHeader.study_Description()), QString("series"));
   CECAT7SubHeaderImage subHeader;
   QVERIFY(subHeader.convertFrom(NULL, h));

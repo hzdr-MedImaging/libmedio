@@ -54,6 +54,14 @@ nifti2philips input.nii[.gz]|input.hdr[.gz]|input.img[.gz] [output.img|output.sy
   of their DICOM header extension (e.g. the units and frame timing of PMOD)
   and, for files of PMOD, the patient name, study type and description of
   `descrip`. `--no-extension` writes neither extension.
+- A NIfTI file without header extensions and sidecar (written again by SPM,
+  FSL or nibabel) only has the geometry and the data. An ECAT7 file made from
+  it has no placeholders for what is not known (see
+  [header-attributes.md](header-attributes.md)). The duration of the frames
+  is `pixdim[4]` for 4D data, and for a 3D image if `xyzt_units` has a unit
+  of time (libmedio writes the duration of the frame there); a tool that
+  writes a unit of time and `pixdim[4]` 1 for every 3D image gives a frame
+  of 1 s.
 - JSON sidecars of other tools (BIDS PET, dcm2niix) are read as well:
   - without `FrameTimesStart` (dcm2niix before 2023), the frame start times
     are `FrameReferenceTime - FrameDuration / 2`, or follow each other;

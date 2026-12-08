@@ -132,6 +132,7 @@ class TestMedIOAttributes : public QObject
     void ecatReconstructionType();
     void ecatNativeFieldsKept();
     void ecatAcquisitionType();
+    void ecatNoPlaceholders();
     void ecatAcquisitionTypeOfFile_data();
     void ecatAcquisitionTypeOfFile();
     void ecatSeriesType_data();
@@ -961,6 +962,14 @@ void TestMedIOAttributes::ecatNativeFieldsKept()
       header.setDistance_Scanned(distance);
       header.setCalibration_Units(calibration);
       header.setAcquisition_Type(acquisition);
+      // (the values of an ECAT EXACT HR+, the defaults of the headers written before)
+      header.setSerial_Number("1");
+      header.setSystem_Type(962);
+      header.setTransaxial_FOV(58.3f);
+      header.setLwr_True_Thres(350);
+      header.setUpr_True_Thres(650);
+      header.setBranching_Fraction(1.0f);
+      header.setStudy_Description("Created with libmedio v4.1.0");
       QVERIFY(file.writeMainHeader(header));
 
       CECAT7SubHeaderImage subHeader(&file);
@@ -1003,6 +1012,13 @@ void TestMedIOAttributes::ecatNativeFieldsKept()
     QCOMPARE(main->calibration_Units(), calibration);
     QCOMPARE(QString(main->data_Units()), QString("Bq/ml"));
     QCOMPARE(main->acquisition_Type(), acquisition);
+    QCOMPARE(QString(main->serial_Number()), QString("1"));
+    QCOMPARE(static_cast<int>(main->system_Type()), 962);
+    QCOMPARE(main->transaxial_FOV(), 58.3f);
+    QCOMPARE(static_cast<int>(main->lwr_True_Thres()), 350);
+    QCOMPARE(static_cast<int>(main->upr_True_Thres()), 650);
+    QCOMPARE(main->branching_Fraction(), 1.0f);
+    QCOMPARE(QString(main->study_Description()), QString("Created with libmedio v4.1.0"));
 
     QByteArray* data = NULL;
     CECATSubHeader* sh = NULL;
@@ -1074,6 +1090,60 @@ void TestMedIOAttributes::ecatAcquisitionType()
   QVERIFY(native.hasAcquisition_Type());
   native.setNum_Frames(1);
   QCOMPARE(native.acquisition_Type(), CECAT7MainHeader::EmissionRectilinear);
+}
+
+// A new ECAT7 main header and the header of a volume give nothing that is not known:
+// the fields that are read as attributes of the image are empty or 0, not the values
+// of an ECAT EXACT HR+ or a note about the program
+
+void TestMedIOAttributes::ecatNoPlaceholders()
+{
+  const QStringList unknown = QStringList() << "DeviceSerialNumber" << "StudyDescription" << "EnergyWindowLowerLimit"
+                                            << "EnergyWindowUpperLimit";
+  CECAT7MainHeader header(NULL, CECATMainHeader::ECAT7_Volume16);
+  QCOMPARE(QString(header.serial_Number()), QString());
+  QCOMPARE(QString(header.study_Description()), QString());
+  QCOMPARE(static_cast<int>(header.lwr_True_Thres()), 0);
+  QCOMPARE(static_cast<int>(header.upr_True_Thres()), 0);
+  foreach(const QString& key, unknown)
+    QVERIFY2(header.attributes().contains(key) == false, qPrintable(key));
+
+  // the main header of a volume: also no scanner model and no positron fraction, and
+  // the width of the image as transaxial field of view
+  const int nx = 8, ny = 6, nz = 4;
+  CMedIOVolume volume;
+  QVERIFY(volume.setData(nx, ny, nz, CMedIOVolume::Float32, QByteArray(nx * ny * nz * 4, '\0')));
+  const double affine[3][4] = { { -3.3, 0.0, 0.0, 10.0 }, { 0.0, -3.3, 0.0, 10.0 }, { 0.0, 0.0, 2.0, 0.0 } };
+  volume.setAffine(affine);
+  CMedIOHeader* made = NULL;
+  QVERIFY(CMedIOData::mainHeaderFromVolume(volume, CMedIOData::ECAT, 1, made) && made != NULL);
+  QScopedPointer<CMedIOHeader> guard(made);
+  CECAT7MainHeader* main = static_cast<CECAT7MainHeader*>(made);
+  const QJsonObject attributes = main->attributes();
+  foreach(const QString& key, QStringList(unknown) << "ManufacturerModelName" << "RadionuclidePositronFraction"
+                                                   << "Radiopharmaceutical" << "RadionuclideCodeSequence")
+    QVERIFY2(attributes.contains(key) == false, qPrintable(key));
+  QCOMPARE(static_cast<int>(main->system_Type()), 0);
+  QCOMPARE(main->branching_Fraction(), 0.0f);
+  QCOMPARE(main->calibration_Factor(), 1.0f);
+  QCOMPARE(main->transaxial_FOV(), static_cast<float>(nx * 3.3 / 10.0));
+  QCOMPARE(main->distance_Scanned(), static_cast<float>(nz * 2.0 / 10.0));
+
+  // the diameter of the reconstruction (mm) is the transaxial field of view (cm); it is
+  // not an attribute of the header, whose field is the field of view of the scanner
+  QVERIFY(main->setAttribute("ReconstructionDiameter", 693.0));
+  QCOMPARE(main->transaxial_FOV(), 69.3f);
+  QVERIFY(main->attributes().contains("ReconstructionDiameter") == false);
+  QVERIFY(main->setAttribute("ReconstructionDiameter", QJsonValue(QJsonValue::Null)));
+  QCOMPARE(main->transaxial_FOV(), 69.3f);
+
+  // given with the attributes they are stored
+  QVERIFY(header.updateAttributes(QJsonObject{{"DeviceSerialNumber", "4711"}, {"StudyDescription", "study"},
+                                              {"EnergyWindowLowerLimit", 435}, {"EnergyWindowUpperLimit", 585}}));
+  QCOMPARE(QString(header.serial_Number()), QString("4711"));
+  QCOMPARE(QString(header.study_Description()), QString("study"));
+  QCOMPARE(static_cast<int>(header.lwr_True_Thres()), 435);
+  QCOMPARE(static_cast<int>(header.upr_True_Thres()), 585);
 }
 
 // Files written matrix by matrix: the type of the file is the one of the matrices

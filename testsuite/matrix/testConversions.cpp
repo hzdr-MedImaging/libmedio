@@ -464,12 +464,12 @@ void TestConversions::volumeAttributes_data()
 
   // DecayFactor: ECAT7 image sub header (decay_corr_fctr); DeadTimeFactor: Philips sub
   // header (deadtimefac); HDF5: datasets per volume for both and FrameReferenceTime.
-  // Interfile headers as STIR writes them have no key for them, and NIfTI files store
-  // the frame attributes with their main header, not with the volumes written.
+  // Interfile headers have keys of libmedio for the three, as STIR has none, and NIfTI
+  // files store the frame attributes with their main header, not with the volumes written.
   QTest::newRow("ECAT7") << 0 << (QStringList() << "DecayFactor");
   QTest::newRow("NIfTI") << 1 << QStringList();
   QTest::newRow("Philips") << 2 << (QStringList() << "DeadTimeFactor");
-  QTest::newRow("Interfile") << 3 << QStringList();
+  QTest::newRow("Interfile") << 3 << (QStringList() << "DecayFactor" << "DeadTimeFactor" << "FrameReferenceTime");
   QTest::newRow("HDF5") << 4 << (QStringList() << "DecayFactor" << "DeadTimeFactor" << "FrameReferenceTime");
 }
 

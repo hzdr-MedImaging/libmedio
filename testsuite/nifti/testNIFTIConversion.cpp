@@ -1789,9 +1789,10 @@ void TestNIFTIConversion::metadataOptions()
   for(int f=0; f < a.frames; f++)
     QCOMPARE(p.frameInfo[f].durationMs, a.frameInfo[f].durationMs);
 
-  // without any metadata: no frame timing for 3D data (pixdim[4] is ignored)
+  // without any metadata: no frame timing for 3D data without a unit of time
+  // (xyzt_units 2: mm; pixdim[4] is ignored)
   const double affine[3][4] = { { -2, 0, 0, 0 }, { 0, -2.5, 0, 0 }, { 0, 0, 3, 0 } };
-  const QString plain = writeSyntheticNifti("plain.nii", affine, false, 10, 1, 1.0, 0.0);
+  const QString plain = writeSyntheticNifti("plain.nii", affine, false, 2, 1, 900.0, 0.0);
   QVERIFY(plain.isEmpty() == false);
   QVERIFY2(CNIFTIConverter::niftiToEcat(plain, tmpFile("plain.v"), &error), qPrintable(error));
   EcatVolume c;
@@ -1799,6 +1800,23 @@ void TestNIFTIConversion::metadataOptions()
   QCOMPARE(c.frames, 1);
   QCOMPARE(c.frameInfo[0].durationMs, 0u);
   QCOMPARE(c.frameInfo[0].startMs, 0u);
+
+  // ... with a unit of time (10: mm and s, 18: mm and ms), pixdim[4] is the duration
+  // of the frame, as libmedio writes it for an image of one frame
+  const struct { const char* name; int units; double pixdim4; unsigned ms; } timed[] = {
+    { "seconds", 10, 900.0, 900000u }, { "milliseconds", 18, 60000.0, 60000u }, { "none", 10, 0.0, 0u },
+  };
+  for(unsigned i = 0; i < sizeof(timed) / sizeof(timed[0]); i++) {
+    const QString name = QString("plain-%1").arg(timed[i].name);
+    const QString nifti = writeSyntheticNifti(name + ".nii", affine, false, timed[i].units, 1, timed[i].pixdim4, 0.0);
+    QVERIFY(nifti.isEmpty() == false);
+    QVERIFY2(CNIFTIConverter::niftiToEcat(nifti, tmpFile(name + ".v"), &error), qPrintable(error));
+    EcatVolume t;
+    QVERIFY(readEcat(tmpFile(name + ".v"), t));
+    QCOMPARE(t.frames, 1);
+    QCOMPARE(t.frameInfo[0].durationMs, timed[i].ms);
+    QCOMPARE(t.frameInfo[0].startMs, 0u);
+  }
 
   // the energy window: restored from the metadata, unknown (0) without it
   // instead of the window of the HR+ scanner (350-650 keV) of the ECAT7 defaults
@@ -1811,6 +1829,26 @@ void TestNIFTIConversion::metadataOptions()
   QVERIFY(ecatEnergyWindow(tmpFile("plain.v"), lower, upper));
   QCOMPARE(lower, 0);
   QCOMPARE(upper, 0);
+
+  // ... and nothing else the NIfTI file does not say: no scanner model, isotope,
+  // radiopharmaceutical, positron fraction, serial number or description, the width
+  // of the image (4 voxels of 2 mm) as transaxial field of view
+  QScopedPointer<CMedIOData> plainEcat(CMedIODataFactory::create(tmpFile("plain.v")));
+  QVERIFY(plainEcat.isNull() == false && plainEcat->open(QIODevice::ReadOnly));
+  QJsonObject plainAttributes;
+  QVERIFY(plainEcat->readAttributes(plainAttributes));
+  foreach(const QString& key, QStringList() << "ManufacturerModelName" << "DeviceSerialNumber" << "StudyDescription"
+                                            << "Radiopharmaceutical" << "RadionuclideCodeSequence" << "RadionuclideHalfLife"
+                                            << "RadionuclidePositronFraction" << "EnergyWindowLowerLimit" << "Units")
+    QVERIFY2(plainAttributes.contains(key) == false, qPrintable(key));
+  const QJsonObject plainMain = plainAttributes.value("ECAT7").toObject();
+  QCOMPARE(plainMain.value("System_Type").toInt(-1), 0);
+  QCOMPARE(plainMain.value("Original_File_Name").toString(), QString());
+  QCOMPARE(plainMain.value("Study_Description").toString(), QString());
+  QCOMPARE(plainMain.value("Isotope_Name").toString(), QString());
+  QCOMPARE(plainMain.value("Radiopharmaceutical").toString(), QString());
+  QCOMPARE(plainMain.value("Branching_Fraction").toDouble(-1.0), 0.0);
+  QVERIFY(qAbs(plainMain.value("Transaxial_FOV").toDouble() - 0.8) < 1e-6);
 }
 
 //---------------------------------------------------------------------------------------------

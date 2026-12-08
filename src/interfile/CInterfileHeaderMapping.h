@@ -61,14 +61,30 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
 //!        of "%image info[n]") and the keys [begin, end) as section "Interfile"; the data set of a sinogram has its type ("scan data type",
 //!        e.g. "prompts", "randoms") and TOF bin ("TOF bin", counted from 1 in the order
 //!        of the file) in this section
+//!        Files written by libmedio give the attributes of frame number index (counted
+//!        from 1 in the header, 0: none) with keys of their own, see keysOfFrameAttributes()
 QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, double duration,
-                            const QString& scanDataType = QString(), int tofBin = 0);
+                            const QString& scanDataType = QString(), int tofBin = 0, int index = 0);
 
 //! @brief the keys of a header written by libmedio for the attributes of a main header
 //!        (key as written, value), read again by mainAttributes(): patient, study,
 //!        equipment, radiopharmaceutical (with the name of the isotope), energy window, units and reconstruction;
 //!        times with a zone are written in UTC ("GMT+00:00" in the name of the key)
 QList<QPair<QString, QString> > keysOfAttributes(const QJsonObject& attributes);
+
+//! @brief the keys of a header written by libmedio for the attributes of frame number
+//!        index (key with the index, value), read again by frameAttributes():
+//!        "decay correction factor[f]" (DecayFactor), "dead time correction factor[f]"
+//!        (DeadTimeFactor) and "frame reference time (sec)[f]" (FrameReferenceTime, ms).
+//!        They are no keys of STIR, which has none for these values; the duration and
+//!        start time of the frame are written with the layout of the data
+QList<QPair<QString, QString> > keysOfFrameAttributes(const QJsonObject& attributes, int index);
+
+//! @brief the reconstruction method of the frames, if the attributes of the main
+//!        header have none and all frames have the same (e.g. the frames of an ECAT7
+//!        file, which gives the method of its reconstruction type with every frame);
+//!        empty otherwise
+QString reconstructionMethodOfFrames(const QJsonObject& mainAttributes, const QList<QJsonObject>& frames);
 
 } // namespace InterfileMapping
 

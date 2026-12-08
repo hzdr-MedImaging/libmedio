@@ -376,10 +376,12 @@ static bool ecatGeometryFromNIFTIHeader(const H& h, ECATGeometryFromNIFTI& g, QS
   g.bedPosition = std::floor(p[2] * 1e4 + 0.5) / 1e4;
   g.frames = (h.dim(0) >= 4 && h.dim(4) > 1) ? static_cast<int>(h.dim(4)) : 1;
 
-  // pixdim[4] is only meaningful for 4D data
+  // pixdim[4] is only meaningful for 4D data, or if the header gives a unit of time
+  // (the duration of the frame of a 3D image, as libmedio writes it)
   const double time = niftiTimeScale(h);
   const double toffset = h.toffset() * time;
-  const double duration = (h.dim(0) >= 4) ? h.pix_Dim(4) * time : 0.0;
+  const bool timeUnit = (static_cast<int>(h.xyzt_Units()) & 0x38) != 0;
+  const double duration = (h.dim(0) >= 4 || timeUnit) ? h.pix_Dim(4) * time : 0.0;
   g.frameStart = (std::isfinite(toffset) && toffset > 0.0) ? toffset : 0.0;
   g.frameDuration = (std::isfinite(duration) && duration > 0.0) ? duration : 0.0;
 
