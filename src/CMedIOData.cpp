@@ -420,14 +420,21 @@ bool CMedIOData::writeVolume(const CMedIOVolume& volume, short frame)
     // the attributes of the volume for the sub header of the frame, without what the
     // volume itself describes: the frame duration, and the native fields of the format
     // of this file (dimensions, data type, scaling, geometry, timing). The reconstruction
-    // type of an ECAT7 frame does not describe the volume and is kept.
+    // type and the zoom of the reconstruction of an ECAT7 frame do not describe the
+    // volume and are kept (the zoom gives the diameter of the reconstruction of the
+    // transaxial field of view of the main header).
     f.frameAttributes = volume.attributes();
     f.frameAttributes.remove("ActualFrameDuration");
     switch(dataFormat()) {
       case CMedIOData::ECAT: {
-        const QJsonValue reconType = f.frameAttributes.take("ECAT7").toObject().value("Recon_Type");
-        if(reconType.isUndefined() == false)
-          f.frameAttributes["ECAT7"] = QJsonObject{{"Recon_Type", reconType}};
+        const QJsonObject native = f.frameAttributes.take("ECAT7").toObject();
+        QJsonObject kept;
+        foreach(const QString& field, QStringList() << "Recon_Type" << "Recon_Zoom") {
+          if(native.contains(field))
+            kept[field] = native.value(field);
+        }
+        if(kept.isEmpty() == false)
+          f.frameAttributes["ECAT7"] = kept;
       }
       break;
       case CMedIOData::NIFTI:     f.frameAttributes.remove("NIfTI");     break;

@@ -82,12 +82,21 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
     file, the types 3 to 5 of an image give `SeriesType` (`STATIC`,
     `DYNAMIC` or `GATED`, then `IMAGE`). `CECAT7MainHeader::hasAcquisition_Type()`
     says whether a header got a type or follows the image.
-  - `Transaxial_FOV` (cm) is `ReconstructionDiameter` (DICOM (0018,1100), mm;
-    Siemens Interfile `%reconstruction diameter (mm)`), without it the width
-    of the image, the number of voxels in x times their size: the field of
-    view of a reconstruction with the zoom 1 the sub headers get. It is not
-    read as `ReconstructionDiameter`, as the field of a file is the field of
-    view of the scanner.
+  - `Transaxial_FOV` (cm) is the field of view of the scanner, and
+    `ReconstructionDiameter` (DICOM (0018,1100), mm; Siemens Interfile
+    `%reconstruction diameter (mm)`) the part of it a reconstruction shows:
+    the field of view divided by the zoom of the reconstruction, `Recon_Zoom`
+    of the image sub headers (69.3 cm and the zoom 2 are 346.5 mm). Written,
+    the field of view is the diameter times the zoom of the frames (1 for
+    frames of other formats, which have no zoom; a diameter of 0 or less is
+    none), without diameter the width of the image, the number of voxels in x
+    times their size. Read from a file, the field of view and the zoom of its
+    frames give `ReconstructionDiameter`. They give none if one of them is 0,
+    if the frames have different zooms, if the header belongs to no file
+    (the zoom is a field of the sub headers), and if the diameter would just
+    be the width of the image, which is what is written for an image without
+    diameter. A frame of an ECAT7 file keeps its `Recon_Zoom` when it is
+    written into another ECAT7 file with `writeVolume()`, as its `Recon_Type`.
 - What is not known is left empty or 0 in an ECAT7 file made from another
   format, as the fields are read as attributes of the image: no serial number
   (`DeviceSerialNumber`), study description, energy window (0 keV), scanner

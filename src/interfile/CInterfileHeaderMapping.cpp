@@ -370,8 +370,14 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
   putString(json, "ReconstructionMethod", method);
   putString(json, "AttenuationCorrectionMethod", lookup(sources, QStringList() << "method of attenuation correction"));
   putString(json, "ScatterCorrectionMethod", lookup(sources, QStringList() << "method of scatter correction"));
-  // Siemens: the diameter of the reconstructed field of view
-  putNumber(json, "ReconstructionDiameter", lookup(sources, QStringList() << "reconstruction diameter (mm)"));
+  // Siemens: the diameter of the reconstructed field of view (0, as of an attenuation
+  // map: none)
+  {
+    double diameter = 0.0;
+    const QString value = lookup(sources, QStringList() << "reconstruction diameter (mm)");
+    if(value.isEmpty() == false && toNumber(value, &diameter) && diameter > 0.0)
+      json["ReconstructionDiameter"] = diameter;
+  }
 
   // the keys of the header
   json[QString::fromLatin1(SectionName)] = section(keys, begin, end);

@@ -665,7 +665,9 @@ bool loadNifti(const QString& niftiFileName, EcatImage& image, QString* error)
   // versions, see CMedIOHeaderMapping.h)
   image.mainAttributes = header->attributes();
   const QJsonArray frameAttributes = image.mainAttributes.take(QString::fromLatin1(CMedIOHeaderDictionary::FramesKey)).toArray();
-  MedIOHeaderMapping::transfer(image.mainAttributes, *image.mainHeader, MedIOHeaderMapping::frameKeys());
+  // (the diameter of the reconstruction for the zoom of the frames)
+  MedIOHeaderMapping::transfer(MedIOHeaderMapping::ecatMainAttributes(image.mainAttributes, frameAttributes.first().toObject()),
+                               *image.mainHeader, MedIOHeaderMapping::frameKeys());
 
   // the values already contain the calibration factor
   image.mainHeader->setCalibration_Factor(1.0f);
