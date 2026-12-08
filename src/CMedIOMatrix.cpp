@@ -323,8 +323,8 @@ void setEcatGeometry(const CMedIOVolume& v, CECAT7MainHeader& mainHeader, CECAT7
   mainHeader.setDistance_Scanned(static_cast<float>(nz * v.voxelSize(2) / 10.0));
   // the transaxial field of view (cm): the width of the image, which is the field of
   // view of a reconstruction with the zoom 1 of the sub header (the diameter of the
-  // reconstruction, attribute ReconstructionDiameter, or a native field Transaxial_FOV
-  // of the source is set with its attributes afterwards)
+  // reconstruction, attribute ReconstructionDiameter, times the zoom of the frame, or
+  // a native field Transaxial_FOV of the source is set with its attributes afterwards)
   mainHeader.setTransaxial_FOV(static_cast<float>(nx * v.voxelSize(0) / 10.0));
 }
 
@@ -776,8 +776,13 @@ bool mainHeaderFromFrame(const CMedIOFrame& f, CMedIOData::Format format, CMedIO
   }
 
   // attributes of the source (the frame attributes belong to the frames)
-  if(result && header != NULL)
-    MedIOHeaderMapping::transfer(f.mainAttributes, *header, MedIOHeaderMapping::frameKeys());
+  // (ECAT7: the diameter of the reconstruction for the zoom of the frame)
+  if(result && header != NULL) {
+    const QJsonObject attributes = (format == CMedIOData::ECAT)
+      ? MedIOHeaderMapping::ecatMainAttributes(f.mainAttributes, f.frameAttributes, f.subHeader.recon_Zoom())
+      : f.mainAttributes;
+    MedIOHeaderMapping::transfer(attributes, *header, MedIOHeaderMapping::frameKeys());
+  }
 
   RETURN(result);
   return result;

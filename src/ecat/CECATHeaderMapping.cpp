@@ -33,6 +33,7 @@
 #include "CMedIOHeaderMapping.h"
 #include "CECAT7MainHeader.h"
 #include "CECAT7SubHeaderImage.h"
+#include "CECATFile.h"
 
 #include <QJsonArray>
 #include <QRegExp>
@@ -125,6 +126,65 @@ QJsonValue dataUnits(const MH& h)
     return QJsonValue(s);
 
   return QJsonValue(QJsonValue::Undefined);
+}
+
+// The zoom of the reconstruction of the file a main header belongs to: the zoom of its
+// image sub headers, 0 if the header belongs to no file that can be read, the file has
+// no images, or its frames have different zooms or none. width is the width (cm) of
+// the images, 0 if the frames have different ones.
+double reconZoomOfFile(const MH& h, double& width)
+{
+  width = 0.0;
+  CMedIOData* data = h.medIOData();
+  if(data == NULL || data->dataFormat() != CMedIOData::ECAT || data->isOpen() == false || data->isReadable() == false)
+    return 0.0;
+
+  CECATFile* file = static_cast<CECATFile*>(data);
+  const qint64 position = file->pos();
+  double zoom = 0.0;
+  bool first = true, sameWidth = true;
+  foreach(short frame, file->frameNumbers()) {
+    double z = 0.0, w = 0.0;
+    CECATSubHeader* sh = NULL;
+    if(file->readSubHeader(sh, frame) && sh != NULL && sh->subHeaderType() == CECATSubHeader::ECAT7_Image) {
+      const SH* image = static_cast<const SH*>(sh);
+      z = image->recon_Zoom();
+      w = image->x_Dimension() * static_cast<double>(image->x_Pixel_Size());
+    }
+    delete sh;
+    if((z > 0.0) == false || (first == false && z != zoom)) {
+      zoom = 0.0;
+      break;
+    }
+    sameWidth = sameWidth && (first || w == width);
+    zoom = z;
+    width = w;
+    first = false;
+  }
+  file->seek(position);
+
+  if(sameWidth == false)
+    width = 0.0;
+  return zoom;
+}
+
+// ReconstructionDiameter (mm): the transaxial field of view (cm) of the scanner divided
+// by the zoom of the reconstruction. Undefined without one of them, e.g. for a header
+// that belongs to no file, and if it is just the width of the images: that is the
+// field of view written for an image of which no diameter is known (see
+// MedIOMatrix::setEcatGeometry()), and a file written from it gets the same again.
+QJsonValue reconstructionDiameter(const MH& h)
+{
+  if((h.transaxial_FOV() > 0.0f) == false)
+    return QJsonValue(QJsonValue::Undefined);
+  double width = 0.0;
+  const double zoom = reconZoomOfFile(h, width);
+  if((zoom > 0.0) == false)
+    return QJsonValue(QJsonValue::Undefined);
+  const double diameter = h.transaxial_FOV() / zoom;
+  if(width > 0.0 && qAbs(diameter - width) <= 1e-5 * diameter)
+    return QJsonValue(QJsonValue::Undefined);
+  return floatNumber(h.transaxial_FOV(), 10.0 / zoom);
 }
 
 // The DICOM series type (STATIC, DYNAMIC, GATED or WHOLE BODY, then IMAGE or
@@ -306,9 +366,10 @@ const Field mainKeys[] = {
   MEDIO_KEY(MH, "Units", dataUnits(h), return setDataUnits(h, value);),
   MEDIO_DERIVED_KEY(MH, "SeriesType", seriesType(h), return setSeriesType(h, value);),
   // The diameter of the reconstruction (mm) is the transaxial field of view (cm) of the
-  // file written. It is not read from it: the field is the field of view of the scanner,
-  // of which a reconstruction with a zoom only shows a part.
-  MEDIO_KEY(MH, "ReconstructionDiameter", QJsonValue(QJsonValue::Undefined),
+  // scanner divided by the zoom of the reconstruction, which is a field of the image
+  // sub headers: it is read from the header of a file (see reconstructionDiameter()),
+  // and set for the zoom 1 (ecatMainAttributes() gives the diameter for another zoom)
+  MEDIO_KEY(MH, "ReconstructionDiameter", reconstructionDiameter(h),
             if(value.isNull()) return true;
             if(value.isDouble() == false || value.toDouble() <= 0.0) return false;
             h.setTransaxial_FOV(static_cast<float>(value.toDouble() / 10.0)); return true;),
@@ -499,6 +560,37 @@ const Adapter* ecat7MainHeaderAdapter()
 const Adapter* ecat7ImageSubHeaderAdapter()
 {
   return &imageAdapter;
+}
+
+QJsonObject ecatMainAttributes(const QJsonObject& mainAttributes, const QJsonObject& frameAttributes, double zoom)
+{
+  QJsonObject attributes = mainAttributes;
+  const QString key("ReconstructionDiameter");
+  if(attributes.contains(key) == false || attributes.value(key).isNull())
+    return attributes;
+
+  // a diameter that is none is not set (the field of view is the one of the geometry)
+  const QJsonValue diameter = attributes.value(key);
+  if(diameter.isDouble() == false || (diameter.toDouble() > 0.0) == false) {
+    attributes.remove(key);
+    return attributes;
+  }
+
+  const QJsonValue nativeZoom = frameAttributes.value("ECAT7").toObject().value("Recon_Zoom");
+  if(nativeZoom.isDouble())
+    zoom = nativeZoom.toDouble();
+  if((zoom > 0.0) == false)
+    zoom = 1.0;
+
+  // the native field of view the diameter was read from is kept as it is
+  const QJsonValue fov = mainAttributes.value("ECAT7").toObject().value("Transaxial_FOV");
+  if(fov.isDouble() && fov.toDouble() > 0.0 &&
+     floatNumber(static_cast<float>(fov.toDouble()), 10.0 / zoom) == diameter)
+    attributes.remove(key);
+  else
+    attributes[key] = number(diameter.toDouble() * zoom);
+
+  return attributes;
 }
 
 } // namespace MedIOHeaderMapping

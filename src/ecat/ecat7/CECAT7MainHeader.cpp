@@ -30,10 +30,12 @@
 #include "CNIFTI2MainHeader.h"
 #include "CNIFTIGeometry.h"
 #include "CMedIOHeaderMapping.h"
+#include "CMedIOHeaderDictionary.h"
 
 #include "config.h"
 
 #include <QDataStream>
+#include <QJsonArray>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QTextStream>
@@ -1165,14 +1167,17 @@ bool CECAT7MainHeader::convertFrom(const CMedIOHeader* mainHeader, const CMedIOH
       // field Distance_Scanned is set with the attributes below)
       setDistance_Scanned(static_cast<float>(geometry.dims[2] * geometry.pixelSize[2] / 10.0));
       // the transaxial field of view (cm): the width of the image (the attribute
-      // ReconstructionDiameter or a native field Transaxial_FOV is set below)
+      // ReconstructionDiameter times the zoom or a native field Transaxial_FOV is set below)
       setTransaxial_FOV(static_cast<float>(geometry.dims[0] * geometry.pixelSize[0] / 10.0));
       setInit_Bed_Position(geometry.bedPosition / 10.0);
 
       // the attributes of the NIfTI header (metadata header extensions, e.g.
       // patient, dose, isotope, units; the frames belong to the sub headers)
+      // (the diameter of the reconstruction for the zoom of the frames)
       const QJsonObject attributes = baseNiftiHeader->attributes();
-      MedIOHeaderMapping::transfer(attributes, *this, MedIOHeaderMapping::frameKeys());
+      const QJsonObject firstFrame = attributes.value(QString::fromLatin1(CMedIOHeaderDictionary::FramesKey)).toArray().first().toObject();
+      MedIOHeaderMapping::transfer(MedIOHeaderMapping::ecatMainAttributes(attributes, firstFrame), *this,
+                                   MedIOHeaderMapping::frameKeys());
 
       // without study description: the series description (e.g. of DICOM)
       if(attributes.contains("StudyDescription") == false &&

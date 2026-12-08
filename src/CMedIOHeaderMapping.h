@@ -152,6 +152,15 @@ bool update(CMedIOHeader& header, QJsonObject& other, const QJsonObject& changes
 //! (keys in skip are not copied)
 void transfer(const QJsonObject& source, CMedIOHeader& target, const QStringList& skip = QStringList());
 
+//! The attributes of a source for an ECAT7 main header written with image sub headers
+//! of the given zoom (the native field ECAT7.Recon_Zoom of the frame attributes, if
+//! they have one, otherwise zoom; 1 if that is not positive): ECAT7 stores the
+//! transaxial field of view of the scanner, which is the ReconstructionDiameter times
+//! the zoom, and the header sets the field for the zoom 1. The diameter is left out if
+//! it is the one of the native field ECAT7.Transaxial_FOV of the attributes, which is
+//! kept then, and if it is not positive.
+QJsonObject ecatMainAttributes(const QJsonObject& mainAttributes, const QJsonObject& frameAttributes, double zoom = 1.0);
+
 //! keys that are not copied by transfer() between main headers: the frame
 //! attributes and the frame timing of NIfTI files, which belong to the frames
 QStringList frameKeys();

@@ -42,6 +42,9 @@
 #include <CNIFTI2MainHeader.h>
 #include <CConcordeMainHeader.h>
 #include <CConcordeFrameHeader.h>
+#include <CMedIOHeaderMapping.h>
+#include <CInterfileFile.h>
+#include <CNIFTIConverter.h>
 
 #include "MedIOTestData.h"
 #include "MedIOTestTimeZone.h"
@@ -133,6 +136,9 @@ class TestMedIOAttributes : public QObject
     void ecatNativeFieldsKept();
     void ecatAcquisitionType();
     void ecatNoPlaceholders();
+    void ecatReconstructionDiameter_data();
+    void ecatReconstructionDiameter();
+    void ecatReconstructionDiameterWritten();
     void ecatAcquisitionTypeOfFile_data();
     void ecatAcquisitionTypeOfFile();
     void ecatSeriesType_data();
@@ -1129,8 +1135,9 @@ void TestMedIOAttributes::ecatNoPlaceholders()
   QCOMPARE(main->transaxial_FOV(), static_cast<float>(nx * 3.3 / 10.0));
   QCOMPARE(main->distance_Scanned(), static_cast<float>(nz * 2.0 / 10.0));
 
-  // the diameter of the reconstruction (mm) is the transaxial field of view (cm); it is
-  // not an attribute of the header, whose field is the field of view of the scanner
+  // the diameter of the reconstruction (mm) is the transaxial field of view (cm) for the
+  // zoom 1; it is not an attribute of a header without file, which has no zoom (see
+  // ecatReconstructionDiameter())
   QVERIFY(main->setAttribute("ReconstructionDiameter", 693.0));
   QCOMPARE(main->transaxial_FOV(), 69.3f);
   QVERIFY(main->attributes().contains("ReconstructionDiameter") == false);
@@ -1144,6 +1151,233 @@ void TestMedIOAttributes::ecatNoPlaceholders()
   QCOMPARE(QString(header.study_Description()), QString("study"));
   QCOMPARE(static_cast<int>(header.lwr_True_Thres()), 435);
   QCOMPARE(static_cast<int>(header.upr_True_Thres()), 585);
+}
+
+// The diameter of the reconstruction (mm) of an ECAT7 file: the transaxial field of view
+// (cm) of the main header divided by the zoom of the image sub headers. Not without one
+// of them, not with different zooms, and not if it is just the width of the images
+// (which is what libmedio writes for an image without diameter). The files made from it
+// have the same field of view again.
+
+namespace {
+
+struct EcatFields
+{
+  float fov;
+  QList<double> zooms;
+  bool valid;
+};
+
+EcatFields ecatFields(const QString& name)
+{
+  EcatFields fields = { 0.0f, QList<double>(), false };
+  CECATFile file(name);
+  if(file.open(QIODevice::ReadOnly) == false)
+    return fields;
+  CECATMainHeader* mh = NULL;
+  if(file.readMainHeader(mh) == false || mh == NULL)
+    return fields;
+  QScopedPointer<CECATMainHeader> guard(mh);
+  fields.fov = static_cast<const CECAT7MainHeader*>(mh)->transaxial_FOV();
+  foreach(short frame, file.frameNumbers()) {
+    CECATSubHeader* sh = NULL;
+    if(file.readSubHeader(sh, frame) == false || sh == NULL)
+      return fields;
+    fields.zooms << static_cast<const CECAT7SubHeaderImage*>(sh)->recon_Zoom();
+    delete sh;
+  }
+  fields.valid = true;
+  return fields;
+}
+
+QJsonObject attributesOf(const QString& name)
+{
+  QJsonObject attributes;
+  QScopedPointer<CMedIOData> file(CMedIODataFactory::create(name));
+  if(file.isNull() || file->open(QIODevice::ReadOnly) == false || file->readAttributes(attributes) == false)
+    return QJsonObject();
+  return attributes;
+}
+
+// all frames of a file into a file of another format, frame by frame
+bool convertFrames(const QString& sourceName, const QString& targetName, CMedIOData::Format format)
+{
+  QScopedPointer<CMedIOData> source(CMedIODataFactory::create(sourceName));
+  QScopedPointer<CMedIOData> target(CMedIODataFactory::createForWriting(targetName, format));
+  if(source.isNull() || target.isNull() || source->open(QIODevice::ReadOnly) == false)
+    return false;
+  CMedIOHeader* header = NULL;
+  if(source->readMainHeader(header, format) == false)
+    return false;
+  QScopedPointer<CMedIOHeader> guard(header);
+  if(target->open(QIODevice::WriteOnly) == false || target->writeMainHeader(*header) == false)
+    return false;
+  const QList<short> numbers = source->frameNumbers();
+  for(int f = 0; f < numbers.size(); f++) {
+    CMedIOVolume volume;
+    if(source->readVolume(volume, numbers.at(f)) == false || target->writeVolume(volume, short(f + 1)) == false)
+      return false;
+  }
+  target->close();
+  return true;
+}
+
+} // namespace
+
+void TestMedIOAttributes::ecatReconstructionDiameter_data()
+{
+  QTest::addColumn<float>("fov");               // cm
+  QTest::addColumn<QList<double> >("zooms");    // of the frames
+  QTest::addColumn<double>("diameter");         // mm, 0: none
+
+  // (the images are 2 voxels of 2 mm wide)
+  QTest::newRow("zoom 1") << 69.3221f << (QList<double>() << 1.0) << 693.221;
+  QTest::newRow("zoom 2") << 69.3f << (QList<double>() << 2.0) << 346.5;
+  QTest::newRow("zoom 2.5, two frames") << 58.3f << (QList<double>() << 2.5 << 2.5) << 233.2;
+  QTest::newRow("different zooms") << 69.3f << (QList<double>() << 1.0 << 2.0) << 0.0;
+  QTest::newRow("no zoom") << 69.3f << (QList<double>() << 0.0) << 0.0;
+  QTest::newRow("no field of view") << 0.0f << (QList<double>() << 1.0) << 0.0;
+  QTest::newRow("width of the image") << 0.4f << (QList<double>() << 1.0) << 0.0;
+  QTest::newRow("width of the image, zoom 2") << 0.8f << (QList<double>() << 2.0) << 0.0;
+}
+
+void TestMedIOAttributes::ecatReconstructionDiameter()
+{
+  QFETCH(float, fov);
+  QFETCH(QList<double>, zooms);
+  QFETCH(double, diameter);
+
+  const QString base = m_tmp.filePath(QString("diameter-%1").arg(QString(QTest::currentDataTag()).replace(' ', '_').remove(',')));
+  const QString name = base + ".v";
+  const float width = 0.4f;
+  {
+    CECATFile file(name, CECATMainHeader::ECAT7_Volume16);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    CECAT7MainHeader header(&file, CECATMainHeader::ECAT7_Volume16);
+    header.setNum_Planes(2);
+    header.setPlane_Separation(0.2f);
+    header.setCalibration_Factor(1.0f);
+    header.setData_Units("Bq/ml");
+    header.setTransaxial_FOV(fov);
+    // a header without file has no zoom
+    QVERIFY(header.attributes().contains("ReconstructionDiameter") == false);
+    QVERIFY(file.writeMainHeader(header));
+
+    CECAT7SubHeaderImage subHeader(&file);
+    subHeader.setData_Type(CECATSubHeader::SunShort);
+    subHeader.setNum_Dimensions(3);
+    subHeader.setX_Dimension(2);
+    subHeader.setY_Dimension(2);
+    subHeader.setZ_Dimension(2);
+    subHeader.setX_Pixel_Size(0.2f);
+    subHeader.setY_Pixel_Size(0.2f);
+    subHeader.setZ_Pixel_Size(0.2f);
+    subHeader.setScale_Factor(1.0f);
+    subHeader.setFrame_Duration(60000);
+    for(int f = 0; f < zooms.size(); f++) {
+      subHeader.setRecon_Zoom(static_cast<float>(zooms.at(f)));
+      subHeader.setFrame_Start_Time(60000 * f);
+      QVERIFY(file.writeMatrix(QByteArray(16, 0), subHeader, f + 1));
+    }
+    file.close();
+  }
+
+  // the attribute of the file and of its main header
+  const QJsonObject attributes = attributesOf(name);
+  QVERIFY(attributes.isEmpty() == false);
+  {
+    CECATFile file(name);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    CECATMainHeader* mh = NULL;
+    QVERIFY(file.readMainHeader(mh) && mh != NULL);
+    QScopedPointer<CECATMainHeader> guard(mh);
+    QCOMPARE(mh->attribute("ReconstructionDiameter"), attributes.value("ReconstructionDiameter"));
+    // (a copy that belongs to no file has none)
+    CECAT7MainHeader copy(*static_cast<const CECAT7MainHeader*>(mh));
+    copy.setMedIOData(NULL);
+    QVERIFY(copy.attributes().contains("ReconstructionDiameter") == false);
+  }
+  if(diameter > 0.0)
+    QCOMPARE(attributes.value("ReconstructionDiameter").toDouble(), diameter);
+  else
+    QVERIFY(attributes.contains("ReconstructionDiameter") == false);
+
+  // ECAT7 -> ECAT7 and ECAT7 -> NIfTI -> ECAT7 (also with CNIFTIConverter): the fields
+  // of the file are kept
+  QStringList same;
+  same << base + "-copy.v";
+  QVERIFY(convertFrames(name, same.last(), CMedIOData::ECAT));
+  QVERIFY(convertFrames(name, base + ".nii", CMedIOData::NIFTI));
+  QCOMPARE(attributesOf(base + ".nii").value("ReconstructionDiameter"), attributes.value("ReconstructionDiameter"));
+  same << base + "-nifti.v";
+  QVERIFY(convertFrames(base + ".nii", same.last(), CMedIOData::ECAT));
+  same << base + "-converter.v";
+  QString error;
+  QVERIFY2(CNIFTIConverter::niftiToEcat(base + ".nii", same.last(), &error), qPrintable(error));
+  foreach(const QString& file, same) {
+    const EcatFields fields = ecatFields(file);
+    QVERIFY2(fields.valid, qPrintable(file));
+    QVERIFY2(fields.fov == fov, qPrintable(file));
+    QVERIFY2(fields.zooms.size() == zooms.size(), qPrintable(file));
+    for(int f = 0; f < zooms.size(); f++)
+      QVERIFY2(fields.zooms.at(f) == static_cast<float>(zooms.at(f)), qPrintable(file));
+    QVERIFY2(attributesOf(file).value("ReconstructionDiameter") == attributes.value("ReconstructionDiameter"), qPrintable(file));
+  }
+
+  // ECAT7 -> Interfile -> ECAT7: the header has the diameter, and the file made from it
+  // the field of view of this diameter for its zoom 1 (Interfile files as libmedio
+  // writes them have no zoom); without diameter it is the width of the image
+  // (the image file of the header is the file with its name and the suffix .v)
+  const QString hvName = base + "-interfile.hv";
+  QVERIFY(convertFrames(name, hvName, CMedIOData::Interfile));
+  QFile hv(hvName);
+  QVERIFY(hv.open(QIODevice::ReadOnly));
+  const QByteArray text = hv.readAll();
+  QCOMPARE(text.contains("%reconstruction diameter (mm)"), diameter > 0.0);
+  QCOMPARE(attributesOf(hvName).value("ReconstructionDiameter"), attributes.value("ReconstructionDiameter"));
+  QVERIFY(convertFrames(hvName, base + "-hv.v", CMedIOData::ECAT));
+  const EcatFields back = ecatFields(base + "-hv.v");
+  QVERIFY(back.valid);
+  QCOMPARE(back.zooms.size(), zooms.size());
+  foreach(double zoom, back.zooms)
+    QCOMPARE(zoom, 1.0);
+  QCOMPARE(back.fov, diameter > 0.0 ? static_cast<float>(diameter / 10.0) : width);
+  QCOMPARE(attributesOf(base + "-hv.v").value("ReconstructionDiameter"), attributes.value("ReconstructionDiameter"));
+}
+
+// The attributes for an ECAT7 main header that is written with sub headers of a zoom:
+// the diameter of the reconstruction times the zoom gives the field of view
+
+void TestMedIOAttributes::ecatReconstructionDiameterWritten()
+{
+  const QJsonObject zoom2{{"ECAT7", QJsonObject{{"Recon_Zoom", 2.0}}}};
+  struct { QJsonObject main; QJsonObject frame; double zoom; double fov; } cases[] = {
+    // (field of view in cm, 0: not set)
+    { QJsonObject{{"ReconstructionDiameter", 346.5}}, QJsonObject(), 1.0, 34.65 },
+    { QJsonObject{{"ReconstructionDiameter", 346.5}}, QJsonObject(), 2.0, 69.3 },
+    { QJsonObject{{"ReconstructionDiameter", 346.5}}, zoom2, 1.0, 69.3 },             // the native zoom of the frame
+    { QJsonObject{{"ReconstructionDiameter", 346.5}}, QJsonObject(), 0.0, 34.65 },    // no zoom: 1
+    { QJsonObject{{"ReconstructionDiameter", 0.0}}, QJsonObject(), 1.0, 0.0 },        // no diameter
+    { QJsonObject{{"ReconstructionDiameter", -1.0}}, zoom2, 1.0, 0.0 },
+    { QJsonObject{{"PatientID", "id"}}, zoom2, 1.0, 0.0 },
+    // the native field the diameter was read from is kept exactly
+    { QJsonObject{{"ReconstructionDiameter", 346.6105}, {"ECAT7", QJsonObject{{"Transaxial_FOV", 69.3221}}}}, zoom2, 1.0, 69.3221 },
+    // another diameter than the one of the native field is set
+    { QJsonObject{{"ReconstructionDiameter", 500.0}, {"ECAT7", QJsonObject{{"Transaxial_FOV", 69.3221}}}}, zoom2, 1.0, 100.0 },
+  };
+
+  for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    const QByteArray row = QByteArray::number(static_cast<int>(i));
+    const QJsonObject attributes = MedIOHeaderMapping::ecatMainAttributes(cases[i].main, cases[i].frame, cases[i].zoom);
+    CECAT7MainHeader header(NULL, CECATMainHeader::ECAT7_Volume16);
+    header.setTransaxial_FOV(0.0f);
+    MedIOHeaderMapping::transfer(attributes, header);
+    QVERIFY2(header.transaxial_FOV() == static_cast<float>(cases[i].fov), row.constData());
+    // (nothing else is changed, and a diameter that is none is not kept either)
+    QVERIFY2(attributes.value("PatientID") == cases[i].main.value("PatientID"), row.constData());
+    QVERIFY2(attributes.value("ECAT7") == cases[i].main.value("ECAT7"), row.constData());
+    QVERIFY2(header.attributes().contains("ReconstructionDiameter") == false, row.constData());
+  }
 }
 
 // Files written matrix by matrix: the type of the file is the one of the matrices

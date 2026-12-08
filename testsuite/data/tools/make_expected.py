@@ -201,6 +201,16 @@ def ecat7_attributes(hdr, subheaders):
     # data units as text or as DICOM code (e.g. "BQML" written by ROVER)
     units = text('data_units')
     put(m, 'Units', ECAT7_UNITS.get(units.lower(), units if re.fullmatch('[A-Z0-9]{1,16}', units) else None))
+    # diameter of the reconstruction (mm): the transaxial field of view (cm) of the
+    # scanner divided by the zoom of the frames (not without a zoom, with different
+    # zooms, or if it is just the width of the images, which says nothing)
+    fov = float(hdr['transaxial_fov'])
+    zooms = set(float(sh['recon_zoom']) for sh in subheaders)
+    widths = set(int(sh['x_dimension']) * float(sh['x_pixel_size']) for sh in subheaders)
+    if fov > 0 and len(zooms) == 1 and min(zooms) > 0:
+        diameter = fov / min(zooms)
+        if not (len(widths) == 1 and abs(diameter - min(widths)) <= 1e-5 * diameter):
+            put(m, 'ReconstructionDiameter', float32_number(fov, 10.0 / min(zooms)))
 
     frames = []
     for sh in subheaders:

@@ -408,7 +408,8 @@ with their positions:
   correction`, and with the keys of the Siemens headers `%decay correction
   reference date (yyyy:mm:dd)` + `%decay correction reference time (hh:mm:ss
   GMT+00:00)` (`DecayCorrectionDateTime`) and `%reconstruction diameter (mm)`
-  (`ReconstructionDiameter`). STIR reads the radionuclide, energy window and
+  (`ReconstructionDiameter`; read from a Siemens header, a diameter of 0, as
+  of an attenuation map, is none). STIR reads the radionuclide, energy window and
   patient position and ignores the others (with a warning). There is no key
   for the manufacturer in STIR or the Siemens headers: `Manufacturer` is not
   written.

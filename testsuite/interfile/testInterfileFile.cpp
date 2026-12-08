@@ -1147,7 +1147,7 @@ void TestInterfileFile::metadataChains_data()
   QTest::addColumn<QByteArray>("units");
   QTest::addColumn<QList<double> >("decayFactors");
   QTest::addColumn<int>("reconType");
-  QTest::addColumn<double>("diameter");   // mm, 0: not given
+  QTest::addColumn<double>("diameter");   // mm, 0: none ("%reconstruction diameter (mm):=0.0"), < 0: the one of the dataset
   QTest::addColumn<double>("width");      // of the image, mm
 
   QTest::newRow("static") << QString() << QByteArray("Bq/ml") << (QList<double>() << 1.02231) << 7 << 7.5 << 2 * 4.07283;
@@ -1182,8 +1182,8 @@ void TestInterfileFile::metadataChains()
     const bool map = (units == "1/cm");
     QByteArray keys = map ? QByteArray("method of reconstruction:=UW-OSEM\r\n")
                           : QByteArray(ReferenceTimeKeys) + "method of reconstruction:=TOF-PSF-OP-OSEM\r\n";
-    if(diameter > 0.0)
-      keys += "%reconstruction diameter (mm):=" + QByteArray::number(diameter) + "\r\n";
+    // (an attenuation map has the diameter 0, which is none)
+    keys += "%reconstruction diameter (mm):=" + QByteArray::number(diameter, 'f', 1) + "\r\n";
     source = writeSiemensImage(m_tmp.path(), "chain-" + tag, map ? QByteArray("isotope name:=\r\n") : QByteArray(LanthanumKeys),
                                keys, map ? (QStringList() << "1" << "1" << "1" << "1")
                                          : (QStringList() << "1.02231" << "1.02231" << "1.02231" << "1.02231"), units);
@@ -1199,6 +1199,8 @@ void TestInterfileFile::metadataChains()
     QCOMPARE(original.value("ReconstructionDiameter").toDouble(), diameter);
   else if(diameter < 0.0)
     diameter = original.value("ReconstructionDiameter").toDouble();
+  else
+    QVERIFY(original.contains("ReconstructionDiameter") == false);
   QVERIFY(original.contains("DeviceSerialNumber") == false && original.contains("StudyDescription") == false);
 
   static const struct { const char* name; const char* suffix; CMedIOData::Format format; } formats[] = {
@@ -1271,6 +1273,13 @@ void TestInterfileFile::metadataChains()
         QVERIFY2(attributes.value(key) == original.value(key), (chain + ": " + key.toLatin1()).constData());
     }
 
+    // the diameter of the reconstruction, in every format (ECAT7: the transaxial field of
+    // view divided by the zoom of the frames)
+    if(diameter > 0.0)
+      QVERIFY2(std::fabs(attributes.value("ReconstructionDiameter").toDouble() - diameter) <= 1e-5 * diameter, chain.constData());
+    else
+      QVERIFY2(attributes.contains("ReconstructionDiameter") == false, chain.constData());
+
     // the reference time of the decay correction: kept by NIfTI and .hv files (ECAT7
     // files have no field for it)
     if(made.chain.contains("ecat") == false)
@@ -1283,10 +1292,6 @@ void TestInterfileFile::metadataChains()
       const QJsonObject expected = firstEcat.value("ECAT7").toObject();
       foreach(const QString& key, main.keys())
       {
-        // (the diameter of the reconstruction is not in an ECAT7 file: the files made
-        // from it have the width of the image as field of view)
-        if(key == "Transaxial_FOV")
-          continue;
         // (numbers: the float32 values of a NIfTI header on the way)
         if(main.value(key).isDouble() && expected.value(key).isDouble())
           QVERIFY2(std::fabs(main.value(key).toDouble() - expected.value(key).toDouble()) <=
@@ -1300,14 +1305,13 @@ void TestInterfileFile::metadataChains()
       if(original.contains("EnergyWindowLowerLimit") == false)
         QVERIFY2(main.value("Lwr_True_Thres").toInt(-1) == 0 && main.value("Upr_True_Thres").toInt(-1) == 0, chain.constData());
 
+      // the transaxial field of view: the diameter of the reconstruction (the zoom of
+      // the frames is 1), on every way, or the width of the image if there is none
       const double fov = main.value("Transaxial_FOV").toDouble() * 10.0;
-      const double imageWidth = width > 0.0 ? width : -1.0;
-      const bool direct = (made.chain.contains("hv") == false || made.chain.startsWith("source -> ecat")) &&
-                          (made.chain.startsWith("ecat ->") == false);
-      if(diameter > 0.0 && direct)
-        QVERIFY2(std::fabs(fov - diameter) < 1e-4 * diameter, chain.constData());
-      else if(imageWidth > 0.0 && diameter <= 0.0)
-        QVERIFY2(std::fabs(fov - imageWidth) < 1e-4 * imageWidth, chain.constData());
+      if(diameter > 0.0)
+        QVERIFY2(std::fabs(fov - diameter) < 1e-5 * diameter, chain.constData());
+      else if(width > 0.0)
+        QVERIFY2(std::fabs(fov - width) < 1e-5 * width, chain.constData());
       QVERIFY2(fov > 0.0 && std::fabs(fov - 583.0) > 1.0 && std::fabs(fov - 600.0) > 1.0, chain.constData());
 
       for(int f = 0; f < frameCount; f++)
