@@ -48,6 +48,7 @@ KEYWORDS = [
     "RadionuclideCodeSequence", "RadiopharmaceuticalCodeSequence",
     "EnergyWindowLowerLimit", "EnergyWindowUpperLimit",
     "SeriesType", "Units", "DecayCorrection", "DecayCorrectionDateTime", "CorrectedImage", "ReconstructionMethod",
+    "ReconstructionDiameter",
     "AttenuationCorrectionMethod", "ScatterCorrectionMethod",
     "ActualFrameDuration", "FrameReferenceTime", "DecayFactor", "DeadTimeFactor",
 ]

@@ -100,6 +100,7 @@ const CMedIOHeaderDictionary::Entry entryTable[] = {
   { "DecayCorrectionDateTime",          0x00189701, "DT", "1",   0, M, DTM,  ""   }, // (0018,9701) time the values are decay corrected to
   { "CorrectedImage",                   0x00280051, "CS", "1-n", 0, M, STRS, ""   }, // (0028,0051) e.g. ATTN, DECY
   { "ReconstructionMethod",             0x00541103, "LO", "1",   0, M, STR,  ""   }, // (0054,1103)
+  { "ReconstructionDiameter",           0x00181100, "DS", "1",   0, M, NUM,  "mm" }, // (0018,1100)
   { "AttenuationCorrectionMethod",      0x00541101, "LO", "1",   0, M, STR,  ""   }, // (0054,1101)
   { "ScatterCorrectionMethod",          0x00541105, "LO", "1",   0, M, STR,  ""   }, // (0054,1105)
 

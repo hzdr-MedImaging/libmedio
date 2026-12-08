@@ -569,7 +569,7 @@ def test_volume_attributes():
 @pytest.mark.parametrize("suffix, stored", [
     (".v", {"DecayFactor"}),            # ECAT7 image sub header
     (".img", {"DeadTimeFactor"}),       # Philips sub header
-    (".hv", set()),                     # Interfile as STIR writes it: no key for them
+    (".hv", {"DecayFactor", "DeadTimeFactor", "FrameReferenceTime"}),  # keys of libmedio
     (".h5", {"DecayFactor", "DeadTimeFactor", "FrameReferenceTime"}),
 ])
 def test_write_volume_attributes(tmp_path, suffix, stored):

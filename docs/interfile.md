@@ -405,8 +405,21 @@ with their positions:
   `radionuclide halflife (sec)[1]`, `radionuclide branching factor[1]`, `energy window
   lower/upper level[1]`, `units` (`Bq/ml`, `kBq/cc`), `method of
   reconstruction`, `method of attenuation correction`, `method of scatter
-  correction`. STIR reads the radionuclide, energy window and patient position
-  and ignores the others (with a warning).
+  correction`, and with the keys of the Siemens headers `%decay correction
+  reference date (yyyy:mm:dd)` + `%decay correction reference time (hh:mm:ss
+  GMT+00:00)` (`DecayCorrectionDateTime`) and `%reconstruction diameter (mm)`
+  (`ReconstructionDiameter`). STIR reads the radionuclide, energy window and
+  patient position and ignores the others (with a warning). There is no key
+  for the manufacturer in STIR or the Siemens headers: `Manufacturer` is not
+  written.
+- The attributes of the frames, with keys of libmedio (STIR has none for
+  them): `decay correction factor[f]` (`DecayFactor`), `dead time correction
+  factor[f]` (`DeadTimeFactor`) and `frame reference time (sec)[f]`
+  (`FrameReferenceTime`). They are read again as attributes of the frames.
+  If the main header has no `ReconstructionMethod` and all frames written
+  have the same (the frames of an ECAT7 file, which gives the method of its
+  reconstruction type with every frame), it is written as `method of
+  reconstruction`.
 - The main header gives the number of frames (`CMedIOData::requiredFrames()`):
   the header is written with the main header and again after every frame, the
   frames at their offsets; a file without all frames cannot be read (the data

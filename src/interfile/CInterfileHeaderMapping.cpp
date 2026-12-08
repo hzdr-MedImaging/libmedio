@@ -370,6 +370,8 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
   putString(json, "ReconstructionMethod", method);
   putString(json, "AttenuationCorrectionMethod", lookup(sources, QStringList() << "method of attenuation correction"));
   putString(json, "ScatterCorrectionMethod", lookup(sources, QStringList() << "method of scatter correction"));
+  // Siemens: the diameter of the reconstructed field of view
+  putNumber(json, "ReconstructionDiameter", lookup(sources, QStringList() << "reconstruction diameter (mm)"));
 
   // the keys of the header
   json[QString::fromLatin1(SectionName)] = section(keys, begin, end);
@@ -448,6 +450,9 @@ QList<QPair<QString, QString> > keysOfAttributes(const QJsonObject& attributes)
   if(birthDate.isValid())
     keys << qMakePair(QString("patient dob"), birthDate.toString("yyyy:MM:dd"));
   putDateTime(keys, attributes.value("AcquisitionDateTime").toString(), "study date", "study time");
+  // (the keys of the Siemens headers: STIR has none for the reference time)
+  putDateTime(keys, attributes.value("DecayCorrectionDateTime").toString(), "%decay correction reference date",
+              "%decay correction reference time");
 
   // radiopharmaceutical (the keys of STIR)
   if(attributes.contains("Radiopharmaceutical"))
@@ -496,8 +501,52 @@ QList<QPair<QString, QString> > keysOfAttributes(const QJsonObject& attributes)
     if(text.isEmpty() == false)
       keys << qMakePair(QString::fromLatin1(methods[i].key), text);
   }
+  // (the key of the Siemens headers)
+  if(attributes.value("ReconstructionDiameter").isDouble() && attributes.value("ReconstructionDiameter").toDouble() > 0.0)
+    keys << qMakePair(QString("%reconstruction diameter (mm)"), textOf(attributes.value("ReconstructionDiameter")));
 
   return keys;
+}
+
+namespace {
+
+// the keys of the frame attributes written by libmedio: key, attribute, factor of the
+// value of the key to the attribute
+const struct { const char* key; const char* attribute; double factor; } frameAttributeKeys[] = {
+  { "decay correction factor", "DecayFactor", 1.0 },
+  { "dead time correction factor", "DeadTimeFactor", 1.0 },
+  { "frame reference time (sec)", "FrameReferenceTime", 1000.0 },
+};
+
+} // namespace
+
+QList<QPair<QString, QString> > keysOfFrameAttributes(const QJsonObject& attributes, int index)
+{
+  QList<QPair<QString, QString> > keys;
+
+  for(unsigned i = 0; i < sizeof(frameAttributeKeys) / sizeof(frameAttributeKeys[0]); i++)
+  {
+    const QJsonValue value = attributes.value(QString::fromLatin1(frameAttributeKeys[i].attribute));
+    if(value.isDouble() && std::isfinite(value.toDouble()))
+      keys << qMakePair(QString("%1[%2]").arg(QString::fromLatin1(frameAttributeKeys[i].key)).arg(index),
+                        QString::number(value.toDouble() / frameAttributeKeys[i].factor, 'g', 15));
+  }
+
+  return keys;
+}
+
+QString reconstructionMethodOfFrames(const QJsonObject& mainAttributes, const QList<QJsonObject>& frames)
+{
+  if(textOf(mainAttributes.value("ReconstructionMethod")).isEmpty() == false || frames.isEmpty())
+    return QString();
+
+  const QString method = textOf(frames.first().value("ReconstructionMethod"));
+  foreach(const QJsonObject& frame, frames)
+  {
+    if(textOf(frame.value("ReconstructionMethod")) != method)
+      return QString();
+  }
+  return method;
 }
 
 namespace {
@@ -559,7 +608,7 @@ bool decayFactor(const CInterfileKeys& keys, int begin, int end, double* factor)
 } // namespace
 
 QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, double duration,
-                            const QString& scanDataType, int tofBin)
+                            const QString& scanDataType, int tofBin, int index)
 {
   QJsonObject json;
 
@@ -568,6 +617,17 @@ QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, doub
   double factor = 0.0;
   if(decayFactor(keys, begin, end, &factor))
     json["DecayFactor"] = factor;
+
+  // the attributes of the frame in a file written by libmedio (the factor of the
+  // image info of a Siemens image is not replaced)
+  for(unsigned i = 0; i < sizeof(frameAttributeKeys) / sizeof(frameAttributeKeys[0]) && index > 0; i++)
+  {
+    const QString attribute = QString::fromLatin1(frameAttributeKeys[i].attribute);
+    double value = 0.0;
+    if(json.contains(attribute) == false &&
+       toNumber(keys.value(QString::fromLatin1(frameAttributeKeys[i].key), QList<int>() << index).trimmed(), &value))
+      json[attribute] = value * frameAttributeKeys[i].factor;
+  }
 
   QJsonObject keysOfFrame = section(keys, begin, end);
   if(scanDataType.isEmpty() == false)

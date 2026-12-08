@@ -377,6 +377,7 @@ struct WrittenFrame
   double scale;
   double start;
   double duration;
+  QJsonObject attributes; // of the frame header (decay factor, reconstruction method, ...)
 };
 
 // the patient position (DICOM) of the main header of a new file, as orientation code
@@ -433,6 +434,7 @@ class CInterfileFilePrivate
     QFile data;                       //!< the data file of a new file
     int numFrames;                    //!< frames of the main header written (0: none written)
     QList<QPair<QString, QString> > attributeKeys;
+    QJsonObject mainAttributes;
     QString orientation;              //!< orientation code of the voxel axes
     QList<WrittenFrame> written;
     CMedIOVolume::DataType dataType;  //!< fixed by the first frame
@@ -460,6 +462,7 @@ class CInterfileFilePrivate
         data.close();
       numFrames = 0;
       attributeKeys.clear();
+      mainAttributes = QJsonObject();
       orientation.clear();
       written.clear();
       dataType = CMedIOVolume::UnknownDataType;
@@ -769,8 +772,11 @@ bool CInterfileFile::readSubHeader(CInterfileFrameHeader*& subHeader, short fram
     begin = f.groupBegin;
     end = f.groupEnd;
   }
+  // (the keys of frame attributes are only looked for in the header of an image of
+  // one data set, as libmedio writes it)
+  const int index = (m_pData->mainHeader == false && m_pData->sets.size() == 1) ? ref.index + 1 : 0;
   MedIOHeaderMapping::transfer(InterfileMapping::frameAttributes(set.keys, begin, end, f.duration,
-                                                                  f.scanDataType, f.tofBin), *subHeader);
+                                                                  f.scanDataType, f.tofBin, index), *subHeader);
 
   m_iErrStatus = MERR_Ok;
   RETURN(true);
@@ -876,6 +882,7 @@ bool CInterfileFile::writeMainHeader(const CInterfileMainHeader& mainHeader)
     const QJsonObject attributes = mainHeader.attributes();
     m_pData->numFrames = mainHeader.numFrames();
     m_pData->attributeKeys = InterfileMapping::keysOfAttributes(attributes);
+    m_pData->mainAttributes = attributes;
     m_pData->position = &stirPosition(attributes.value("PatientPosition").toString());
     m_pData->orientation = QString::fromLatin1(m_pData->position->orientation);
     m_pData->written = QList<WrittenFrame>();
@@ -902,6 +909,17 @@ bool CInterfileFile::writeHeader()
   keys.append("!GENERAL DATA", "");
   for(int i = 0; i < m_pData->attributeKeys.size(); i++)
     keys.append(m_pData->attributeKeys[i].first, m_pData->attributeKeys[i].second);
+  // the reconstruction method of the frames written so far, if the main header has none
+  // (the header is written again with every frame)
+  QList<QJsonObject> frameAttributes;
+  for(int f = 0; f < m_pData->written.size(); f++)
+  {
+    if(m_pData->written[f].written)
+      frameAttributes << m_pData->written[f].attributes;
+  }
+  const QString method = InterfileMapping::reconstructionMethodOfFrames(m_pData->mainAttributes, frameAttributes);
+  if(method.isEmpty() == false)
+    keys.append("method of reconstruction", method);
   keys.append("!GENERAL IMAGE DATA", "");
   keys.append("!type of data", "PET");
   keys.append("imagedata byte order", "LITTLEENDIAN");
@@ -944,6 +962,9 @@ bool CInterfileFile::writeHeader()
     keys.append(QString("data offset in bytes[%1]").arg(f + 1), QString::number(f * frameSize));
     keys.append(QString("image duration (sec)[%1]").arg(f + 1), numberText(frame.duration));
     keys.append(QString("image relative start time (sec)[%1]").arg(f + 1), numberText(frame.start));
+    const QList<QPair<QString, QString> > frameKeys = InterfileMapping::keysOfFrameAttributes(frame.attributes, f + 1);
+    for(int i = 0; i < frameKeys.size(); i++)
+      keys.append(frameKeys[i].first, frameKeys[i].second);
   }
   keys.append("!END OF INTERFILE", "");
 
@@ -1063,6 +1084,7 @@ bool CInterfileFile::writeMatrix(const QByteArray& matrixData, const CInterfileF
     written.scale = subHeader.slope();
     written.start = subHeader.frameStart();
     written.duration = subHeader.frameDuration();
+    written.attributes = subHeader.attributes();
     result = writeHeader();
   }
 

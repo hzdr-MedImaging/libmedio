@@ -305,6 +305,13 @@ const Field mainKeys[] = {
             h.setUpr_True_Thres(v); return value.isNull() || value.toDouble() == v;),
   MEDIO_KEY(MH, "Units", dataUnits(h), return setDataUnits(h, value);),
   MEDIO_DERIVED_KEY(MH, "SeriesType", seriesType(h), return setSeriesType(h, value);),
+  // The diameter of the reconstruction (mm) is the transaxial field of view (cm) of the
+  // file written. It is not read from it: the field is the field of view of the scanner,
+  // of which a reconstruction with a zoom only shows a part.
+  MEDIO_KEY(MH, "ReconstructionDiameter", QJsonValue(QJsonValue::Undefined),
+            if(value.isNull()) return true;
+            if(value.isDouble() == false || value.toDouble() <= 0.0) return false;
+            h.setTransaxial_FOV(static_cast<float>(value.toDouble() / 10.0)); return true;),
 };
 
 // native fields (without the fields describing the image data: magic number,

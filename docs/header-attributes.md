@@ -82,6 +82,22 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
     file, the types 3 to 5 of an image give `SeriesType` (`STATIC`,
     `DYNAMIC` or `GATED`, then `IMAGE`). `CECAT7MainHeader::hasAcquisition_Type()`
     says whether a header got a type or follows the image.
+  - `Transaxial_FOV` (cm) is `ReconstructionDiameter` (DICOM (0018,1100), mm;
+    Siemens Interfile `%reconstruction diameter (mm)`), without it the width
+    of the image, the number of voxels in x times their size: the field of
+    view of a reconstruction with the zoom 1 the sub headers get. It is not
+    read as `ReconstructionDiameter`, as the field of a file is the field of
+    view of the scanner.
+- What is not known is left empty or 0 in an ECAT7 file made from another
+  format, as the fields are read as attributes of the image: no serial number
+  (`DeviceSerialNumber`), study description, energy window (0 keV), scanner
+  model (`System_Type` 0, `ManufacturerModelName`), radiopharmaceutical,
+  isotope or positron fraction (`Branching_Fraction` 0). A new
+  `CECAT7MainHeader` has no serial number, study description or energy
+  window either; its other defaults are those of an ECAT EXACT HR+
+  (`System_Type` 962, `Transaxial_FOV` 58.3 cm, `Branching_Fraction` 1), which
+  the conversions replace. `Calibration_Factor` is 1: the values of the
+  frames are scaled by their scale factors alone.
 - The other formats store only their own fields. The physical values of
   Philips slices scaled to SUV depend on the dose, times, half life and
   weight of the main header: change them before the frames are written.

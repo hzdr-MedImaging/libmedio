@@ -286,6 +286,11 @@ bool frameFromVolume(const CMedIOVolume& volume, CMedIOFrame& f)
 
   f.mainHeader.setNum_Frames(1);
   f.mainHeader.setCalibration_Factor(1.0f);
+  // a volume has no scanner and no radionuclide: no scanner model and no positron
+  // fraction of the defaults of a new header (ECAT EXACT HR+), which would be read as
+  // attributes of the image. The attributes of the source set them, if it has them
+  f.mainHeader.setSystem_Type(0);
+  f.mainHeader.setBranching_Fraction(0.0f);
 
   RETURN(true);
   return true;
@@ -316,6 +321,11 @@ void setEcatGeometry(const CMedIOVolume& v, CECAT7MainHeader& mainHeader, CECAT7
   // the total distance scanned (cm): the axial length of the image (a native field
   // Distance_Scanned of the source is set with its attributes afterwards)
   mainHeader.setDistance_Scanned(static_cast<float>(nz * v.voxelSize(2) / 10.0));
+  // the transaxial field of view (cm): the width of the image, which is the field of
+  // view of a reconstruction with the zoom 1 of the sub header (the diameter of the
+  // reconstruction, attribute ReconstructionDiameter, or a native field Transaxial_FOV
+  // of the source is set with its attributes afterwards)
+  mainHeader.setTransaxial_FOV(static_cast<float>(nx * v.voxelSize(0) / 10.0));
 }
 
 ObliqueOptions::ObliqueOptions()
