@@ -1,0 +1,187 @@
+/*
+  libmedio - C++ I/O Library for loading/saving medical data formats
+             https://github.com/hzdr-MedImaging/libmedio
+
+  Copyright (C) 2004-2026 hzdr.de and contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+*/
+
+//! @file CDicomDataSet.h
+//! @brief private: contains the definition of the class CDicomDataSet
+
+#ifndef CDICOMDATASET_H
+#define CDICOMDATASET_H
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QList>
+#include <QMap>
+#include <QString>
+
+#include "CMedIOHeaderDictionary.h"
+
+//! DICOM tags used by libmedio besides those of CMedIOHeaderDictionary
+namespace DicomTag {
+  const quint32 SpecificCharacterSet = 0x00080005;     // (0008,0005) CS
+  const quint32 CodeValue = 0x00080100;                // (0008,0100) SH
+  const quint32 CodingSchemeDesignator = 0x00080102;   // (0008,0102) SH
+  const quint32 CodingSchemeVersion = 0x00080103;      // (0008,0103) SH
+  const quint32 CodeMeaning = 0x00080104;              // (0008,0104) LO
+  const quint32 Item = 0xFFFEE000;
+  const quint32 ItemDelimitation = 0xFFFEE00D;
+  const quint32 SequenceDelimitation = 0xFFFEE0DD;
+  const quint32 DataSetTrailingPadding = 0xFFFCFFFC;   // (FFFC,FFFC) OB
+}
+
+//! @class CDicomDataSet
+//! @brief a DICOM data set (PS3.5): elements with their tag, value representation and
+//!        value, in the order of their tags
+//!
+//! The data set is decoded from and encoded into the bytes of a DICOM file or of the
+//! DICOM header extension of a NIfTI file (see CNIFTIExtensions.h). It converts the
+//! values of the attributes of CMedIOHeaderDictionary between DICOM and the JSON values
+//! of the format independent header attributes (CMedIOHeader::attributes()).
+//!
+//! The values are held as they are stored in a little endian data set: text as in the
+//! file (see text()), binary numbers in little endian byte order (the values of a big
+//! endian data set are swapped when it is decoded).
+class CDicomDataSet
+{
+  public:
+    //! an element of a data set
+    struct Element {
+      Element() : tag(0) { }
+      Element(quint32 t, const QByteArray& r, const QByteArray& v) : tag(t), vr(r), value(v) { }
+
+      quint32 tag;                  //!< (gggg,eeee) as 0xggggeeee
+      QByteArray vr;                //!< value representation, e.g. "DS"
+      QByteArray value;             //!< the value (without the padding to an even length when set by libmedio)
+      QList<CDicomDataSet> items;   //!< the items of a sequence (SQ)
+    };
+
+    //! how the value representations of the elements are given
+    enum VRMode { DetectVR = 0,     //!< explicit if the bytes after the first tag are a VR, otherwise implicit
+                  ExplicitVR,
+                  ImplicitVR
+                };
+
+    //! how a data set is decoded
+    struct DecodeOptions {
+      DecodeOptions() : vr(DetectVR), bigEndian(false), zeroPadded(false), maxDepth(8) { }
+
+      VRMode vr;
+      bool bigEndian;     //!< byte order of the data
+      bool zeroPadded;    //!< zero bytes behind the last element are padding (header extensions of NIfTI)
+      int maxDepth;       //!< deepest nesting of sequences
+    };
+
+    CDicomDataSet();
+
+    bool isEmpty() const;
+    int size() const;
+    void clear();
+
+    //! @brief the element of a tag, NULL if the data set has none
+    const Element* find(quint32 tag) const;
+    bool contains(quint32 tag) const;
+    //! @brief all elements in the order of their tags
+    QList<Element> elements() const;
+    //! @brief add an element; an element of the same tag is replaced
+    void insert(const Element& element);
+    void remove(quint32 tag);
+
+    //---------------------------------------------------------------------------------------
+    // decoding and encoding
+
+    //! @brief add the elements of an encoded data set
+    //! @return false if the data cannot be decoded; the elements read before the error
+    //!         are kept. Of elements with the same tag the first one is kept.
+    bool decode(const QByteArray& data, const DecodeOptions& options = DecodeOptions());
+
+    //! @brief the data set in explicit VR little endian, sequences and items with their
+    //!        lengths. Elements whose value is too long for the length field of their VR
+    //!        are left out.
+    QByteArray encode() const;
+
+    //! @brief an element in explicit VR little endian (value padded to an even length);
+    //!        empty if the value is too long for the length field of its VR
+    static QByteArray encodeElement(quint32 tag, const QByteArray& vr, const QByteArray& value);
+
+    //---------------------------------------------------------------------------------------
+    // value representations (PS3.5 6.2)
+
+    static bool isKnownVR(const QByteArray& vr);
+    //! @brief true for the value representations with a 4 byte value length in explicit VR
+    static bool hasLongLength(const QByteArray& vr);
+    //! @brief maximum length of a value of the text VRs limited here (AS, CS, SH, DS, IS,
+    //!        LO, PN, UI), 0 for the others
+    static int maxLength(const QByteArray& vr);
+    //! @brief size of the binary numbers of a VR in bytes (US 2, FL 4, FD 8, ...), 1 for
+    //!        the other value representations
+    static int numberSize(const QByteArray& vr);
+
+    //---------------------------------------------------------------------------------------
+    // values
+
+    //! @brief true if the Specific Character Set of the data set is UTF-8 (ISO_IR 192)
+    bool isUtf8() const;
+
+    //! @brief the text of an element without leading and trailing spaces and padding
+    //!        (Latin-1, or UTF-8 if isUtf8()); empty if there is none
+    QString text(quint32 tag) const;
+    static QString decodeText(const QByteArray& value, bool utf8);
+
+    //! @brief text of a string value in Latin-1 (ISO_IR 100), shortened to maxLength()
+    //!        of the VR; a backslash, which separates values in DICOM, is replaced by a
+    //!        space unless the text holds several values
+    //! @param nonAscii set to true if the text has characters beyond ASCII (not changed otherwise)
+    static QByteArray encodeText(const QString& text, const QByteArray& vr, bool multiple = false, bool* nonAscii = NULL);
+
+    //! @brief FD values of an element as numbers multiplied by factor; empty if the value
+    //!        is no array of finite doubles
+    //! @param bigEndian byte order of the value (elements decoded with the VR FD are little endian)
+    static QJsonArray decodeDoubles(const QByteArray& value, bool bigEndian, double factor);
+    //! @brief FD value of an array of numbers multiplied by factor
+    static QByteArray encodeDoubles(const QJsonArray& numbers, double factor);
+
+    //---------------------------------------------------------------------------------------
+    // attributes of CMedIOHeaderDictionary
+
+    //! @brief set the element of an attribute from its JSON value; attributes DICOM
+    //!        stores in a sequence are set in the first item of that sequence
+    //! @return false (nothing changed) if the value cannot be encoded
+    bool setAttribute(const CMedIOHeaderDictionary::Entry& entry, const QJsonValue& value);
+
+    //! @brief set the elements of all attributes of a scope that are valid values of
+    //!        their dictionary entries (see setAttribute())
+    void setAttributes(const QJsonObject& attributes, CMedIOHeaderDictionary::Scope scope);
+
+    //! @brief JSON value of the element of an attribute, Undefined if the data set has
+    //!        no element for it or its value cannot be converted
+    QJsonValue attribute(const CMedIOHeaderDictionary::Entry& entry) const;
+
+    //! @brief add the attributes of a scope the data set has valid values for
+    void attributes(CMedIOHeaderDictionary::Scope scope, QJsonObject& attributes) const;
+
+    //! @brief true if a text set by setAttribute() has characters beyond ASCII: the data
+    //!        set needs a Specific Character Set then (ISO_IR 100)
+    bool hasNonAscii() const;
+
+  private:
+    QMap<quint32, Element> m_elements;
+    bool m_bNonAscii;
+};
+
+#endif // CDICOMDATASET_H
