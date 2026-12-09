@@ -209,7 +209,7 @@ QJsonObject metadataOfDicomDataSet(const QByteArray& data, bool* pmod)
   // frame timing of PMOD: the private block of the creator "PMOD_1"
   for(quint32 block=0x10; block <= 0xFF; block++) {
     const CDicomDataSet::Element* creator = elements.find((PmodGroup << 16) | block);
-    if(creator == NULL || CDicomDataSet::decodeText(creator->value, false) != QLatin1String(PmodCreator))
+    if(creator == NULL || CDicomDataSet::decodeText(creator->value) != QLatin1String(PmodCreator))
       continue;
     if(pmod)
       *pmod = true;

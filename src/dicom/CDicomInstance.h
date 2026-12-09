@@ -1,0 +1,130 @@
+/*
+  libmedio - C++ I/O Library for loading/saving medical data formats
+             https://github.com/hzdr-MedImaging/libmedio
+
+  Copyright (C) 2004-2026 hzdr.de and contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+*/
+
+
+//! @file CDicomInstance.h
+//! @brief private: contains the definition of the class CDicomInstance
+
+#ifndef CDICOMINSTANCE_H
+#define CDICOMINSTANCE_H
+
+#include <QByteArray>
+#include <QString>
+
+#include "CDicomDataSet.h"
+
+//! DICOM tags of the file meta information (PS3.10)
+namespace DicomTag {
+  const quint32 FileMetaInformationGroupLength = 0x00020000;   // (0002,0000) UL
+  const quint32 FileMetaInformationVersion = 0x00020001;       // (0002,0001) OB
+  const quint32 MediaStorageSOPClassUID = 0x00020002;          // (0002,0002) UI
+  const quint32 MediaStorageSOPInstanceUID = 0x00020003;       // (0002,0003) UI
+  const quint32 TransferSyntaxUID = 0x00020010;                // (0002,0010) UI
+  const quint32 ImplementationClassUID = 0x00020012;           // (0002,0012) UI
+  const quint32 ImplementationVersionName = 0x00020013;        // (0002,0013) SH
+}
+
+//! a transfer syntax (PS3.5 10 and annex A)
+struct CDicomTransferSyntax
+{
+  CDicomTransferSyntax() : explicitVR(true), bigEndian(false), deflated(false), encapsulated(false) { }
+
+  //! @brief the transfer syntax of a UID; unknown UIDs are taken as explicit VR little
+  //!        endian with encapsulated (compressed) pixel data, as all transfer syntaxes
+  //!        but the four without compression are
+  static CDicomTransferSyntax ofUID(const QByteArray& uid);
+
+  static const char* const ImplicitVRLittleEndian;           //!< "1.2.840.10008.1.2"
+  static const char* const ExplicitVRLittleEndian;           //!< "1.2.840.10008.1.2.1"
+  static const char* const DeflatedExplicitVRLittleEndian;   //!< "1.2.840.10008.1.2.1.99"
+  static const char* const ExplicitVRBigEndian;              //!< "1.2.840.10008.1.2.2"
+  static const char* const RLELossless;                      //!< "1.2.840.10008.1.2.5"
+
+  QByteArray uid;
+  QString name;        //!< e.g. "JPEG 2000 Image Compression"; the UID for unknown transfer syntaxes
+  bool explicitVR;
+  bool bigEndian;
+  bool deflated;       //!< the data set is compressed with zlib (deflate)
+  bool encapsulated;   //!< the pixel data is stored in fragments (compressed)
+};
+
+//! @class CDicomInstance
+//! @brief a DICOM file (PS3.10): its file meta information, its data set without the
+//!        pixel data, and where its pixel data is
+//!
+//! Read are files with the preamble and the prefix "DICM" in the transfer syntaxes
+//! implicit VR little endian, explicit VR little and big endian and deflated explicit
+//! VR little endian, and the data sets of the transfer syntaxes with compressed pixel
+//! data (the pixel data itself is not decoded here). Files without preamble and file
+//! meta information that start with an element of the group 0008 (or 0002) in little
+//! endian byte order are read as data sets in implicit or explicit VR.
+class CDicomInstance
+{
+  public:
+    CDicomInstance();
+
+    //! @brief true if the file is a DICOM file: it has the prefix "DICM" followed by the
+    //!        file meta information, or it starts like a data set without them (see above)
+    static bool isDicomFile(const QString& fileName);
+
+    //! @brief read the file meta information and the data set up to the pixel data
+    //! @return false if the file cannot be read, error() gives the reason
+    bool read(const QString& fileName);
+
+    //! @brief the pixel data of the file read: the value of the element pixelTag() in
+    //!        little endian byte order (a big endian value is swapped as its VR and
+    //!        @p bytesPerValue say, which gives the size of the values of an OW element in
+    //!        bytes, e.g. 2 for Bits Allocated 16)
+    //! @return false if the file has no pixel data, the pixel data is encapsulated
+    //!         (compressed) or cannot be read; error() gives the reason
+    bool readPixelData(QByteArray& data, int bytesPerValue = 2);
+
+    QString fileName() const;
+    QString error() const;
+
+    //! @brief the transfer syntax of the data set (implicit or explicit VR little endian,
+    //!        as the data starts, for files without file meta information)
+    const CDicomTransferSyntax& transferSyntax() const;
+    //! @brief the file meta information (group 0002), empty for files without
+    const CDicomDataSet& metaInformation() const;
+    //! @brief the data set without pixel data
+    const CDicomDataSet& dataSet() const;
+
+    //! @brief the pixel data element of the data set: Pixel Data (7FE0,0010), Float Pixel
+    //!        Data (7FE0,0008) or Double Float Pixel Data (7FE0,0009); 0 if it has none
+    quint32 pixelTag() const;
+    //! @brief length of the pixel data in bytes, -1 for encapsulated pixel data
+    qint64 pixelLength() const;
+    //! @brief offset of the pixel data in the file (deflated files: in the data set)
+    qint64 pixelOffset() const;
+
+  private:
+    QString m_fileName;
+    QString m_error;
+    CDicomTransferSyntax m_syntax;
+    CDicomDataSet m_meta;
+    CDicomDataSet m_dataSet;
+    quint32 m_pixelTag;
+    QByteArray m_pixelVR;
+    qint64 m_pixelLength;
+    qint64 m_pixelOffset;
+    qint64 m_dataSetOffset;   //!< offset of the data set in the file
+};
+
+#endif // CDICOMINSTANCE_H

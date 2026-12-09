@@ -29,6 +29,7 @@
 #include <QList>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 
 #include "CMedIOHeaderDictionary.h"
 
@@ -39,6 +40,10 @@ namespace DicomTag {
   const quint32 CodingSchemeDesignator = 0x00080102;   // (0008,0102) SH
   const quint32 CodingSchemeVersion = 0x00080103;      // (0008,0103) SH
   const quint32 CodeMeaning = 0x00080104;              // (0008,0104) LO
+  const quint32 PixelRepresentation = 0x00280103;      // (0028,0103) US
+  const quint32 FloatPixelData = 0x7FE00008;           // (7FE0,0008) OF
+  const quint32 DoubleFloatPixelData = 0x7FE00009;     // (7FE0,0009) OD
+  const quint32 PixelData = 0x7FE00010;                // (7FE0,0010) OB or OW
   const quint32 Item = 0xFFFEE000;
   const quint32 ItemDelimitation = 0xFFFEE00D;
   const quint32 SequenceDelimitation = 0xFFFEE0DD;
@@ -57,6 +62,19 @@ namespace DicomTag {
 //! The values are held as they are stored in a little endian data set: text as in the
 //! file (see text()), binary numbers in little endian byte order (the values of a big
 //! endian data set are swapped when it is decoded).
+//!
+//! Implicit VR: the value representations are those of the data dictionary of DICOM
+//! (DicomDictionary); private elements other than private creators and unknown elements
+//! are UN. The elements whose value representation depends on Pixel Representation
+//! (0028,0103), e.g. Smallest Image Pixel Value, are SS for signed pixels and US otherwise.
+//!
+//! Text is decoded with the Specific Character Set (0008,0005) of the data set, which
+//! the items of its sequences inherit: the single byte sets of ISO 8859 (ISO_IR 100 to
+//! 203), TIS 620 (ISO_IR 166), JIS X 0201 (ISO_IR 13), UTF-8 (ISO_IR 192), GB18030 and
+//! GBK, and with the code extensions of ISO 2022 the multi byte sets of Japanese (ISO
+//! 2022 IR 87 and 159), Korean (ISO 2022 IR 149) and simplified Chinese (ISO 2022 IR
+//! 58). Without a character set, and for sets that are not known, text is taken as
+//! Latin-1.
 class CDicomDataSet
 {
   public:
@@ -79,12 +97,25 @@ class CDicomDataSet
 
     //! how a data set is decoded
     struct DecodeOptions {
-      DecodeOptions() : vr(DetectVR), bigEndian(false), zeroPadded(false), maxDepth(8) { }
+      DecodeOptions() : vr(DetectVR), bigEndian(false), zeroPadded(false), maxDepth(8), stopAtPixelData(false) { }
 
       VRMode vr;
       bool bigEndian;     //!< byte order of the data
       bool zeroPadded;    //!< zero bytes behind the last element are padding (header extensions of NIfTI)
       int maxDepth;       //!< deepest nesting of sequences
+      bool stopAtPixelData; //!< stop before the value of Pixel Data, Float Pixel Data or Double Float
+                            //!< Pixel Data of the data set itself (not of the items of its sequences)
+    };
+
+    //! where the decoding of a data set ended
+    struct DecodeResult {
+      DecodeResult() : end(0), pixelTag(0), pixelLength(0), pixelOffset(0) { }
+
+      qint64 end;            //!< offset behind the last byte decoded
+      quint32 pixelTag;      //!< tag of the pixel data element decoding stopped at, 0 if it did not
+      QByteArray pixelVR;    //!< its value representation
+      quint32 pixelLength;   //!< length of its value, 0xFFFFFFFF if undefined (encapsulated pixel data)
+      qint64 pixelOffset;    //!< offset of its value (encapsulated: of the first item)
     };
 
     CDicomDataSet();
@@ -108,7 +139,7 @@ class CDicomDataSet
     //! @brief add the elements of an encoded data set
     //! @return false if the data cannot be decoded; the elements read before the error
     //!         are kept. Of elements with the same tag the first one is kept.
-    bool decode(const QByteArray& data, const DecodeOptions& options = DecodeOptions());
+    bool decode(const QByteArray& data, const DecodeOptions& options = DecodeOptions(), DecodeResult* result = NULL);
 
     //! @brief the data set in explicit VR little endian, sequences and items with their
     //!        lengths. Elements whose value is too long for the length field of their VR
@@ -135,13 +166,33 @@ class CDicomDataSet
     //---------------------------------------------------------------------------------------
     // values
 
-    //! @brief true if the Specific Character Set of the data set is UTF-8 (ISO_IR 192)
-    bool isUtf8() const;
+    //! @brief the Specific Character Set (0008,0005) the text of the data set is decoded
+    //!        with: its own one, otherwise the one of the data set holding it
+    QByteArray characterSet() const;
+    //! @brief set the character set of a data set without Specific Character Set and of
+    //!        the items of its sequences that have none (decode() does this for the
+    //!        data set it decodes)
+    void inheritCharacterSet(const QByteArray& characterSet);
 
-    //! @brief the text of an element without leading and trailing spaces and padding
-    //!        (Latin-1, or UTF-8 if isUtf8()); empty if there is none
+    //! @brief the text of an element without leading and trailing spaces and padding;
+    //!        empty if there is none
     QString text(quint32 tag) const;
-    static QString decodeText(const QByteArray& value, bool utf8);
+    //! @brief the values of an element with text, which a backslash separates, each
+    //!        without leading and trailing spaces; empty if there is none
+    QStringList texts(quint32 tag) const;
+    //! @brief text of a value in a character set (see above)
+    static QString decodeText(const QByteArray& value, const QByteArray& characterSet = QByteArray());
+
+    //! @brief the numbers of an element: the values of the text VRs DS and IS and of
+    //!        other text, the binary numbers of US, SS, UL, SL, UV, SV, FL and FD, and
+    //!        the tags of AT (as 0xggggeeee)
+    //! @return false (no values) if the data set has no such element, the element is
+    //!         empty or a value is no finite number
+    bool numbers(quint32 tag, QList<double>& values) const;
+    //! @brief number index of an element (see numbers()), defaultValue if it has none
+    double number(quint32 tag, double defaultValue = 0.0, int index = 0) const;
+    //! @brief true if the element has at least count numbers
+    bool hasNumbers(quint32 tag, int count = 1) const;
 
     //! @brief text of a string value in Latin-1 (ISO_IR 100), shortened to maxLength()
     //!        of the VR; a backslash, which separates values in DICOM, is replaced by a
@@ -181,6 +232,7 @@ class CDicomDataSet
 
   private:
     QMap<quint32, Element> m_elements;
+    QByteArray m_characterSet;   //!< inherited Specific Character Set
     bool m_bNonAscii;
 };
 

@@ -35,6 +35,7 @@ src/                       # the library
   nifti/, nifti/nifti1/, nifti/nifti2/  # NIfTI and CNIFTIConverter (ECAT7/Philips <-> NIfTI)
   interfile/               # Interfile (see docs/interfile.md)
   hdf5/                    # HDF5 (optional, CMake option MEDIO_WITH_HDF5; reading and writing the layout of docs/hdf5.md)
+  dicom/                   # DICOM data sets and files (private: data dictionary, Part 10 reader), used by the DICOM extension of NIfTI
   philips/                 # Philips PET formats
   micropet/                # Siemens Concorde microPET
   helpers/                 # shared utilities
@@ -52,6 +53,8 @@ testsuite/                 # QtTest/CTest test suite
   hdf5/                    # identification, reading and writing of HDF5 files, with and without HDF5 support
                            # (data/: fixtures made with h5py, data/itk/: images of ITK, data/minc/: MINC 2 files);
                            # tools/: prototype and checker of the HDF5 layout (docs/hdf5.md), Python
+  dicom/                   # DICOM data sets and files: dictionary, transfer syntaxes, character sets
+                           # (data/: synthetic files made with pydicom)
 python/                    # Python bindings and their tests
 r/                         # R package Rmedio (bundles src/ via r/tools/vendor.sh, see r/README.md)
 conda.recipe/              # conda recipes for conda-forge (libmedio; pmedio, r-rmedio in python/, r/conda.recipe), build-local.sh
@@ -133,6 +136,8 @@ Run the checks that match the files you touched:
 | `testsuite/nifti/data/` | regenerate with `generate_fixtures.py` into a temporary directory and compare byte by byte |
 | `testsuite/interfile/data/` | made with `make_sinogram_fixture.py` from the files of a sinogram, which are not in the repository: do not change the files; with the original files, regenerate into a temporary directory and compare byte by byte |
 | `testsuite/attributes/data/` | regenerate with `generate_dictionary.py` into a temporary directory and compare byte by byte |
+| `testsuite/dicom/data/` | regenerate with `generate_fixtures.py` (pydicom, numpy) into a temporary directory and compare byte by byte (the bytes of `deflated.dcm` depend on the zlib library: there `expected.json` has to be identical and the test has to pass with the regenerated file) |
+| `src/dicom/CDicomDictionaryData.h`, the version of pydicom of the CI | `python3 scripts/generate_dicom_dictionary.py --check` |
 | `testsuite/hdf5/data/` | regenerate with `generate_fixtures.py` (h5py; `itk/generate_fixtures.py`: h5py and SimpleITK; `minc/generate_fixtures.py`: the MINC tools, h5py and nibabel) into a temporary directory: `expected.json` has to be identical, and the tests have to pass with the regenerated files (`-DMEDIO_WITH_HDF5=ON`) |
 | `conda.recipe/`, `python/conda.recipe/`, `r/conda.recipe/`, `conda-packages.yml`, versions | `conda.recipe/build-local.sh <librtdebug checkout>` (rattler-build, `conda-forge-pinning`); the workflow `conda-packages.yml` builds and tests them in the pull request. `PKG_VERSION`, the recipes, `python/pyproject.toml` and `r/DESCRIPTION` have the same version |
 | Time or date handling | run the tests with several time zones, e.g. `TZ=UTC`, `TZ=Europe/Berlin`, `TZ=Asia/Tokyo` |
@@ -151,7 +156,9 @@ because librtdebug or COREG were not available).
   `"generator": "manual"`), the NIfTI fixtures in `testsuite/nifti/data/` with
   `generate_fixtures.py`, the HDF5 fixtures and `expected.json` in `testsuite/hdf5/data/`,
   `testsuite/hdf5/data/itk/` and `testsuite/hdf5/data/minc/` with their `generate_fixtures.py`, `testsuite/attributes/data/dicom_dictionary.json` with
-  `generate_dictionary.py`. Change the script or the data and regenerate.
+  `generate_dictionary.py`, the DICOM fixtures and `expected.json` in `testsuite/dicom/data/` with
+  `generate_fixtures.py`, the data dictionary `src/dicom/CDicomDictionaryData.h` with
+  `scripts/generate_dicom_dictionary.py`. Change the script or the data and regenerate.
 - **Expected values come from independent implementations** (nibabel, numpy,
   pydicom, documented manual values), never from libmedio itself, so libmedio
   is not validated against its own output.

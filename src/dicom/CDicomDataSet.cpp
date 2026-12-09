@@ -21,11 +21,13 @@
 //! @brief private: contains the implementation of the class CDicomDataSet
 
 #include "CDicomDataSet.h"
+#include "CDicomDictionary.h"
 #include "CMedIOHeaderMapping.h"
 
 #include <QJsonArray>
 #include <QRegExp>
 #include <QStringList>
+#include <QTextCodec>
 #include <QtEndian>
 
 #include <cmath>
@@ -54,22 +56,6 @@ void append32(QByteArray& out, quint32 v)
   out.append(reinterpret_cast<const char*>(b), 4);
 }
 
-// VR of an element in implicit VR
-QByteArray implicitVR(quint32 tag)
-{
-  const CMedIOHeaderDictionary::Entry* entry = CMedIOHeaderDictionary::entry(tag);
-  if(entry != NULL)
-    return QByteArray(entry->vr);
-  if(tag == 0x00540016 || tag == 0x00540013)
-    return "SQ";
-  if(tag == DicomTag::SpecificCharacterSet) return "CS";
-  if(tag == DicomTag::CodeValue || tag == DicomTag::CodingSchemeDesignator || tag == DicomTag::CodingSchemeVersion) return "SH";
-  if(tag == DicomTag::CodeMeaning) return "LO";
-  if(((tag >> 16) & 1) != 0 && (tag & 0xFF00) == 0)
-    return "LO"; // private creator
-  return "UN";
-}
-
 // swap the binary numbers of a value
 void swapNumbers(QByteArray& value, int size)
 {
@@ -82,14 +68,64 @@ void swapNumbers(QByteArray& value, int size)
   }
 }
 
+// The elements whose value representation is US or SS, depending on Pixel Representation
+// (0028,0103) of their data set (PS3.6). The data dictionary gives US: elements decoded
+// in implicit VR become SS if the pixels are signed.
+void signedPixelElements(CDicomDataSet& dataSet)
+{
+  static const quint32 tags[] = { 0x00280106, 0x00280107, 0x00280108, 0x00280109, 0x00280110, 0x00280111,
+                                  0x00280120, 0x00280121 };
+
+  const CDicomDataSet::Element* representation = dataSet.find(DicomTag::PixelRepresentation);
+  if(representation == NULL || representation->value.size() != 2 || representation->value[0] != 1)
+    return;
+
+  for(unsigned i=0; i < sizeof(tags) / sizeof(tags[0]); i++) {
+    const CDicomDataSet::Element* e = dataSet.find(tags[i]);
+    if(e != NULL && e->vr == "US" && DicomDictionary::isPrivate(e->tag) == false) {
+      CDicomDataSet::Element changed = *e;
+      changed.vr = "SS";
+      dataSet.insert(changed);
+    }
+  }
+}
+
+// the codec of a defined term of Specific Character Set (PS3.3 C.12.1.1.2), with or
+// without code extensions ("ISO_IR 100", "ISO 2022 IR 100"); NULL for Latin-1, the
+// default repertoire and unknown terms
+QTextCodec* codecOfCharacterSet(const QByteArray& term)
+{
+  static const struct { const char* number; const char* codec; } sets[] = {
+    { "101", "ISO-8859-2" }, { "109", "ISO-8859-3" }, { "110", "ISO-8859-4" }, { "144", "ISO-8859-5" },
+    { "127", "ISO-8859-6" }, { "126", "ISO-8859-7" }, { "138", "ISO-8859-8" }, { "148", "ISO-8859-9" },
+    { "203", "ISO-8859-15" }, { "166", "TIS-620" }, { "13", "Shift_JIS" }, { "192", "UTF-8" },
+  };
+
+  const QByteArray name = term.trimmed();
+  if(name == "GB18030" || name == "GBK")
+    return QTextCodec::codecForName(name);
+
+  QByteArray number;
+  if(name.startsWith("ISO_IR "))
+    number = name.mid(7).trimmed();
+  else if(name.startsWith("ISO 2022 IR "))
+    number = name.mid(12).trimmed();
+  for(unsigned i=0; i < sizeof(sets) / sizeof(sets[0]); i++) {
+    if(number == sets[i].number)
+      return QTextCodec::codecForName(sets[i].codec);
+  }
+  return NULL;
+}
+
 //---------------------------------------------------------------------------------------------
 // decoding (explicit or implicit VR)
 
 class Decoder
 {
   public:
-    Decoder(const QByteArray& data, const CDicomDataSet::DecodeOptions& options)
-      : m_d(data), m_options(options), m_big(options.bigEndian), m_explicit(options.vr != CDicomDataSet::ImplicitVR)
+    Decoder(const QByteArray& data, const CDicomDataSet::DecodeOptions& options, CDicomDataSet::DecodeResult* result)
+      : m_d(data), m_options(options), m_pResult(result), m_big(options.bigEndian),
+        m_explicit(options.vr != CDicomDataSet::ImplicitVR), m_stopped(false)
     {
       // explicit VR if the bytes after the first tag are a VR (as nibabel does it)
       if(options.vr == CDicomDataSet::DetectVR)
@@ -133,15 +169,45 @@ class Decoder
             pos += 8;
           }
         } else {
-          e.vr = implicitVR(tag);
+          e.vr = DicomDictionary::vr(tag);
           length = u32(pos + 4);
           pos += 8;
         }
 
-        if(e.vr == "SQ" || length == 0xFFFFFFFF) {
+        if(depth == 0 && m_options.stopAtPixelData &&
+           (tag == DicomTag::PixelData || tag == DicomTag::FloatPixelData || tag == DicomTag::DoubleFloatPixelData)) {
+          if(m_pResult != NULL) {
+            m_pResult->pixelTag = tag;
+            m_pResult->pixelVR = e.vr;
+            m_pResult->pixelLength = length;
+            m_pResult->pixelOffset = pos;
+          }
+          m_stopped = true;
+          return true;
+        }
+
+        if((e.vr == "OB" || e.vr == "OW") && length == 0xFFFFFFFF) {
+          // an encapsulated value (e.g. the compressed pixel data of an icon): its
+          // fragments are skipped, the element has no value
+          if(fragments(pos, end) == false)
+            return false;
+        } else if(e.vr == "SQ" || length == 0xFFFFFFFF) {
           const bool undefinedSequence = (length == 0xFFFFFFFF);
           const qint64 sequenceEnd = undefinedSequence ? end : pos + length;
-          if(sequenceEnd > end || items(pos, sequenceEnd, undefinedSequence, depth + 1, e.items) == false)
+          // a sequence of unknown VR in an explicit VR data set is encoded in implicit VR
+          // little endian (PS3.5 6.2.2)
+          const bool unknown = m_explicit && e.vr == "UN";
+          const bool explicitVR = m_explicit;
+          const bool big = m_big;
+          if(unknown) {
+            m_explicit = false;
+            m_big = false;
+            e.vr = "SQ";
+          }
+          const bool ok = sequenceEnd <= end && items(pos, sequenceEnd, undefinedSequence, depth + 1, e.items);
+          m_explicit = explicitVR;
+          m_big = big;
+          if(ok == false)
             return false;
           if(undefinedSequence == false)
             pos = sequenceEnd;
@@ -164,7 +230,25 @@ class Decoder
       return true;
     }
 
+    bool stopped() const { return m_stopped; }
+
   private:
+    // the fragments of an encapsulated value, up to the sequence delimitation
+    bool fragments(qint64& pos, qint64 end)
+    {
+      while(pos + 8 <= end) {
+        const quint32 tag = tagAt(pos);
+        const quint32 length = u32(pos + 4);
+        pos += 8;
+        if(tag == DicomTag::SequenceDelimitation)
+          return true;
+        if(tag != DicomTag::Item || length == 0xFFFFFFFF || pos + length > end)
+          return false;
+        pos += length;
+      }
+      return false;
+    }
+
     quint16 u16(qint64 pos) const
     {
       const uchar* p = reinterpret_cast<const uchar*>(m_d.constData()) + pos;
@@ -213,6 +297,7 @@ class Decoder
             return false;
           pos = itemEnd;
         }
+        signedPixelElements(item);
         list.append(item);
       }
       return undefinedLength == false && pos == end;
@@ -220,8 +305,10 @@ class Decoder
 
     const QByteArray& m_d;
     const CDicomDataSet::DecodeOptions m_options;
+    CDicomDataSet::DecodeResult* m_pResult;
     bool m_big;
     bool m_explicit;
+    bool m_stopped;
 };
 
 //---------------------------------------------------------------------------------------------
@@ -313,9 +400,9 @@ CDicomDataSet codeItem(const QJsonObject& code, bool* nonAscii)
 }
 
 // JSON value of a DICOM value, Undefined if it cannot be converted
-QJsonValue decodedValue(const CMedIOHeaderDictionary::Entry& entry, const CDicomDataSet::Element& e, bool utf8)
+QJsonValue decodedValue(const CMedIOHeaderDictionary::Entry& entry, const CDicomDataSet::Element& e, const QByteArray& characterSet)
 {
-  const QString s = CDicomDataSet::decodeText(e.value, utf8);
+  const QString s = CDicomDataSet::decodeText(e.value, characterSet);
 
   switch(entry.type) {
     case CMedIOHeaderDictionary::String:
@@ -382,8 +469,9 @@ QJsonValue decodedValue(const CMedIOHeaderDictionary::Entry& entry, const CDicom
       QJsonObject code;
       for(unsigned i=0; i < sizeof(codeFields) / sizeof(codeFields[0]); i++) {
         const CDicomDataSet::Element* field = e.items.first().find(codeFields[i].tag);
-        if(field != NULL && CDicomDataSet::decodeText(field->value, utf8).isEmpty() == false)
-          code[QLatin1String(codeFields[i].key)] = CDicomDataSet::decodeText(field->value, utf8);
+        const QString text = e.items.first().text(codeFields[i].tag);
+        if(field != NULL && text.isEmpty() == false)
+          code[QLatin1String(codeFields[i].key)] = text;
       }
       if(code.isEmpty() == false)
         return QJsonValue(code);
@@ -415,6 +503,7 @@ int CDicomDataSet::size() const
 void CDicomDataSet::clear()
 {
   m_elements.clear();
+  m_characterSet.clear();
   m_bNonAscii = false;
 }
 
@@ -447,11 +536,21 @@ void CDicomDataSet::remove(quint32 tag)
 //---------------------------------------------------------------------------------------------
 // decoding and encoding
 
-bool CDicomDataSet::decode(const QByteArray& data, const DecodeOptions& options)
+bool CDicomDataSet::decode(const QByteArray& data, const DecodeOptions& options, DecodeResult* decoded)
 {
   ENTER();
   qint64 pos = 0;
-  bool result = Decoder(data, options).dataSet(pos, data.size(), false, 0, *this);
+  if(decoded != NULL)
+    *decoded = DecodeResult();
+
+  Decoder decoder(data, options, decoded);
+  bool result = decoder.dataSet(pos, data.size(), false, 0, *this);
+  if(decoded != NULL)
+    decoded->end = decoder.stopped() ? decoded->pixelOffset : pos;
+
+  signedPixelElements(*this);
+  inheritCharacterSet(m_characterSet);
+
   RETURN(result);
   return result;
 }
@@ -541,24 +640,155 @@ int CDicomDataSet::numberSize(const QByteArray& vr)
 //---------------------------------------------------------------------------------------------
 // values
 
-bool CDicomDataSet::isUtf8() const
+QByteArray CDicomDataSet::characterSet() const
 {
-  const Element* charset = find(DicomTag::SpecificCharacterSet);
-  return charset != NULL && charset->value.contains("ISO_IR 192");
+  const Element* own = find(DicomTag::SpecificCharacterSet);
+  return own != NULL ? own->value : m_characterSet;
+}
+
+void CDicomDataSet::inheritCharacterSet(const QByteArray& characterSet)
+{
+  m_characterSet = characterSet;
+
+  const QByteArray set = this->characterSet();
+  for(QMap<quint32, Element>::iterator e = m_elements.begin(); e != m_elements.end(); ++e) {
+    for(int i=0; i < e->items.size(); i++)
+      e->items[i].inheritCharacterSet(set);
+  }
 }
 
 QString CDicomDataSet::text(quint32 tag) const
 {
   const Element* e = find(tag);
-  return e == NULL ? QString() : decodeText(e->value, isUtf8());
+  return e == NULL ? QString() : decodeText(e->value, characterSet());
 }
 
-QString CDicomDataSet::decodeText(const QByteArray& value, bool utf8)
+QStringList CDicomDataSet::texts(quint32 tag) const
+{
+  QStringList values;
+  const Element* e = find(tag);
+  if(e != NULL && e->value.isEmpty() == false) {
+    const QString decoded = decodeText(e->value, characterSet());
+    if(e->vr == "LT" || e->vr == "ST" || e->vr == "UT" || e->vr == "UR") {
+      // text with a single value, which may contain a backslash
+      values.append(decoded);
+    } else {
+      foreach(const QString& part, decoded.split(QChar('\\')))
+        values.append(part.trimmed());
+    }
+  }
+  return values;
+}
+
+QString CDicomDataSet::decodeText(const QByteArray& value, const QByteArray& characterSet)
 {
   QByteArray b = value;
   while(b.endsWith('\0') || b.endsWith(' '))
     b.chop(1);
-  return (utf8 ? QString::fromUtf8(b) : QString::fromLatin1(b)).trimmed();
+
+  const QList<QByteArray> terms = characterSet.split('\\');
+  QTextCodec* codec = NULL;
+  for(int i=0; i < terms.size() && codec == NULL; i++)
+    codec = codecOfCharacterSet(terms[i]);
+
+  // code extensions (ISO 2022): the multi byte character sets are switched to with
+  // escape sequences
+  if(terms.size() > 1 && b.contains('\x1b')) {
+    QTextCodec* extended = NULL;
+    foreach(const QByteArray& term, terms) {
+      const QByteArray name = term.trimmed();
+      if(name == "ISO 2022 IR 87" || name == "ISO 2022 IR 159") {
+        extended = QTextCodec::codecForName("ISO-2022-JP");
+      } else if(name == "ISO 2022 IR 149") {
+        extended = QTextCodec::codecForName("EUC-KR");
+        b.replace("\x1b$)C", "");
+      } else if(name == "ISO 2022 IR 58") {
+        extended = QTextCodec::codecForName("GB2312");
+        b.replace("\x1b$)A", "");
+      }
+    }
+    if(extended != NULL)
+      codec = extended;
+  }
+
+  return (codec != NULL ? codec->toUnicode(b) : QString::fromLatin1(b)).trimmed();
+}
+
+bool CDicomDataSet::numbers(quint32 tag, QList<double>& values) const
+{
+  values.clear();
+  const Element* e = find(tag);
+  if(e == NULL || e->value.isEmpty())
+    return false;
+
+  const QByteArray& vr = e->vr;
+  const uchar* p = reinterpret_cast<const uchar*>(e->value.constData());
+  const int size = numberSize(vr);
+  const bool binary = (vr == "US" || vr == "SS" || vr == "UL" || vr == "SL" || vr == "UV" || vr == "SV" ||
+                       vr == "FL" || vr == "FD");
+
+  if(binary) {
+    if(e->value.size() % size != 0)
+      return false;
+    for(int i=0; i < e->value.size(); i += size) {
+      double d = 0.0;
+      if(vr == "US")      d = qFromLittleEndian<quint16>(p + i);
+      else if(vr == "SS") d = qFromLittleEndian<qint16>(p + i);
+      else if(vr == "UL") d = qFromLittleEndian<quint32>(p + i);
+      else if(vr == "SL") d = qFromLittleEndian<qint32>(p + i);
+      else if(vr == "UV") d = static_cast<double>(qFromLittleEndian<quint64>(p + i));
+      else if(vr == "SV") d = static_cast<double>(qFromLittleEndian<qint64>(p + i));
+      else if(vr == "FL") {
+        const quint32 bits = qFromLittleEndian<quint32>(p + i);
+        float f = 0.0f;
+        memcpy(&f, &bits, sizeof(f));
+        d = f;
+      } else {
+        const quint64 bits = qFromLittleEndian<quint64>(p + i);
+        memcpy(&d, &bits, sizeof(d));
+      }
+      values.append(d);
+    }
+  } else if(vr == "AT") {
+    // tags: group and element
+    if(e->value.size() % 4 != 0)
+      return false;
+    for(int i=0; i < e->value.size(); i += 4)
+      values.append((static_cast<quint32>(qFromLittleEndian<quint16>(p + i)) << 16) | qFromLittleEndian<quint16>(p + i + 2));
+  } else if(vr == "OB" || vr == "OW" || vr == "OF" || vr == "OD" || vr == "OL" || vr == "OV" || vr == "UN" ||
+            vr == "SQ") {
+    return false;
+  } else {
+    foreach(const QString& part, decodeText(e->value).split(QChar('\\'))) {
+      bool ok = false;
+      const double d = part.trimmed().toDouble(&ok);
+      if(ok == false) {
+        values.clear();
+        return false;
+      }
+      values.append(d);
+    }
+  }
+
+  foreach(double d, values) {
+    if(std::isfinite(d) == false) {
+      values.clear();
+      return false;
+    }
+  }
+  return values.isEmpty() == false;
+}
+
+double CDicomDataSet::number(quint32 tag, double defaultValue, int index) const
+{
+  QList<double> values;
+  return (numbers(tag, values) && index >= 0 && index < values.size()) ? values[index] : defaultValue;
+}
+
+bool CDicomDataSet::hasNumbers(quint32 tag, int count) const
+{
+  QList<double> values;
+  return numbers(tag, values) && values.size() >= count;
 }
 
 QByteArray CDicomDataSet::encodeText(const QString& text, const QByteArray& vr, bool multiple, bool* nonAscii)
@@ -669,7 +899,7 @@ QJsonValue CDicomDataSet::attribute(const CMedIOHeaderDictionary::Entry& entry) 
   }
 
   if(e != NULL) {
-    const QJsonValue value = decodedValue(entry, *e, isUtf8());
+    const QJsonValue value = decodedValue(entry, *e, characterSet());
     if(value.isUndefined() == false && CMedIOHeaderDictionary::isValid(entry, value))
       return value;
   }
