@@ -102,5 +102,72 @@
         "DecayFactor": 1.0528
       }
     ]
+  },
+  "dicom_section": {
+    "main": {
+      "AccessionNumber": null,
+      "AcquisitionDate": "20260603",
+      "AcquisitionNumber": 101001,
+      "AcquisitionTime": "190456.837",
+      "AxialAcceptance": 79.0,
+      "CollimatorType": "NONE",
+      "ContentDate": "20260603",
+      "ContentTime": "190456.837",
+      "ConvolutionKernel": [
+        "ALL_PASS 0.0 0.0"
+      ],
+      "CountsSource": "EMISSION",
+      "DateOfLastCalibration": [
+        "20260603",
+        "20260504"
+      ],
+      "DoseCalibrationFactor": 31923500.0,
+      "ImageComments": "Research",
+      "ImageType": [
+        "ORIGINAL",
+        "PRIMARY"
+      ],
+      "Laterality": null,
+      "Modality": "PT",
+      "NumberOfTimeSlots": 1,
+      "PositionReferenceIndicator": null,
+      "RadiopharmaceuticalInformationSequence": [
+        {
+          "RadiopharmaceuticalStartTime": "174000.000000",
+          "RadionuclideCodeSequence": [
+            {
+              "CodeValue": "C-127A1",
+              "CodingSchemeDesignator": "SRT",
+              "CodeMeaning": "^61^Copper",
+              "MappingResource": "DCMR",
+              "ContextGroupVersion": "20070625000000.000000",
+              "ContextIdentifier": "4020"
+            }
+          ]
+        }
+      ],
+      "RandomsCorrectionMethod": "DLYD",
+      "ReferringPhysicianName": null,
+      "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+      "ScatterFractionFactor": 31.8078,
+      "SeriesDate": "20260603",
+      "SeriesTime": "190456.837",
+      "SliceThickness": 2.0,
+      "StudyDate": "20260603",
+      "StudyTime": "185108.582",
+      "TimeOfLastCalibration": [
+        "010000.000000",
+        "130039.000000"
+      ],
+      "WindowCenter": [
+        8192.0
+      ],
+      "WindowWidth": [
+        16384.0
+      ]
+    },
+    "frames": [
+      {}
+    ]
   }
 }

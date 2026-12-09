@@ -486,7 +486,7 @@ QJsonValue decodedValue(const CMedIOHeaderDictionary::Entry& entry, const CDicom
 
 //=============================================================================================
 
-CDicomDataSet::CDicomDataSet() : m_bNonAscii(false)
+CDicomDataSet::CDicomDataSet() : m_bNonAscii(false), m_bUtf8(false)
 {
 }
 
@@ -680,7 +680,7 @@ QStringList CDicomDataSet::texts(quint32 tag) const
   return values;
 }
 
-QString CDicomDataSet::decodeText(const QByteArray& value, const QByteArray& characterSet)
+QString CDicomDataSet::decodeText(const QByteArray& value, const QByteArray& characterSet, bool trim)
 {
   QByteArray b = value;
   while(b.endsWith('\0') || b.endsWith(' '))
@@ -711,7 +711,8 @@ QString CDicomDataSet::decodeText(const QByteArray& value, const QByteArray& cha
       codec = extended;
   }
 
-  return (codec != NULL ? codec->toUnicode(b) : QString::fromLatin1(b)).trimmed();
+  const QString text = (codec != NULL ? codec->toUnicode(b) : QString::fromLatin1(b));
+  return trim ? text.trimmed() : text;
 }
 
 bool CDicomDataSet::numbers(quint32 tag, QList<double>& values) const
@@ -920,4 +921,413 @@ void CDicomDataSet::attributes(CMedIOHeaderDictionary::Scope scope, QJsonObject&
 bool CDicomDataSet::hasNonAscii() const
 {
   return m_bNonAscii;
+}
+
+void CDicomDataSet::setUtf8(bool utf8)
+{
+  m_bUtf8 = utf8;
+}
+
+bool CDicomDataSet::isUtf8() const
+{
+  return m_bUtf8;
+}
+
+//---------------------------------------------------------------------------------------------
+// all elements as JSON
+
+namespace {
+
+const double maxJsonInteger = 9007199254740992.0;   // 2^53: the integers a JSON number holds exactly
+
+bool isBinaryVR(const QByteArray& vr)
+{
+  return vr == "OB" || vr == "OD" || vr == "OF" || vr == "OL" || vr == "OV" || vr == "OW" || vr == "UN";
+}
+
+bool isBinaryNumberVR(const QByteArray& vr)
+{
+  return vr == "US" || vr == "SS" || vr == "UL" || vr == "SL" || vr == "UV" || vr == "SV" || vr == "FL" || vr == "FD";
+}
+
+// text with one value, in which a backslash is no separator
+bool isSingleTextVR(const QByteArray& vr)
+{
+  return vr == "LT" || vr == "ST" || vr == "UT" || vr == "UR";
+}
+
+// one value or, of elements that can have several values, an array
+QJsonValue valueOrArray(const QJsonArray& values, bool multiple)
+{
+  if(values.size() == 1 && multiple == false)
+    return values.first();
+  return QJsonValue(values);
+}
+
+// the value of an element as JSON; Undefined if it has to be given by its bytes
+QJsonValue jsonValue(const CDicomDataSet::Element& e, const QByteArray& characterSet, bool multiple)
+{
+  const QByteArray& vr = e.vr;
+
+  if(vr == "SQ") {
+    QJsonArray items;
+    foreach(const CDicomDataSet& item, e.items)
+      items.append(item.toJson());
+    return QJsonValue(items);
+  }
+  if(isBinaryVR(vr) || CDicomDataSet::isKnownVR(vr) == false)
+    return QJsonValue(QJsonValue::Undefined);
+  if(e.value.isEmpty())
+    return QJsonValue(QJsonValue::Null);
+
+  QJsonArray values;
+
+  if(isBinaryNumberVR(vr) || vr == "AT") {
+    const int size = (vr == "AT") ? 4 : CDicomDataSet::numberSize(vr);
+    const uchar* p = reinterpret_cast<const uchar*>(e.value.constData());
+    if(e.value.size() % size != 0)
+      return QJsonValue(QJsonValue::Undefined);
+    for(int i=0; i < e.value.size(); i += size) {
+      if(vr == "AT") {
+        const quint32 tag = (static_cast<quint32>(qFromLittleEndian<quint16>(p + i)) << 16) | qFromLittleEndian<quint16>(p + i + 2);
+        values.append(CMedIOHeaderDictionary::tagString(tag));
+        continue;
+      }
+      double d = 0.0;
+      if(vr == "US")      d = qFromLittleEndian<quint16>(p + i);
+      else if(vr == "SS") d = qFromLittleEndian<qint16>(p + i);
+      else if(vr == "UL") d = qFromLittleEndian<quint32>(p + i);
+      else if(vr == "SL") d = qFromLittleEndian<qint32>(p + i);
+      else if(vr == "UV") {
+        const quint64 v = qFromLittleEndian<quint64>(p + i);
+        if(v > static_cast<quint64>(maxJsonInteger))
+          return QJsonValue(QJsonValue::Undefined);
+        d = static_cast<double>(v);
+      } else if(vr == "SV") {
+        const qint64 v = qFromLittleEndian<qint64>(p + i);
+        if(v > static_cast<qint64>(maxJsonInteger) || v < -static_cast<qint64>(maxJsonInteger))
+          return QJsonValue(QJsonValue::Undefined);
+        d = static_cast<double>(v);
+      } else if(vr == "FL") {
+        const quint32 bits = qFromLittleEndian<quint32>(p + i);
+        float f = 0.0f;
+        memcpy(&f, &bits, sizeof(f));
+        d = f;
+      } else {
+        const quint64 bits = qFromLittleEndian<quint64>(p + i);
+        memcpy(&d, &bits, sizeof(d));
+      }
+      if(std::isfinite(d) == false)
+        return QJsonValue(QJsonValue::Undefined);
+      values.append(d);
+    }
+    return valueOrArray(values, multiple);
+  }
+
+  if(isSingleTextVR(vr)) {
+    // (leading spaces can be part of the text of LT, ST and UT)
+    const QString text = CDicomDataSet::decodeText(e.value, characterSet, vr == "UR");
+    return text.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(text);
+  }
+
+  // the text is decoded before it is split: a byte of a multi byte character can be the
+  // one of a backslash
+  QStringList parts = CDicomDataSet::decodeText(e.value, characterSet).split(QChar('\\'));
+  for(int i=0; i < parts.size(); i++)
+    parts[i] = parts[i].trimmed();
+  if(parts.size() == 1 && parts.first().isEmpty())
+    return QJsonValue(QJsonValue::Null);
+
+  if(vr == "DS" || vr == "IS") {
+    // numbers, unless one of the values is none
+    const QRegExp integer("^[+-]?[0-9]+$");
+    const QRegExp decimal("^[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?$");
+    foreach(const QString& part, parts) {
+      bool ok = false;
+      const double d = part.toDouble(&ok);
+      if(ok == false || std::isfinite(d) == false || (vr == "IS" ? integer : decimal).exactMatch(part) == false ||
+         (vr == "IS" && std::fabs(d) > maxJsonInteger)) {
+        values = QJsonArray();
+        break;
+      }
+      values.append(d);
+    }
+    if(values.isEmpty() == false)
+      return valueOrArray(values, multiple);
+  }
+
+  foreach(const QString& part, parts)
+    values.append(part);
+  return valueOrArray(values, multiple);
+}
+
+// the shortest decimal string of a number that gives the number again, without exponent
+// if that is not longer than the 16 characters of a value of DS; a number that needs more
+// characters is rounded to 16 characters
+QByteArray decimalString(double d)
+{
+  if(d == 0.0)
+    return QByteArray("0");
+
+  for(int precision=1; precision <= 17; precision++) {
+    const QByteArray s = QByteArray::number(d, 'g', precision);
+    if(s.toDouble() != d)
+      continue;
+    if(s.contains('e')) {
+      const int exponent = static_cast<int>(std::floor(std::log10(std::fabs(d))));
+      const QByteArray fixed = QByteArray::number(d, 'f', qBound(0, precision - 1 - exponent, 30));
+      if(fixed.size() <= 16 && fixed.toDouble() == d)
+        return fixed;
+    }
+    if(s.size() <= 16)
+      return s;
+    break;
+  }
+  for(int precision=15; precision > 0; precision--) {
+    const QByteArray s = QByteArray::number(d, 'g', precision);
+    if(s.size() <= 16)
+      return s;
+  }
+  return QByteArray();
+}
+
+QByteArray encodedText(const QString& text, bool utf8, bool* nonAscii)
+{
+  for(int i=0; i < text.size(); i++) {
+    if(text[i].unicode() > 127)
+      *nonAscii = true;
+  }
+  return utf8 ? text.toUtf8() : text.toLatin1();
+}
+
+template <typename T> void appendNumber(QByteArray& out, T v)
+{
+  uchar b[sizeof(T)];
+  qToLittleEndian(v, b);
+  out.append(reinterpret_cast<const char*>(b), sizeof(T));
+}
+
+// the value of an element from its JSON value (not of SQ); false if it is no value of the VR
+bool encodedJsonValue(const QByteArray& vr, const QJsonValue& json, bool utf8, bool* nonAscii, QByteArray& value)
+{
+  value.clear();
+  if(json.isNull())
+    return true;
+  if(isBinaryVR(vr) || CDicomDataSet::isKnownVR(vr) == false || vr == "SQ")
+    return false;
+
+  QJsonArray values;
+  if(json.isArray())
+    values = json.toArray();
+  else
+    values.append(json);
+  if(isSingleTextVR(vr) && (json.isString() == false))
+    return false;
+
+  for(int i=0; i < values.size(); i++) {
+    const QJsonValue v = values.at(i);
+
+    if(isBinaryNumberVR(vr)) {
+      if(v.isDouble() == false)
+        return false;
+      const double d = v.toDouble();
+      const bool whole = (std::floor(d) == d);
+      if(vr == "FL") {
+        float f = static_cast<float>(d);
+        quint32 bits = 0;
+        memcpy(&bits, &f, sizeof(bits));
+        appendNumber<quint32>(value, bits);
+      } else if(vr == "FD") {
+        quint64 bits = 0;
+        memcpy(&bits, &d, sizeof(bits));
+        appendNumber<quint64>(value, bits);
+      } else if(whole == false || std::fabs(d) > maxJsonInteger) {
+        return false;
+      } else if(vr == "US" && d >= 0.0 && d <= 65535.0) {
+        appendNumber<quint16>(value, static_cast<quint16>(d));
+      } else if(vr == "SS" && d >= -32768.0 && d <= 32767.0) {
+        appendNumber<qint16>(value, static_cast<qint16>(d));
+      } else if(vr == "UL" && d >= 0.0 && d <= 4294967295.0) {
+        appendNumber<quint32>(value, static_cast<quint32>(d));
+      } else if(vr == "SL" && d >= -2147483648.0 && d <= 2147483647.0) {
+        appendNumber<qint32>(value, static_cast<qint32>(d));
+      } else if(vr == "UV" && d >= 0.0) {
+        appendNumber<quint64>(value, static_cast<quint64>(d));
+      } else if(vr == "SV") {
+        appendNumber<qint64>(value, static_cast<qint64>(d));
+      } else {
+        return false;
+      }
+      continue;
+    }
+
+    if(vr == "AT") {
+      quint32 tag = 0;
+      if(v.isString() == false || CMedIOHeaderDictionary::parseTag(v.toString(), tag) == false)
+        return false;
+      appendNumber<quint16>(value, static_cast<quint16>(tag >> 16));
+      appendNumber<quint16>(value, static_cast<quint16>(tag & 0xFFFF));
+      continue;
+    }
+
+    QByteArray part;
+    if(v.isDouble() && (vr == "DS" || vr == "IS")) {
+      const double d = v.toDouble();
+      if(std::isfinite(d) == false)
+        return false;
+      if(vr == "IS") {
+        if(std::floor(d) != d || std::fabs(d) > maxJsonInteger)
+          return false;
+        part = QByteArray::number(static_cast<qint64>(d));
+      } else {
+        part = decimalString(d);
+      }
+      if(part.isEmpty())
+        return false;
+    } else if(v.isString()) {
+      // (a backslash separates the values: only the text with one value can have one)
+      if(isSingleTextVR(vr) == false && v.toString().contains(QChar('\\')))
+        return false;
+      part = encodedText(v.toString(), utf8, nonAscii);
+    } else {
+      return false;
+    }
+    if(i > 0)
+      value.append('\\');
+    value.append(part);
+  }
+
+  return true;
+}
+
+} // namespace
+
+bool CDicomDataSet::sameElement(const Element& a, const Element& b)
+{
+  if(a.tag != b.tag || a.vr != b.vr || a.value != b.value || a.items.size() != b.items.size())
+    return false;
+
+  for(int i=0; i < a.items.size(); i++) {
+    const QMap<quint32, Element>& x = a.items[i].m_elements;
+    const QMap<quint32, Element>& y = b.items[i].m_elements;
+    if(x.size() != y.size())
+      return false;
+    QMap<quint32, Element>::const_iterator ix = x.constBegin();
+    QMap<quint32, Element>::const_iterator iy = y.constBegin();
+    for(; ix != x.constEnd(); ++ix, ++iy) {
+      if(sameElement(ix.value(), iy.value()) == false)
+        return false;
+    }
+  }
+  return true;
+}
+
+QString CDicomDataSet::jsonKey(quint32 tag)
+{
+  const DicomDictionary::Element known = DicomDictionary::element(tag);
+  const QString keyword = QString::fromLatin1(known.keyword);
+  // (the keyword of an element of a repeating group is the one of all its groups)
+  if(known.known && known.repeating == false && keyword.isEmpty() == false &&
+     DicomDictionary::tagOfKeyword(keyword) == tag)
+    return keyword;
+  return CMedIOHeaderDictionary::tagString(tag);
+}
+
+QJsonObject CDicomDataSet::toJson() const
+{
+  QJsonObject json;
+  const QByteArray set = characterSet();
+
+  for(QMap<quint32, Element>::const_iterator it = m_elements.constBegin(); it != m_elements.constEnd(); ++it) {
+    const Element& e = it.value();
+    const DicomDictionary::Element known = DicomDictionary::element(e.tag);
+    const QString key = jsonKey(e.tag);
+    const bool keyword = (key.startsWith(QChar('(')) == false);
+    const QJsonValue value = jsonValue(e, set, keyword && known.multiple);
+
+    if(keyword && value.isUndefined() == false && e.vr == known.vr) {
+      json[key] = value;
+      continue;
+    }
+
+    QJsonObject object;
+    object["vr"] = QString::fromLatin1(e.vr);
+    if(value.isUndefined())
+      object["InlineBinary"] = QString::fromLatin1(e.value.toBase64());
+    else
+      object["Value"] = value;
+    json[key] = object;
+  }
+
+  return json;
+}
+
+bool CDicomDataSet::fromJson(const QJsonObject& json, QStringList* invalid)
+{
+  bool result = true;
+
+  for(QJsonObject::const_iterator it = json.constBegin(); it != json.constEnd(); ++it) {
+    Element e;
+    QJsonValue value = it.value();
+    QStringList invalidItems;
+    bool valid = true;
+    bool binary = false;
+
+    if(it.key().startsWith(QChar('('))) {
+      valid = CMedIOHeaderDictionary::parseTag(it.key(), e.tag);
+    } else {
+      e.tag = DicomDictionary::tagOfKeyword(it.key());
+      valid = (e.tag != 0 && jsonKey(e.tag) == it.key());
+    }
+
+    if(valid && value.isObject()) {
+      const QJsonObject object = value.toObject();
+      e.vr = object.value("vr").toString().toLatin1();
+      binary = object.contains("InlineBinary");
+      valid = isKnownVR(e.vr) && (binary ? object.value("InlineBinary").isString() : object.contains("Value")) &&
+              object.size() == 2;
+      value = object.value(binary ? "InlineBinary" : "Value");
+    } else if(valid) {
+      e.vr = DicomDictionary::element(e.tag).vr;
+      valid = (it.key().startsWith(QChar('(')) == false);
+    }
+
+    if(valid && binary) {
+      const QByteArray text = value.toString().toLatin1();
+      e.value = QByteArray::fromBase64(text);
+      valid = (e.vr != "SQ" && e.value.toBase64() == text);
+    } else if(valid && e.vr == "SQ") {
+      valid = value.isArray();
+      const QJsonArray items = value.toArray();
+      for(int i=0; valid && i < items.size(); i++) {
+        CDicomDataSet item;
+        item.setUtf8(m_bUtf8);
+        QStringList keys;
+        if(items.at(i).isObject() == false) {
+          valid = false;
+        } else if(item.fromJson(items.at(i).toObject(), &keys) == false) {
+          foreach(const QString& key, keys)
+            invalidItems << QString("%1[%2].%3").arg(it.key()).arg(i).arg(key);
+        }
+        m_bNonAscii = m_bNonAscii || item.hasNonAscii();
+        e.items.append(item);
+      }
+    } else if(valid) {
+      valid = encodedJsonValue(e.vr, value, m_bUtf8, &m_bNonAscii, e.value);
+    }
+
+    if(valid) {
+      insert(e);
+    } else {
+      invalidItems.clear();
+      invalidItems << it.key();
+    }
+    if(invalidItems.isEmpty() == false) {
+      result = false;
+      if(invalid != NULL)
+        invalid->append(invalidItems);
+    }
+  }
+
+  return result;
 }

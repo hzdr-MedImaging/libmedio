@@ -8,7 +8,39 @@
     "columns": 6,
     "data_type": "uint16",
     "description": "Tilted CT",
+    "dicom_section": {
+     "(0019,0010)": {
+      "Value": "LIBMEDIO TEST",
+      "vr": "LO"
+     },
+     "(0019,1001)": {
+      "InlineBinary": "cHJpdmF0ZSB0ZXh0",
+      "vr": "UN"
+     },
+     "(0019,1002)": {
+      "InlineBinary": "AwD//w==",
+      "vr": "UN"
+     },
+     "GantryDetectorTilt": 15.0,
+     "ImageType": [
+      "ORIGINAL",
+      "PRIMARY"
+     ],
+     "KVP": 120.0,
+     "Modality": "CT",
+     "ReferringPhysicianName": null,
+     "RescaleType": "HU",
+     "SOPClassUID": "1.2.840.10008.5.1.4.1.1.2",
+     "SeriesDate": "20260603",
+     "SeriesTime": "170456.000000",
+     "SliceThickness": 2.0,
+     "StudyDate": "20260603",
+     "StudyTime": "170000"
+    },
     "frame_attributes": [
+     {}
+    ],
+    "frame_dicom_sections": [
      {}
     ],
     "frame_duration_s": [
@@ -377,9 +409,30 @@
     "columns": 6,
     "data_type": "float32",
     "description": "Floating point values",
+    "dicom_section": {
+     "ImageType": [
+      "ORIGINAL",
+      "PRIMARY"
+     ],
+     "Modality": "OT",
+     "SOPClassUID": "1.2.840.10008.5.1.4.1.1.7",
+     "SeriesDate": "20260603",
+     "SeriesTime": "170456.000000",
+     "SliceThickness": 5.0,
+     "StudyDate": "20260603",
+     "StudyTime": "170000"
+    },
     "frame_attributes": [
      {},
      {}
+    ],
+    "frame_dicom_sections": [
+     {
+      "AcquisitionDateTime": "20260603171500.5"
+     },
+     {
+      "AcquisitionDateTime": "20260603171513"
+     }
     ],
     "frame_duration_s": [
      0,
@@ -716,7 +769,23 @@
     "columns": 6,
     "data_type": "float32",
     "description": "Different intercepts",
+    "dicom_section": {
+     "ImageType": [
+      "ORIGINAL",
+      "PRIMARY"
+     ],
+     "Modality": "CT",
+     "SOPClassUID": "1.2.840.10008.5.1.4.1.1.2",
+     "SeriesDate": "20260603",
+     "SeriesTime": "170456.000000",
+     "SliceThickness": 1.5,
+     "StudyDate": "20260603",
+     "StudyTime": "170000"
+    },
     "frame_attributes": [
+     {}
+    ],
+    "frame_dicom_sections": [
      {}
     ],
     "frame_duration_s": [
@@ -961,10 +1030,97 @@
     "columns": 6,
     "data_type": "int16",
     "description": "Dynamic MR",
+    "dicom_section": {
+     "(0029,0010)": {
+      "Value": "LIBMEDIO TEST",
+      "vr": "LO"
+     },
+     "(0029,1003)": {
+      "InlineBinary": "AADAPwAAgL4=",
+      "vr": "OF"
+     },
+     "AcquisitionDate": "20260603",
+     "AcquisitionMatrix": [
+      0,
+      6,
+      5,
+      0
+     ],
+     "AcquisitionTime": "171500",
+     "DiffusionBValue": 800.5,
+     "EchoTime": 30.5,
+     "FrameIncrementPointer": [
+      "(0020,0100)"
+     ],
+     "ImageType": [
+      "ORIGINAL",
+      "PRIMARY"
+     ],
+     "Modality": "MR",
+     "RepetitionTime": 2500.0,
+     "SOPClassUID": "1.2.840.10008.5.1.4.1.1.4",
+     "SelectorFLValue": [
+      1.5,
+      -2.25
+     ],
+     "SelectorOWValue": {
+      "InlineBinary": "AQACAAMA/v8=",
+      "vr": "OW"
+     },
+     "SeriesDate": "20260603",
+     "SeriesTime": "170456.000000",
+     "SliceThickness": 4.0,
+     "StudyDate": "20260603",
+     "StudyTime": "170000"
+    },
     "frame_attributes": [
      {},
      {},
      {}
+    ],
+    "frame_dicom_sections": [
+     {
+      "(0029,1001)": {
+       "InlineBinary": "AAECAAMA",
+       "vr": "OW"
+      },
+      "(0029,1002)": {
+       "Value": [
+        0.1,
+        0.5
+       ],
+       "vr": "FD"
+      },
+      "TemporalPositionIdentifier": 1
+     },
+     {
+      "(0029,1001)": {
+       "InlineBinary": "AQECAAMA",
+       "vr": "OW"
+      },
+      "(0029,1002)": {
+       "Value": [
+        0.1,
+        1.5
+       ],
+       "vr": "FD"
+      },
+      "TemporalPositionIdentifier": 2
+     },
+     {
+      "(0029,1001)": {
+       "InlineBinary": "AgECAAMA",
+       "vr": "OW"
+      },
+      "(0029,1002)": {
+       "Value": [
+        0.1,
+        2.5
+       ],
+       "vr": "FD"
+      },
+      "TemporalPositionIdentifier": 3
+     }
     ],
     "frame_duration_s": [
      0,
@@ -1652,6 +1808,84 @@
     "columns": 6,
     "data_type": "int16",
     "description": "Oblique PET",
+    "dicom_section": {
+     "(0009,0010)": {
+      "Value": "LIBMEDIO TEST",
+      "vr": "LO"
+     },
+     "(0009,1001)": {
+      "Value": "private text",
+      "vr": "LO"
+     },
+     "(0009,1002)": {
+      "Value": [
+       1.5,
+       -2.25
+      ],
+      "vr": "DS"
+     },
+     "(0009,1003)": {
+      "InlineBinary": "AAECAwQF",
+      "vr": "OB"
+     },
+     "(0009,1004)": {
+      "Value": [
+       {
+        "CodeMeaning": "supine",
+        "CodeValue": "F-10340",
+        "CodingSchemeDesignator": "99SDM"
+       }
+      ],
+      "vr": "SQ"
+     },
+     "AccessionNumber": null,
+     "AcquisitionDate": "20260603",
+     "AcquisitionTime": "170456.250000",
+     "CollimatorType": "NONE",
+     "ImageComments": " two lines\r\nwith a \\ backslash",
+     "ImageType": [
+      "ORIGINAL",
+      "PRIMARY"
+     ],
+     "Modality": "PT",
+     "PatientOrientationCodeSequence": [
+      {
+       "CodeMeaning": "recumbent",
+       "CodeValue": "F-10450",
+       "CodingSchemeDesignator": "99SDM",
+       "PatientOrientationModifierCodeSequence": [
+        {
+         "CodeMeaning": "supine",
+         "CodeValue": "F-10340",
+         "CodingSchemeDesignator": "99SDM"
+        }
+       ]
+      }
+     ],
+     "PerformingPhysicianName": [
+      "Müller^Jörg"
+     ],
+     "RadiopharmaceuticalInformationSequence": [
+      {
+       "RadiopharmaceuticalStartTime": "235000.000000",
+       "RadiopharmaceuticalVolume": 2.5
+      }
+     ],
+     "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+     "SeriesDate": "20260603",
+     "SeriesTime": "170456.000000",
+     "SliceThickness": 3.0,
+     "StudyDate": "20260603",
+     "StudyTime": "170000",
+     "TimezoneOffsetFromUTC": "+0200",
+     "WindowCenter": [
+      1000.0,
+      250.5
+     ],
+     "WindowWidth": [
+      2000.0
+     ]
+    },
     "frame_attributes": [
      {
       "ActualFrameDuration": 10000,
@@ -1662,6 +1896,33 @@
       "ActualFrameDuration": 30000,
       "DecayFactor": 1.002,
       "FrameReferenceTime": 25000
+     }
+    ],
+    "frame_dicom_sections": [
+     {
+      "(0009,1010)": {
+       "Value": "frame 1",
+       "vr": "LO"
+      },
+      "(0009,1011)": {
+       "InlineBinary": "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",
+       "vr": "OB"
+      },
+      "AcquisitionNumber": 1,
+      "DoseCalibrationFactor": 31923500.0
+     },
+     {
+      "(0009,1010)": {
+       "Value": "frame 2",
+       "vr": "LO"
+      },
+      "(0009,1011)": {
+       "InlineBinary": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/cABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9PgBBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fkCBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9voDBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9wAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+AEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+QIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+gMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/cABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9PgBBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fkCBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9voDBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9wAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+AEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+QIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+gMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/cABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9PgBBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fkCBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9voDBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9wAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+AEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+QIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+gMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/cABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9PgBBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fkCBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9voDBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9wAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+AEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+QIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+gMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/cABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9PgBBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fkCBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9voDBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9wAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+AEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+QIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+gMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/cABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9PgBBQkNERUZHSElKS0xNTk9QQ==",
+       "vr": "OB"
+      },
+      "AcquisitionNumber": 2,
+      "DoseCalibrationFactor": 31924500.5,
+      "ScatterFractionFactor": 0.375
      }
     ],
     "frame_duration_s": [
@@ -2247,7 +2508,23 @@
     "columns": 6,
     "data_type": "uint8",
     "description": "Single slice",
+    "dicom_section": {
+     "ImageType": [
+      "ORIGINAL",
+      "PRIMARY"
+     ],
+     "Modality": "OT",
+     "SOPClassUID": "1.2.840.10008.5.1.4.1.1.7",
+     "SeriesDate": "20260603",
+     "SeriesTime": "170456.000000",
+     "SliceThickness": 3.27,
+     "StudyDate": "20260603",
+     "StudyTime": "170000"
+    },
     "frame_attributes": [
+     {}
+    ],
+    "frame_dicom_sections": [
      {}
     ],
     "frame_duration_s": [
@@ -2366,7 +2643,23 @@
     "columns": 6,
     "data_type": "int32",
     "description": "Series 1 of two",
+    "dicom_section": {
+     "ImageType": [
+      "ORIGINAL",
+      "PRIMARY"
+     ],
+     "Modality": "CT",
+     "SOPClassUID": "1.2.840.10008.5.1.4.1.1.7",
+     "SeriesDate": "20260603",
+     "SeriesTime": "170456.000000",
+     "SliceThickness": 2.0,
+     "StudyDate": "20260603",
+     "StudyTime": "170000"
+    },
     "frame_attributes": [
+     {}
+    ],
+    "frame_dicom_sections": [
      {}
     ],
     "frame_duration_s": [
@@ -2545,7 +2838,23 @@
     "columns": 6,
     "data_type": "int32",
     "description": "Series 2 of two",
+    "dicom_section": {
+     "ImageType": [
+      "ORIGINAL",
+      "PRIMARY"
+     ],
+     "Modality": "MR",
+     "SOPClassUID": "1.2.840.10008.5.1.4.1.1.7",
+     "SeriesDate": "20260603",
+     "SeriesTime": "170456.000000",
+     "SliceThickness": 2.0,
+     "StudyDate": "20260603",
+     "StudyTime": "170000"
+    },
     "frame_attributes": [
+     {}
+    ],
+    "frame_dicom_sections": [
      {}
     ],
     "frame_duration_s": [

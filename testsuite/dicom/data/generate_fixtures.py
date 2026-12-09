@@ -28,6 +28,10 @@ Needs pydicom and numpy (the versions the CI installs, see
 up. Regenerated with the same versions, expected.json is identical; the bytes of
 the deflated file depend on the zlib library.
 
+The elements as JSON ("json" of expected.json) and the sections "DICOM" of the
+attributes of the series ("dicom_section", "frame_dicom_sections" of series.json)
+are made by dicom_section.py of this directory, with pydicom.
+
 Files of the data set and file reader (expected.json):
   explicit-le.dcm       explicit VR little endian, all kinds of value representations
   implicit-le.dcm       the same data set in implicit VR little endian
@@ -47,11 +51,13 @@ Series of images, one directory per series (series.json: the volumes numpy makes
 the files pydicom reads, and the frame times and attributes the series were made
 with), for the tests of the series reader (testsuite/dicom/testDicomFile.cpp):
   series/pet-oblique/     PET, two frames of four slices with oblique axes, pixels that
-                          are no squares, a scale factor per slice, a time zone
+                          are no squares, a scale factor per slice, a time zone; private
+                          elements and elements that differ between the frames or the slices
   series/ct-tilted/       CT with a tilted gantry (sheared volume), implicit VR, unsigned
-                          12 bit values in 16 bits with other bits set above them
+                          12 bit values in 16 bits with other bits set above them; private
+                          elements, which have no value representation in implicit VR
   series/mr-temporal/     MR, three volumes of sagittal slices in explicit VR big endian,
-                          ordered by their Temporal Position Identifier
+                          ordered by their Temporal Position Identifier; binary values
   series/float-timed/     32 bit floating point values (Float Pixel Data), two volumes
                           ordered by their acquisition times
   series/intercepts/      slices with different Rescale Intercepts
@@ -66,6 +72,9 @@ import sys
 
 import numpy as np
 import pydicom
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dicom_section  # noqa: E402
 from pydicom.dataset import Dataset, FileMetaDataset
 from pydicom.sequence import Sequence
 from pydicom.uid import (DeflatedExplicitVRLittleEndian, ExplicitVRBigEndian, ExplicitVRLittleEndian,
@@ -336,13 +345,49 @@ def make_series(out):
             ds.ActualFrameDuration = str(duration)
             ds.DecayCorrection = 'START'
             ds.DecayFactor = ds_number(1.0 + 0.001 * (frame + 1))
-            ds.DoseCalibrationFactor = '1'
             item = Dataset()
             item.Radiopharmaceutical = 'FDG'
             item.RadiopharmaceuticalStartTime = '235000.000000'     # later than the series: the day before
             item.RadionuclideTotalDose = '250000000'
             item.RadionuclideHalfLife = '6586.2'
+            item.RadiopharmaceuticalVolume = '2.5'                   # no attribute of libmedio
             ds.RadiopharmaceuticalInformationSequence = Sequence([item])
+
+            # other elements. The same in all images: text beyond ASCII, no value, several
+            # values, a sequence with a sequence, private elements
+            ds.AccessionNumber = ''
+            ds.PerformingPhysicianName = 'Müller^Jörg'
+            ds.WindowCenter = ['1000', '250.5']
+            ds.WindowWidth = '2000'
+            ds.CollimatorType = 'NONE'
+            ds.ImageComments = ' two lines\r\nwith a \\ backslash'
+            code = Dataset()
+            code.CodeValue = 'F-10450'
+            code.CodingSchemeDesignator = '99SDM'
+            code.CodeMeaning = 'recumbent'
+            modifier = Dataset()
+            modifier.CodeValue = 'F-10340'
+            modifier.CodingSchemeDesignator = '99SDM'
+            modifier.CodeMeaning = 'supine'
+            code.PatientOrientationModifierCodeSequence = Sequence([modifier])
+            ds.PatientOrientationCodeSequence = Sequence([code])
+            block = ds.private_block(0x0009, 'LIBMEDIO TEST', create=True)
+            block.add_new(0x01, 'LO', 'private text')
+            block.add_new(0x02, 'DS', ['1.5', '-2.25'])
+            block.add_new(0x03, 'OB', bytes(range(6)))
+            block.add_new(0x04, 'SQ', Sequence([modifier]))
+            # the same in the images of a frame: a value of 4096 bytes is the longest one
+            ds.AcquisitionNumber = str(frame + 1)
+            ds.DoseCalibrationFactor = ds_number(31923500 + 1000.5 * frame)
+            ds.ScatterFractionFactor = ds_number(0.25 + 0.125 * frame) if frame == 1 or k != 2 else '0.5'
+            block.add_new(0x10, 'LO', 'frame %d' % (frame + 1))
+            block.add_new(0x11, 'OB', bytes((i * (frame + 3)) % 251 for i in range(4096)))
+            block.add_new(0x12, 'OB', bytes((i * (frame + 5)) % 241 for i in range(4098)))
+            # different in the images of a frame, or missing in some of them
+            ds.ContentTime = '1704%02d' % (56 + index % 3)
+            block.add_new(0x20, 'US', index)
+            if k != 1:
+                block.add_new(0x21, 'LO', 'not in every image')
             save_series_image(ds, directory('pet-oblique'), 'IM%04d.dcm' % ((index * 5) % 8 + 1))
     made['pet-oblique'] = {
         'frame_start_s': [0, 10], 'frame_duration_s': [10, 30],
@@ -367,6 +412,13 @@ def make_series(out):
         ds.RescaleIntercept = '-1024'
         ds.RescaleSlope = '1'
         ds.RescaleType = 'HU'
+        ds.KVP = '120'
+        ds.ReferringPhysicianName = ''
+        ds.SmallestImagePixelValue = 0
+        ds.LargestImagePixelValue = 4095
+        block = ds.private_block(0x0019, 'LIBMEDIO TEST', create=True)
+        block.add_new(0x01, 'LO', 'private text')
+        block.add_new(0x02, 'US', [3, 65535])
         save_series_image(ds, directory('ct-tilted'), 'slice%d.dcm' % (5 - k), ImplicitVRLittleEndian)
     made['ct-tilted'] = {'frame_start_s': [0], 'frame_duration_s': [0], 'bits_stored': 12,
                          'attributes': {'PatientID': 'TEST-0002'}, 'frame_attributes': [{}]}
@@ -384,6 +436,17 @@ def make_series(out):
             ds.SpacingBetweenSlices = '4'
             ds.TemporalPositionIdentifier = str(volume + 1)
             ds.NumberOfTemporalPositions = '3'
+            ds.RepetitionTime = '2500'
+            ds.EchoTime = '30.5'
+            ds.AcquisitionMatrix = [0, 6, 5, 0]                           # US
+            ds.FrameIncrementPointer = [0x00200100]                       # AT
+            ds.add_new(0x00189087, 'FD', 800.5)                           # Diffusion b-value
+            ds.add_new(0x00720076, 'FL', [1.5, -2.25])                    # Selector FL Value
+            ds.add_new(0x00720069, 'OW', struct.pack('>4H', 1, 2, 3, 0xFFFE))     # Selector OW Value
+            block = ds.private_block(0x0029, 'LIBMEDIO TEST', create=True)
+            block.add_new(0x01, 'OW', struct.pack('>3H', 256 + volume, 2, 3))
+            block.add_new(0x02, 'FD', [0.1, volume + 0.5])
+            block.add_new(0x03, 'OF', struct.pack('>2f', 1.5, -0.25))
             save_series_image(ds, directory('mr-temporal'), 'mr.%d.dcm' % number, ExplicitVRBigEndian)
     made['mr-temporal'] = {'frame_start_s': [0, 0, 0], 'frame_duration_s': [0, 0, 0],
                            'attributes': {'AcquisitionDateTime': '2026-06-03T17:15:00'},
@@ -509,7 +572,10 @@ def series_expected(directory, made):
             data_type = 'float32'
         else:
             data_type = ('int' if first.PixelRepresentation else 'uint') + str(first.BitsAllocated)
+        main_section, frame_sections = dicom_section.sections(
+            [[os.path.join(directory, name) for name in volume['files']] for volume in volumes])
         result.append({
+            'dicom_section': main_section, 'frame_dicom_sections': frame_sections,
             'series_instance_uid': uid, 'modality': str(first.Modality), 'sop_class_uid': str(first.SOPClassUID),
             'description': str(first.SeriesDescription), 'number': int(first.SeriesNumber), 'images': len(images),
             'columns': int(first.Columns), 'rows': int(first.Rows), 'slices': len(images) // len(keys),
@@ -548,6 +614,7 @@ def expected_of(path):
         syntax = ImplicitVRLittleEndian if ds.is_implicit_VR else ExplicitVRLittleEndian
     e = {
         'readable': True,
+        'json': dicom_section.dataset_json(pydicom.dcmread(path, force=True, stop_before_pixels=True)),
         'transfer_syntax': str(syntax),
         'meta': [element_json(x) for x in getattr(ds, 'file_meta', [])],
         'elements': [element_json(x) for x in ds if x.tag != 0x7FE00010],

@@ -136,6 +136,79 @@ are made of other elements if the series does not have them:
 Both get the time zone of Timezone Offset From UTC if the series has it; without
 it they have none, as DICOM times are the local time of the scanner.
 
+### The other elements: the section `DICOM`
+
+A series has many more elements than the attributes libmedio knows: details of
+the scanner and the reconstruction, dates and times, private elements of the
+manufacturer. They are given in the section `DICOM` of the attributes, like the
+native fields of the other formats in the section of their format, so that
+nothing a series tells about itself is lost when it is read or converted:
+
+```json
+{
+  "PatientWeight": 8.63,
+  "Units": "BQML",
+  "DICOM": {
+    "Modality": "PT",
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "ImageType": ["ORIGINAL", "PRIMARY"],
+    "SeriesDate": "20260603",
+    "SeriesTime": "190456.837",
+    "SliceThickness": 2,
+    "ReferringPhysicianName": null,
+    "RadiopharmaceuticalInformationSequence": [{"RadiopharmaceuticalStartTime": "174000.000000"}],
+    "(0009,0010)": {"vr": "LO", "Value": "GEMS_PETD_01"},
+    "(0009,1002)": {"vr": "OB", "InlineBinary": "AAECAwQF"}
+  },
+  "Frames": [{"ActualFrameDuration": 30000, "DICOM": {"AcquisitionNumber": 1, "DoseCalibrationFactor": 31923500}}]
+}
+```
+
+- The section of the main attributes has the elements that are the same in all
+  images of the series. The section of the attributes of a frame has the
+  elements that are the same in all images of its volume, but not in the whole
+  series. Elements that differ between the slices of a volume are not given
+  (and a series with one volume has no sections of its frames).
+- Left out are the elements the attributes give (`PatientWeight`, ...; an
+  element whose value is no value of its attribute, e.g. an empty one, is
+  kept, and so is a code sequence with more than the code of its attribute),
+  and the elements that describe what the volumes give: the matrix and the
+  stored values (Rows, Columns, Bits Allocated, Samples per Pixel, ...), their
+  scaling (Rescale Slope and Intercept, Smallest and Largest Image Pixel
+  Value), the position and the order of the images (Image Position and
+  Orientation (Patient), Pixel Spacing, Slice Location, Spacing Between Slices,
+  Instance Number, Image Index, Number of Slices, Number of Time Slices, Number
+  of Temporal Positions), SOP Instance UID and Specific Character Set. Group
+  lengths, overlays and curves are left out as well, and values of more than
+  1 MiB (in the section of a frame: of more than 4096 bytes).
+- The key of an element is its keyword (`SliceThickness`), or its tag
+  `(gggg,eeee)` if it has none: private elements, elements that are not in the
+  data dictionary and those of repeating groups. Private creators are elements
+  like the others, so that the private elements can be told apart.
+- An element with a keyword whose value representation is the one of the data
+  dictionary is given by its value alone:
+  - text is a string in Unicode, whatever the character set of the series, as
+    DICOM stores it: dates and times are `"20260603"` and `"190456.837"`, names
+    `"Family^Given"`,
+  - numbers (DS, IS, US, SS, UL, SL, UV, SV, FL, FD) are numbers; a DS or IS
+    that is no number is a string,
+  - a tag (AT) is the string `"(gggg,eeee)"`,
+  - several values are an array, and so is the single value of an element that
+    can have several (`ImageType`),
+  - a sequence is an array with an object per item,
+  - an element without value is `null`.
+- All other elements, e.g. the private ones, are objects with their value
+  representation: `{"vr": "LO", "Value": ...}` with a value as above, or
+  `{"vr": "OB", "InlineBinary": "..."}` with the bytes of the value in Base64
+  (little endian) for OB, OD, OF, OL, OV, OW and UN and for values JSON has no
+  number for (not finite, integers beyond 2^53). Private elements of a series
+  in implicit VR have no value representation and are UN.
+
+The section is kept by the header objects and the conversions between the
+formats, and stored by the formats that store any attributes: NIfTI files in
+their JSON header extension, HDF5 files in their attributes
+(`dicom2nifti series/ image.nii`). The other formats have no place for it.
+
 ## Classes
 
 | Class | |
@@ -158,4 +231,6 @@ The series of `testsuite/data/dicom` are read and compared with the values
 pydicom reads from them (`testsuite/data/tools/make_expected.py`); synthetic
 series made with pydicom (`testsuite/dicom/data/generate_fixtures.py`) cover
 oblique and sheared volumes, the transfer syntaxes, data types and the order of
-slices and volumes.
+slices and volumes. The section `DICOM` of the attributes is compared with the
+elements as `testsuite/dicom/data/dicom_section.py` makes them with pydicom,
+for the synthetic series and for those of the test data.

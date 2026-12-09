@@ -481,9 +481,10 @@ jobs:
               status=1
             fi
           done
-          # no file of the repository that the generator does not make
-          for name in $(cd testsuite/dicom/data && find . -type f | sed 's|^\./||' | LC_ALL=C sort); do
-            if [ "$name" != generate_fixtures.py ] && [ ! -f "$out/$name" ]; then
+          # no file of the repository that the generator does not make (dicom_section.py
+          # is a part of it)
+          for name in $(git ls-files testsuite/dicom/data | sed 's|^testsuite/dicom/data/||' | LC_ALL=C sort); do
+            if [ "$name" != generate_fixtures.py ] && [ "$name" != dicom_section.py ] && [ ! -f "$out/$name" ]; then
               echo "::error file=testsuite/dicom/data/$name::is not made by generate_fixtures.py"
               status=1
             fi

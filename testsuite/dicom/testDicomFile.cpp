@@ -95,6 +95,17 @@ QString differingAttribute(const QJsonObject& actual, const QJsonObject& expecte
   return QString();
 }
 
+// the section "DICOM" of attributes is the one expected (an empty one: there is none)
+QString differingSection(const QJsonObject& attributes, const QJsonValue& expected)
+{
+  const QJsonValue section = attributes.value("DICOM");
+  if(expected.toObject().isEmpty())
+    return section.isUndefined() ? QString() : QString("DICOM: %1 instead of no section").arg(jsonText(section));
+  if(sameJson(section, expected) == false || sameJson(expected, section) == false)
+    return QString("DICOM: %1 instead of %2").arg(jsonText(section), jsonText(expected));
+  return QString();
+}
+
 CMedIOVolume::DataType dataTypeOfName(const QString& name)
 {
   if(name == "uint8")   return CMedIOVolume::UInt8;
@@ -140,6 +151,7 @@ class TestDicomFile : public QObject
     void seriesOfFile_data();
     void seriesOfFile();
     void headers();
+    void otherElements();
     void matrixRepresentations();
     void obliqueAxes();
     void twoSeries();
@@ -365,11 +377,20 @@ void TestDicomFile::datasetAttributes()
   const QString differing = differingAttribute(attributes, expected);
   QVERIFY2(differing.isEmpty(), qPrintable(differing));
 
+  // the other elements of the images, as pydicom reads them
+  const QJsonObject sections = file.expected.value("dicom_section").toObject();
+  QVERIFY(sections.value("main").toObject().isEmpty() == false);
+  const QString sectionDiffering = differingSection(attributes, sections.value("main"));
+  QVERIFY2(sectionDiffering.isEmpty(), qPrintable(sectionDiffering));
+
   const QJsonArray frames = attributes.value("Frames").toArray();
   QCOMPARE(frames.size(), expectedFrames.size());
+  QCOMPARE(sections.value("frames").toArray().size(), frames.size());
   for(int f=0; f < frames.size(); f++) {
     const QString frameDiffering = differingAttribute(frames.at(f).toObject(), expectedFrames.at(f).toObject());
     QVERIFY2(frameDiffering.isEmpty(), qPrintable(QString("frame %1: %2").arg(f + 1).arg(frameDiffering)));
+    const QString frameSectionDiffering = differingSection(frames.at(f).toObject(), sections.value("frames").toArray().at(f));
+    QVERIFY2(frameSectionDiffering.isEmpty(), qPrintable(QString("frame %1: %2").arg(f + 1).arg(frameSectionDiffering)));
 
     // the volumes have the attributes of their frame
     CMedIOVolume volume;
@@ -466,6 +487,9 @@ void TestDicomFile::compareSeries(CMedIOData& file, const QJsonObject& expected,
     QCOMPARE(volume.frameDuration(), expected.value("frame_duration_s").toArray().at(v).toDouble());
     const QString differing = differingAttribute(volume.attributes(), expected.value("frame_attributes").toArray().at(v).toObject());
     QVERIFY2(differing.isEmpty(), qPrintable(where + ": " + differing));
+    const QString sectionDiffering = differingSection(volume.attributes(),
+                                                      expected.value("frame_dicom_sections").toArray().at(v));
+    QVERIFY2(sectionDiffering.isEmpty(), qPrintable(QString("volume %1: %2").arg(v + 1).arg(sectionDiffering)));
 
     // the matrix: the same values with their header
     QByteArray* matrix = NULL;
@@ -494,6 +518,9 @@ void TestDicomFile::compareSeries(CMedIOData& file, const QJsonObject& expected,
   QVERIFY(file.readAttributes(attributes));
   const QString differing = differingAttribute(attributes, expected.value("attributes").toObject());
   QVERIFY2(differing.isEmpty(), qPrintable(differing));
+  QVERIFY(expected.value("dicom_section").toObject().isEmpty() == false);
+  const QString sectionDiffering = differingSection(attributes, expected.value("dicom_section"));
+  QVERIFY2(sectionDiffering.isEmpty(), qPrintable(sectionDiffering));
 }
 
 // the synthetic series, opened with their directories
@@ -635,6 +662,105 @@ void TestDicomFile::headers()
 
 // the frames of a series in the representation of ECAT7 files: the headers and matrices
 // other formats are written from
+// the other elements of the images are in the section "DICOM" of the attributes: of the
+// headers, of their representations in other formats and of the NIfTI file made of a series
+void TestDicomFile::otherElements()
+{
+  const QJsonObject expected = m_series.value("pet-oblique").toArray().first().toObject();
+  const QJsonValue main = expected.value("dicom_section");
+  const QJsonArray frames = expected.value("frame_dicom_sections").toArray();
+  QCOMPARE(frames.size(), 2);
+
+  // what the section is made of: elements of all images, private ones, elements of a
+  // sequence whose other elements are attributes, values that are text, numbers and bytes
+  const QJsonObject section = main.toObject();
+  QCOMPARE(section.value("Modality").toString(), QString("PT"));
+  QCOMPARE(section.value("PerformingPhysicianName").toArray().first().toString(), QString::fromUtf8("M\xC3\xBCller^J\xC3\xB6rg"));
+  QVERIFY(section.value("AccessionNumber").isNull());
+  QCOMPARE(section.value("(0009,1003)").toObject().value("InlineBinary").toString(), QString("AAECAwQF"));
+  QCOMPARE(section.value("RadiopharmaceuticalInformationSequence").toArray().first().toObject().keys(),
+           QStringList() << "RadiopharmaceuticalStartTime" << "RadiopharmaceuticalVolume");
+  // not in it: attributes, what the volumes give, elements of single frames or images
+  foreach(const QString& key, QStringList() << "PatientName" << "SeriesInstanceUID" << "Rows" << "RescaleSlope"
+                                            << "ImagePositionPatient" << "SOPInstanceUID" << "SpecificCharacterSet"
+                                            << "AcquisitionNumber" << "ContentTime" << "(0009,1020)" << "(0009,1021)")
+    QVERIFY2(section.contains(key) == false, qPrintable(key));
+  // the elements of a frame: those of all its images; values of more than 4096 bytes are left out
+  QCOMPARE(frames.at(0).toObject().value("AcquisitionNumber").toDouble(), 1.0);
+  QCOMPARE(frames.at(1).toObject().value("AcquisitionNumber").toDouble(), 2.0);
+  QVERIFY(frames.at(0).toObject().contains("ScatterFractionFactor") == false);
+  QCOMPARE(frames.at(1).toObject().value("ScatterFractionFactor").toDouble(), 0.375);
+  QCOMPARE(QByteArray::fromBase64(frames.at(0).toObject().value("(0009,1011)").toObject().value("InlineBinary")
+                                  .toString().toLatin1()).size(), 4096);
+  QVERIFY(frames.at(0).toObject().contains("(0009,1012)") == false);
+  foreach(const QString& key, QStringList() << "FrameReferenceTime" << "ActualFrameDuration" << "DecayFactor"
+                                            << "ImageIndex" << "ContentTime" << "(0009,1020)")
+    QVERIFY2(frames.at(0).toObject().contains(key) == false, qPrintable(key));
+
+  CDicomFile file(fixture("series/pet-oblique"));
+  QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+
+  // the headers of the series and their representations in another format
+  CDicomMainHeader* mainHeader = NULL;
+  QVERIFY(file.readMainHeader(mainHeader) && mainHeader != NULL);
+  const QScopedPointer<CDicomMainHeader> mainHeaderGuard(mainHeader);
+  QString differing = differingSection(mainHeader->attributes(), main);
+  QVERIFY2(differing.isEmpty(), qPrintable(differing));
+
+  CMedIOHeader* ecatHeader = NULL;
+  QVERIFY(file.readMainHeader(ecatHeader, CMedIOData::ECAT) && ecatHeader != NULL);
+  const QScopedPointer<CMedIOHeader> ecatHeaderGuard(ecatHeader);
+  differing = differingSection(ecatHeader->attributes(), main);
+  QVERIFY2(differing.isEmpty(), qPrintable(differing));
+
+  for(int f=1; f <= 2; f++) {
+    CDicomFrameHeader* frameHeader = NULL;
+    QVERIFY(file.readSubHeader(frameHeader, static_cast<short>(f)) && frameHeader != NULL);
+    const QScopedPointer<CDicomFrameHeader> guard(frameHeader);
+    differing = differingSection(frameHeader->attributes(), frames.at(f - 1));
+    QVERIFY2(differing.isEmpty(), qPrintable(QString("frame %1: %2").arg(f).arg(differing)));
+
+    QByteArray* matrix = NULL;
+    CMedIOHeader* subHeader = NULL;
+    QVERIFY(file.readMatrix(matrix, subHeader, CMedIOData::ECAT, static_cast<short>(f)) && subHeader != NULL);
+    const QScopedPointer<QByteArray> matrixGuard(matrix);
+    const QScopedPointer<CMedIOHeader> subHeaderGuard(subHeader);
+    differing = differingSection(subHeader->attributes(), frames.at(f - 1));
+    QVERIFY2(differing.isEmpty(), qPrintable(QString("ECAT7 frame %1: %2").arg(f).arg(differing)));
+  }
+
+  // a NIfTI file made of the series stores them
+  const QString name = m_tmp.filePath("other-elements.nii");
+  {
+    const QScopedPointer<CMedIOData> target(CMedIODataFactory::createForWriting(name, CMedIOData::NIFTI));
+    QVERIFY(target.isNull() == false);
+    CMedIOHeader* niftiHeader = NULL;
+    QVERIFY(file.readMainHeader(niftiHeader, CMedIOData::NIFTI) && niftiHeader != NULL);
+    const QScopedPointer<CMedIOHeader> niftiHeaderGuard(niftiHeader);
+    QVERIFY(target->open(QIODevice::WriteOnly));
+    QVERIFY(target->writeMainHeader(*niftiHeader));
+    for(int f=1; f <= 2; f++) {
+      CMedIOVolume volume;
+      QVERIFY(file.readVolume(volume, static_cast<short>(f)));
+      QVERIFY(target->writeVolume(volume, static_cast<short>(f)));
+    }
+    target->close();
+  }
+  const QScopedPointer<CMedIOData> written(CMedIODataFactory::create(name));
+  QVERIFY(written.isNull() == false);
+  QCOMPARE(written->dataFormat(), CMedIOData::NIFTI);
+  QVERIFY(written->open(QIODevice::ReadOnly));
+  QJsonObject attributes;
+  QVERIFY(written->readAttributes(attributes));
+  differing = differingSection(attributes, main);
+  QVERIFY2(differing.isEmpty(), qPrintable(differing));
+  QCOMPARE(attributes.value("Frames").toArray().size(), 2);
+  for(int f=0; f < 2; f++) {
+    differing = differingSection(attributes.value("Frames").toArray().at(f).toObject(), frames.at(f));
+    QVERIFY2(differing.isEmpty(), qPrintable(QString("NIfTI frame %1: %2").arg(f + 1).arg(differing)));
+  }
+}
+
 void TestDicomFile::matrixRepresentations()
 {
   if(m_data.files.isEmpty())

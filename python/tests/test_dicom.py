@@ -24,8 +24,9 @@
 # from the series of the test data (testsuite/data/dicom/<name>.json, see
 # testsuite/data/tools/make_expected.py) and from the synthetic series of
 # testsuite/dicom/data (series.json, made with pydicom and numpy by
-# generate_fixtures.py). NIfTI files written from the series are read with
-# nibabel. The tests are skipped if the data is not available (e.g. in the
+# generate_fixtures.py), also the other elements of the images, which the
+# section "DICOM" of the attributes holds. NIfTI files written from the series
+# are read with nibabel. The tests are skipped if the data is not available (e.g. in the
 # conda package test); the directories can be set with MEDIO_TEST_DATA_DIR and
 # MEDIO_DICOM_FIXTURE_DIR.
 
@@ -89,6 +90,12 @@ def test_read_datasets(name):
         for key, value in expected["attributes"]["main"].items():
             assert attributes[key] == (pytest.approx(value) if isinstance(value, float) else value), key
         assert len(attributes["Frames"]) == header["frames"]
+
+        # the other elements of the images: those of all images, and those of all images of a frame
+        assert attributes["DICOM"] == expected["dicom_section"]["main"]
+        assert attributes["DICOM"]["Modality"] == header["modality"]
+        for k, section in enumerate(expected["dicom_section"]["frames"]):
+            assert attributes["Frames"][k].get("DICOM", {}) == section, k
 
         for k, frame in enumerate(expected["frames"]):
             v = f.read_volume(k + 1)
@@ -176,10 +183,15 @@ def test_read_series(name):
             assert v.frame_duration == series["frame_duration_s"][k]
             for key, value in series["frame_attributes"][k].items():
                 assert v.attributes[key] == pytest.approx(value), key
+            assert v.attributes.get("DICOM", {}) == series["frame_dicom_sections"][k]
 
         attributes = f.attributes()
         for key, value in series["attributes"].items():
             assert attributes[key] == value, key
+        assert attributes["DICOM"] == series["dicom_section"]
+        # (frames without attributes are not listed)
+        frames = attributes.get("Frames", [{}] * len(series["volumes"]))
+        assert [frame.get("DICOM", {}) for frame in frames] == series["frame_dicom_sections"]
 
     # every file of the series opens it
     for volume in series["volumes"]:
@@ -254,6 +266,30 @@ def test_series_are_not_written(tmp_path):
     assert not (tmp_path / "series").exists()
 
 
+@needs_fixtures
+@pytest.mark.parametrize("extension", ["nii", "h5", "v"])
+def test_other_elements_in_other_formats(tmp_path, extension):
+    """NIfTI and HDF5 files store the section "DICOM" of the attributes, an ECAT7 file
+    has no place for it."""
+    if extension == "h5" and pmedio.hdf5_version() is None:
+        pytest.skip("no HDF5 support")
+    (series,) = series_json()["pet-oblique"]
+    out = tmp_path / ("out." + extension)
+
+    with pmedio.open(FIXTURE_DIR / "series" / "pet-oblique") as source:
+        with pmedio.create(out, like=source) as target:
+            for n in source.frame_numbers():
+                target.write_volume(source.read_volume(n), n)
+
+    with pmedio.open(out) as f:
+        attributes = f.attributes()
+    if extension == "v":
+        assert "DICOM" not in attributes
+        return
+    assert attributes["DICOM"] == series["dicom_section"]
+    assert [frame.get("DICOM", {}) for frame in attributes["Frames"]] == series["frame_dicom_sections"]
+
+
 #=============================================================================================
 # series written into NIfTI files, read with nibabel
 
@@ -274,6 +310,12 @@ def test_series_to_nifti(tmp_path, name):
     if data.ndim == 3:
         data = data[..., np.newaxis]
     assert data.shape[3] == len(series["volumes"])
+
+    # the JSON header extension has the other elements of the images
+    (metadata,) = [json.loads(e.get_content()) for e in nifti.header.extensions if e.get_code() == 6]
+    assert metadata["DICOM"] == series["dicom_section"]
+    frames = metadata.get("Frames", [{}] * len(series["volumes"]))
+    assert [frame.get("DICOM", {}) for frame in frames] == series["frame_dicom_sections"]
 
     # the voxels of the NIfTI file can have another order: every voxel of the series has
     # its value at its position (NIfTI: RAS, DICOM: LPS)

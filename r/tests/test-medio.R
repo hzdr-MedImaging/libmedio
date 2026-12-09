@@ -140,6 +140,20 @@ stopifnot(same_file(series$filename, extdata("dicom/pet-oblique")),
           identical(series$attributes$AcquisitionDateTime, oblique$attributes$AcquisitionDateTime),
           length(series$attributes$Frames) == 2L,
           near(series$attributes$Frames[[2]]$DecayFactor, oblique$frame_attributes[[2]]$DecayFactor))
+# the other elements of the images are in the section "DICOM": those of all images of the
+# series, and for every frame those of all its images
+other <- series$attributes$DICOM
+stopifnot(identical(sort(names(other)), sort(names(oblique$dicom_section))),
+          identical(other$Modality, "PT"),
+          near(other$SliceThickness, oblique$dicom_section$SliceThickness),
+          identical(unlist(other$ImageType), unlist(oblique$dicom_section$ImageType)),
+          identical(other[["(0009,1001)"]]$Value, "private text"),
+          identical(other[["(0009,1003)"]]$InlineBinary, oblique$dicom_section[["(0009,1003)"]]$InlineBinary),
+          near(other$RadiopharmaceuticalInformationSequence[[1]]$RadiopharmaceuticalVolume, 2.5),
+          is.null(other$PatientName), is.null(other$Rows))
+for (k in 1:2)
+  stopifnot(identical(sort(names(series$attributes$Frames[[k]]$DICOM)), sort(names(oblique$frame_dicom_sections[[k]]))),
+            near(series$attributes$Frames[[k]]$DICOM$AcquisitionNumber, k))
 check_series(readMedio(file.path(extdata("dicom/pet-oblique"), oblique$volumes[[2]]$files[[1]])), oblique)
 second <- readMedio(extdata("dicom/pet-oblique"), frames = 2)
 stopifnot(identical(dim(second$data), c(6L, 5L, 4L, 1L)),

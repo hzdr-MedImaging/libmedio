@@ -208,6 +208,131 @@ QString baseName(const QString& fileName)
   return QFileInfo(fileName).fileName();
 }
 
+//---------------------------------------------------------------------------------------------
+// the section "DICOM" of the attributes
+
+// longest value (bytes, with the items of a sequence) of an element of the section of the
+// main attributes and of the attributes of a volume: every image has its own values of
+// the latter until the volumes are known
+const qint64 MaxMainValue = 1 << 20;
+const qint64 MaxVolumeValue = 4096;
+
+qint64 valueSize(const CDicomDataSet::Element& e)
+{
+  qint64 size = e.value.size();
+  foreach(const CDicomDataSet& item, e.items) {
+    foreach(const CDicomDataSet::Element& child, item.elements())
+      size += valueSize(child);
+  }
+  return size;
+}
+
+// elements that are no part of the section: group lengths, the pixels with their overlays
+// and curves, the character set the text is decoded with, and what the volumes give: the
+// matrix, the stored values, their scaling and the position of an image
+bool isLayoutElement(quint32 tag)
+{
+  const quint32 group = tag >> 16;
+  if((tag & 0xFFFF) == 0 || group == 0x0002 || group == 0x7FE0 || (group & 0xFF01) == 0x5000 ||
+     (group & 0xFF01) == 0x6000)
+    return true;
+
+  switch(tag) {
+    case DicomTag::SpecificCharacterSet:
+    case DicomTag::SOPInstanceUID:
+    case DicomTag::InstanceNumber:
+    case DicomTag::ImagePositionPatient:
+    case DicomTag::ImageOrientationPatient:
+    case 0x00201041:   // Slice Location
+    case DicomTag::SpacingBetweenSlices:
+    case 0x00200105:   // Number of Temporal Positions
+    case DicomTag::SamplesPerPixel:
+    case DicomTag::PhotometricInterpretation:
+    case 0x00280006:   // Planar Configuration
+    case DicomTag::NumberOfFrames:
+    case DicomTag::Rows:
+    case DicomTag::Columns:
+    case DicomTag::PixelSpacing:
+    case DicomTag::BitsAllocated:
+    case DicomTag::BitsStored:
+    case DicomTag::HighBit:
+    case DicomTag::PixelRepresentation:
+    case 0x00280106:   // Smallest Image Pixel Value
+    case 0x00280107:   // Largest Image Pixel Value
+    case DicomTag::RescaleIntercept:
+    case DicomTag::RescaleSlope:
+    case DicomTag::NumberOfSlices:
+    case 0x00540101:   // Number of Time Slices
+    case DicomTag::ImageIndex:
+    case DicomTag::DataSetTrailingPadding:
+      return true;
+    default:
+      break;
+  }
+  return false;
+}
+
+// true if the element has text that is not the same in every character set
+bool dependsOnCharacterSet(const CDicomDataSet::Element& e)
+{
+  if(e.vr == "SH" || e.vr == "LO" || e.vr == "ST" || e.vr == "LT" || e.vr == "UT" || e.vr == "PN" || e.vr == "UC") {
+    for(int i=0; i < e.value.size(); i++) {
+      const uchar c = static_cast<uchar>(e.value.at(i));
+      if(c > 127 || c == 0x1b)
+        return true;
+    }
+  }
+  foreach(const CDicomDataSet& item, e.items) {
+    foreach(const CDicomDataSet::Element& child, item.elements()) {
+      if(dependsOnCharacterSet(child))
+        return true;
+    }
+  }
+  return false;
+}
+
+// true if a code sequence has more than the code an attribute gives: other items or
+// other elements
+bool hasMoreThanCode(const CDicomDataSet::Element* e)
+{
+  if(e == NULL || e->items.size() != 1)
+    return e != NULL;
+  foreach(const CDicomDataSet::Element& field, e->items.first().elements()) {
+    if(field.tag != DicomTag::CodeValue && field.tag != DicomTag::CodingSchemeDesignator &&
+       field.tag != DicomTag::CodingSchemeVersion && field.tag != DicomTag::CodeMeaning)
+      return true;
+  }
+  return false;
+}
+
+// the elements as section "DICOM": without those the attributes give (the frame
+// attributes, and with main the main attributes), which are the elements with a value
+// of the kind of their attribute
+QJsonObject sectionOf(CDicomDataSet elements, bool main)
+{
+  foreach(const CMedIOHeaderDictionary::Entry* entry, CMedIOHeaderDictionary::entries()) {
+    if((entry->scope == CMedIOHeaderDictionary::MainHeader && main == false) ||
+       elements.attribute(*entry).isUndefined())
+      continue;
+
+    if(entry->sequence == 0) {
+      if(entry->type != CMedIOHeaderDictionary::Code || hasMoreThanCode(elements.find(entry->tag)) == false)
+        elements.remove(entry->tag);
+    } else {
+      // (an attribute of a sequence is the element of its first item)
+      CDicomDataSet::Element sequence = *elements.find(entry->sequence);
+      if(entry->type == CMedIOHeaderDictionary::Code && hasMoreThanCode(sequence.items[0].find(entry->tag)))
+        continue;
+      sequence.items[0].remove(entry->tag);
+      if(sequence.items.size() == 1 && sequence.items[0].isEmpty())
+        elements.remove(entry->sequence);
+      else
+        elements.insert(sequence);
+    }
+  }
+  return elements.toJson();
+}
+
 } // namespace
 
 CDicomSeries::Image::Image()
@@ -236,6 +361,7 @@ CDicomSeries::CDicomSeries()
 void CDicomSeries::clear()
 {
   m_images.clear();
+  m_common.clear();
   m_volumes.clear();
   m_attributes = QJsonObject();
   m_normal[0] = m_normal[1] = 0.0;
@@ -344,17 +470,56 @@ bool CDicomSeries::describe(const CDicomInstance& instance, Image& image)
 
 // the images of a series: of the files of a directory, or of the directory of a file. With
 // series: all series found, without choosing one
+// take the elements of an image into account: common has the elements that are the same in
+// all images of the series so far, the images their other elements
+void CDicomSeries::merge(CDicomDataSet& common, QList<Image>& images, Image& image, const CDicomDataSet& dataSet)
+{
+  image.characterSet = dataSet.characterSet();
+  image.varying.clear();
+  image.varying.inheritCharacterSet(image.characterSet);
+
+  if(images.isEmpty()) {
+    common.clear();
+    foreach(const CDicomDataSet::Element& e, dataSet.elements()) {
+      if(isLayoutElement(e.tag) == false && valueSize(e) <= MaxMainValue)
+        common.insert(e);
+    }
+    common.inheritCharacterSet(image.characterSet);
+    return;
+  }
+
+  // (the same bytes are another text in another character set)
+  const bool sameSet = (image.characterSet == images.first().characterSet);
+  foreach(const CDicomDataSet::Element& e, common.elements()) {
+    const CDicomDataSet::Element* other = dataSet.find(e.tag);
+    if(other != NULL && CDicomDataSet::sameElement(e, *other) && (sameSet || dependsOnCharacterSet(e) == false))
+      continue;
+    common.remove(e.tag);
+    if(valueSize(e) <= MaxVolumeValue) {
+      for(int i=0; i < images.size(); i++)
+        images[i].varying.insert(e);
+    }
+  }
+  foreach(const CDicomDataSet::Element& e, dataSet.elements()) {
+    if(common.contains(e.tag) == false && isLayoutElement(e.tag) == false && valueSize(e) <= MaxVolumeValue)
+      image.varying.insert(e);
+  }
+}
+
 bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QList<Image>& images, QList<Info>* series,
-                           QString& error)
+                           CDicomDataSet* common, QString& error)
 {
   images.clear();
   if(series != NULL)
     series->clear();
+  if(common != NULL)
+    common->clear();
 
   const QFileInfo info(path);
   QDir directory;
   bool single = false;   // only the file given
   Image given;
+  QMap<QString, CDicomDataSet> commons;   // of every series
 
   if(info.isDir()) {
     directory = QDir(path);
@@ -375,6 +540,10 @@ bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QLis
     seriesInstanceUID = given.seriesInstanceUID;
     // (a file without Series Instance UID is a series of its own)
     single = seriesInstanceUID.isEmpty();
+    if(single) {
+      QList<Image> none;
+      merge(commons[QString()], none, given, instance.dataSet());
+    }
     directory = info.dir();
   } else {
     error = QString("%1: no such file or directory").arg(path);
@@ -402,8 +571,11 @@ bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QLis
         unreadable << file.fileName();
         continue;
       }
-      if(describe(instance, image) && (info.isDir() || image.seriesInstanceUID == seriesInstanceUID))
+      if(describe(instance, image) && (info.isDir() || image.seriesInstanceUID == seriesInstanceUID)) {
+        if(common != NULL && (seriesInstanceUID.isEmpty() || image.seriesInstanceUID == seriesInstanceUID))
+          merge(commons[image.seriesInstanceUID], found[image.seriesInstanceUID], image, instance.dataSet());
         found[image.seriesInstanceUID].append(image);
+      }
     }
   }
   if(unreadable.isEmpty() == false)
@@ -447,6 +619,8 @@ bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QLis
   }
 
   images = found.value(seriesInstanceUID);
+  if(common != NULL)
+    *common = commons.value(seriesInstanceUID);
   return true;
 }
 
@@ -457,7 +631,7 @@ bool CDicomSeries::list(const QString& path, QList<Info>& series, QString& error
   QString uid;
   QList<Image> images;
   error.clear();
-  const bool result = collect(path, uid, images, &series, error);
+  const bool result = collect(path, uid, images, &series, NULL, error);
 
   RETURN(result);
   return result;
@@ -470,7 +644,7 @@ bool CDicomSeries::load(const QString& path, const QString& seriesInstanceUID, Q
   clear();
   error.clear();
   QString uid = seriesInstanceUID;
-  bool result = collect(path, uid, m_images, NULL, error) && check(error) && sortIntoVolumes(error) &&
+  bool result = collect(path, uid, m_images, NULL, &m_common, error) && check(error) && sortIntoVolumes(error) &&
                 setGeometry(error) && setAttributes(error);
   if(result)
     setTiming();
@@ -873,6 +1047,37 @@ bool CDicomSeries::setAttributes(QString& error)
 
     m_attributes = attributesOf(d, CMedIOHeaderDictionary::MainHeader);
   }
+
+  // the other elements: those that are the same in all images of the series, and for
+  // every volume those that are the same in its images
+  const QString sectionKey = QString::fromLatin1(DicomSection);
+  const QJsonObject common = sectionOf(m_common, true);
+  if(common.isEmpty() == false)
+    m_attributes[sectionKey] = common;
+
+  for(int v=0; v < m_volumes.size(); v++) {
+    const QVector<int>& images = m_volumes[v].images;
+    const Image& first = m_images[images.first()];
+    CDicomDataSet shared = first.varying;
+    for(int i=1; i < images.size() && shared.isEmpty() == false; i++) {
+      const Image& image = m_images[images[i]];
+      const bool sameSet = (image.characterSet == first.characterSet);
+      foreach(const CDicomDataSet::Element& e, shared.elements()) {
+        const CDicomDataSet::Element* other = image.varying.find(e.tag);
+        if(other == NULL || CDicomDataSet::sameElement(e, *other) == false ||
+           (sameSet == false && dependsOnCharacterSet(e)))
+          shared.remove(e.tag);
+      }
+    }
+    const QJsonObject section = sectionOf(shared, false);
+    if(section.isEmpty() == false)
+      m_volumes[v].attributes[sectionKey] = section;
+  }
+
+  // (not needed any more)
+  m_common.clear();
+  for(int i=0; i < m_images.size(); i++)
+    m_images[i].varying.clear();
 
   return true;
 }

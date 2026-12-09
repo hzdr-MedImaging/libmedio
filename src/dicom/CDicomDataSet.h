@@ -181,7 +181,9 @@ class CDicomDataSet
     //!        without leading and trailing spaces; empty if there is none
     QStringList texts(quint32 tag) const;
     //! @brief text of a value in a character set (see above)
-    static QString decodeText(const QByteArray& value, const QByteArray& characterSet = QByteArray());
+    //! @param trim false: only the padding at the end is removed, not the white space at
+    //!        the beginning of the text
+    static QString decodeText(const QByteArray& value, const QByteArray& characterSet = QByteArray(), bool trim = true);
 
     //! @brief the numbers of an element: the values of the text VRs DS and IS and of
     //!        other text, the binary numbers of US, SS, UL, SL, UV, SV, FL and FD, and
@@ -226,14 +228,62 @@ class CDicomDataSet
     //! @brief add the attributes of a scope the data set has valid values for
     void attributes(CMedIOHeaderDictionary::Scope scope, QJsonObject& attributes) const;
 
-    //! @brief true if a text set by setAttribute() has characters beyond ASCII: the data
-    //!        set needs a Specific Character Set then (ISO_IR 100)
+    //! @brief true if a text set by setAttribute() or fromJson() has characters beyond
+    //!        ASCII: the data set needs a Specific Character Set then (ISO_IR 100, or
+    //!        ISO_IR 192 if its text is UTF-8)
     bool hasNonAscii() const;
+
+    //! @brief encode the text set by setAttribute() and fromJson() in UTF-8 (ISO_IR 192)
+    //!        instead of Latin-1 (ISO_IR 100), which is the default
+    void setUtf8(bool utf8);
+    bool isUtf8() const;
+
+    //---------------------------------------------------------------------------------------
+    // all elements as JSON: the section "DICOM" of the header attributes (docs/dicom.md)
+    //
+    // The key of an element is its keyword ("SliceThickness"), or its tag "(gggg,eeee)" if
+    // it has none: private elements, elements that are not in the data dictionary and
+    // those of repeating groups. The value of an element with a keyword whose value
+    // representation is the one of the data dictionary is given as it is:
+    //
+    // - text (AE, AS, CS, DA, DT, LO, PN, SH, TM, UC, UI, UR; LT, ST, UT): a string, in
+    //   Unicode, without the padding; dates and times as DICOM stores them ("20260603")
+    // - DS, IS and the binary numbers US, SS, UL, SL, UV, SV, FL, FD: a number. DS and IS
+    //   that are no numbers are strings.
+    // - AT: the tag as string "(gggg,eeee)"
+    // - several values, and one value of an element that can have several: an array
+    // - SQ: an array with an object per item
+    // - no value: null
+    //
+    // All other elements are objects with their value representation: {"vr": "LO",
+    // "Value": ...} with a value as above, or {"vr": "OB", "InlineBinary": "..."} with
+    // the bytes of the value (little endian) in Base64: OB, OD, OF, OL, OV, OW and UN, and
+    // values that are no JSON numbers (not finite, integers beyond 2^53) or have a wrong
+    // length.
+
+    //! @brief true if two elements have the same tag, value representation and value
+    //!        (sequences: the same items)
+    static bool sameElement(const Element& a, const Element& b);
+
+    //! @brief the JSON key of an element (see above)
+    static QString jsonKey(quint32 tag);
+
+    //! @brief the elements as JSON object (see above)
+    QJsonObject toJson() const;
+
+    //! @brief add the elements of a JSON object as toJson() gives it; an element of the
+    //!        same tag is replaced. Text is encoded in Latin-1 or UTF-8 (see setUtf8()),
+    //!        numbers of DS with at most 16 characters.
+    //! @param invalid the keys that are no elements or whose values cannot be encoded
+    //!        (keys of items as "Sequence[0].Key")
+    //! @return false if there are such keys; the other elements are added
+    bool fromJson(const QJsonObject& json, QStringList* invalid = NULL);
 
   private:
     QMap<quint32, Element> m_elements;
     QByteArray m_characterSet;   //!< inherited Specific Character Set
     bool m_bNonAscii;
+    bool m_bUtf8;
 };
 
 #endif // CDICOMDATASET_H

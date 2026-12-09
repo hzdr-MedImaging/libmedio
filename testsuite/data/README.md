@@ -171,6 +171,10 @@ run the script again instead (`--force` regenerates existing files).
   assigned to frames by their Image Index (Number of Slices per frame),
   otherwise by their Frame Reference Time; the timing is that of the first
   slice of the frame (with continuous bed motion every slice has its own).
+  `dicom_section` holds the other elements of the images as the section
+  `DICOM` of the header attributes gives them (`main`: of all images,
+  `frames`: of all images of a frame), made with pydicom by
+  `testsuite/dicom/data/dicom_section.py`.
 - **Philips** (`"format": "philips-image"`/`"philips-syntegra"`, written by
   hand): `frames`, `dims`, `pixel_size_mm`, `data_type` and statistics of the
   stored voxel values per frame (`volumes`). The `philips_datasets` test also

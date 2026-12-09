@@ -81,6 +81,9 @@ namespace DicomTag {
   const quint32 ImageIndex = 0x00541330;                         // (0054,1330) US
 }
 
+//! key of the section of the header attributes with the other elements of a series
+const char* const DicomSection = "DICOM";
+
 //! @class CDicomSeries
 //! @brief the images of one DICOM series, sorted into volumes
 //!
@@ -108,6 +111,18 @@ namespace DicomTag {
 //! image, which are the scale factor of the plane and the intercept of the volume. The
 //! volumes of a series whose images have different intercepts are given with their
 //! physical values (float32, or float64 for stored values of 32 bits).
+//!
+//! Attributes: the main attributes (CMedIOHeaderDictionary) are those of the first slice
+//! of the first volume, the frame attributes those of the first slice of every volume.
+//! The other elements are given in the section "DICOM" of the attributes, as JSON (see
+//! CDicomDataSet::toJson() and docs/dicom.md): in the main attributes the elements that
+//! are the same in all images of the series, in the attributes of a volume those that
+//! are the same in its images but not in the whole series. Elements that differ between
+//! the images of a volume are not given. Left out are the elements of the attributes
+//! (a code sequence with more than the code of its attribute is kept), the elements
+//! describing the matrix, the stored values, their scaling and the position of an image,
+//! which the volumes give, group lengths, overlays and curves, and values longer than
+//! 1 MiB (of a volume: 4096 bytes).
 //!
 //! Timing: the duration of a volume is its Actual Frame Duration. Its start relative to
 //! the start of the series is taken from the Frame Reference Time, which is the mean
@@ -140,7 +155,7 @@ class CDicomSeries
       double affine[3][4];               //!< LPS position (mm) of voxel (column, row, slice)
       double start;                      //!< s
       double duration;                   //!< s
-      QJsonObject attributes;            //!< frame attributes (CMedIOHeaderDictionary)
+      QJsonObject attributes;            //!< frame attributes (see above)
     };
 
     CDicomSeries();
@@ -170,8 +185,7 @@ class CDicomSeries
     int dimension(int axis) const;
     int numVolumes() const;
     const Volume& volume(int index) const;
-    //! @brief the main attributes (CMedIOHeaderDictionary) of the series: those of the
-    //!        first slice of the first volume
+    //! @brief the main attributes of the series (see above)
     QJsonObject attributes() const;
 
     //! @brief the values of a volume in the byte order of this machine: columns x rows x
@@ -226,11 +240,16 @@ class CDicomSeries
       bool hasDuration;
       double duration;           // Actual Frame Duration (ms)
       double halfLife;           // s, 0 if unknown
+
+      // for the section "DICOM" of the attributes, until the attributes are set
+      QByteArray characterSet;   // Specific Character Set
+      CDicomDataSet varying;     // its elements that are not the same in all images of the series
     };
 
     static bool describe(const CDicomInstance& instance, Image& image);
+    static void merge(CDicomDataSet& common, QList<Image>& images, Image& image, const CDicomDataSet& dataSet);
     static bool collect(const QString& path, QString& seriesInstanceUID, QList<Image>& images, QList<Info>* series,
-                        QString& error);
+                        CDicomDataSet* common, QString& error);
     bool check(QString& error) const;
     bool sortIntoVolumes(QString& error);
     bool setGeometry(QString& error);
@@ -238,6 +257,7 @@ class CDicomSeries
     bool setAttributes(QString& error);
 
     QList<Image> m_images;
+    CDicomDataSet m_common;      // elements that are the same in all images, until the attributes are set
     QList<Volume> m_volumes;
     QJsonObject m_attributes;
     double m_normal[3];

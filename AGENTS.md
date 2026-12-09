@@ -56,7 +56,8 @@ testsuite/                 # QtTest/CTest test suite
                            # (data/: fixtures made with h5py, data/itk/: images of ITK, data/minc/: MINC 2 files);
                            # tools/: prototype and checker of the HDF5 layout (docs/hdf5.md), Python
   dicom/                   # DICOM data sets and files: dictionary, transfer syntaxes, character sets; reading series
-                           # (data/: synthetic files and series made with pydicom)
+                           # (data/: synthetic files and series made with pydicom; dicom_section.py: the elements of
+                           # a series as JSON with pydicom, the reference of the section "DICOM" of the attributes)
 python/                    # Python bindings and their tests
 r/                         # R package Rmedio (bundles src/ via r/tools/vendor.sh, see r/README.md)
 conda.recipe/              # conda recipes for conda-forge (libmedio; pmedio, r-rmedio in python/, r/conda.recipe), build-local.sh

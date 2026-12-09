@@ -89,6 +89,7 @@ Element element(quint32 tag)
       result.keyword = dicomKeywords + dicomRepeatingElements[i].keyword;
       result.multiple = dicomRepeatingElements[i].multiple != 0;
       result.known = true;
+      result.repeating = true;
       return result;
     }
   }

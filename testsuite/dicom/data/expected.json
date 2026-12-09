@@ -60,6 +60,21 @@
      "vr": "SQ"
     }
    ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Иванов^Иван",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "ПЭТ исследование"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "ISO_IR 144"
+    ],
+    "StudyDescription": "ПЭТ исследование"
+   },
    "meta": [
     {
      "numbers": [
@@ -575,6 +590,145 @@
      "vr": "UV"
     }
    ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "Value": "private text",
+     "vr": "LO"
+    },
+    "(0009,1002)": {
+     "Value": [
+      1.0,
+      2.5
+     ],
+     "vr": "FD"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "OB"
+    },
+    "(0009,1004)": {
+     "Value": 65535,
+     "vr": "US"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
    "meta": [
     {
      "numbers": [
@@ -1109,6 +1263,145 @@
      "vr": "UV"
     }
    ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "Value": "private text",
+     "vr": "LO"
+    },
+    "(0009,1002)": {
+     "Value": [
+      1.0,
+      2.5
+     ],
+     "vr": "FD"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "OB"
+    },
+    "(0009,1004)": {
+     "Value": 65535,
+     "vr": "US"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
    "meta": [
     {
      "numbers": [
@@ -1643,6 +1936,145 @@
      "vr": "UV"
     }
    ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "Value": "private text",
+     "vr": "LO"
+    },
+    "(0009,1002)": {
+     "Value": [
+      1.0,
+      2.5
+     ],
+     "vr": "FD"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "OB"
+    },
+    "(0009,1004)": {
+     "Value": 65535,
+     "vr": "US"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
    "meta": [
     {
      "numbers": [
@@ -1775,6 +2207,21 @@
      "vr": "SQ"
     }
    ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Wang^XiaoDong=王^小东",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "第一行文字"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "GB18030"
+    ],
+    "StudyDescription": "第一行文字"
+   },
    "meta": [
     {
      "numbers": [
@@ -1888,6 +2335,21 @@
      "vr": "SQ"
     }
    ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Διονυσιος",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "αβγ"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "ISO_IR 126"
+    ],
+    "StudyDescription": "αβγ"
+   },
    "meta": [
     {
      "numbers": [
@@ -2399,6 +2861,142 @@
      "vr": "UV"
     }
    ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "InlineBinary": "cHJpdmF0ZSB0ZXh0",
+     "vr": "UN"
+    },
+    "(0009,1002)": {
+     "InlineBinary": "AAAAAAAA8D8AAAAAAAAEQA==",
+     "vr": "UN"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "UN"
+    },
+    "(0009,1004)": {
+     "InlineBinary": "//8=",
+     "vr": "UN"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
    "meta": [
     {
      "numbers": [
@@ -2532,6 +3130,22 @@
      "vr": "SQ"
     }
    ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Yamada^Tarou=山田^太郎=やまだ^たろう",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "Study"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "",
+     "ISO 2022 IR 87"
+    ],
+    "StudyDescription": "Study"
+   },
    "meta": [
     {
      "numbers": [
@@ -2646,6 +3260,22 @@
      "vr": "SQ"
     }
    ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Hong^Gildong=洪^吉洞=홍^길동",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "Study"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "",
+     "ISO 2022 IR 149"
+    ],
+    "StudyDescription": "Study"
+   },
    "meta": [
     {
      "numbers": [
@@ -2759,6 +3389,21 @@
      "vr": "SQ"
     }
    ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Novák^Jiří",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "Příliš žluťoučký"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "ISO_IR 101"
+    ],
+    "StudyDescription": "Příliš žluťoučký"
+   },
    "meta": [
     {
      "numbers": [
@@ -3270,6 +3915,142 @@
      "vr": "UV"
     }
    ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "InlineBinary": "cHJpdmF0ZSB0ZXh0",
+     "vr": "UN"
+    },
+    "(0009,1002)": {
+     "InlineBinary": "AAAAAAAA8D8AAAAAAAAEQA==",
+     "vr": "UN"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "UN"
+    },
+    "(0009,1004)": {
+     "InlineBinary": "//8=",
+     "vr": "UN"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
    "meta": [],
    "pixel": {
     "encapsulated": false,
@@ -3758,6 +4539,145 @@
      "vr": "UV"
     }
    ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "Value": "private text",
+     "vr": "LO"
+    },
+    "(0009,1002)": {
+     "Value": [
+      1.0,
+      2.5
+     ],
+     "vr": "FD"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "OB"
+    },
+    "(0009,1004)": {
+     "Value": 65535,
+     "vr": "US"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
    "meta": [
     {
      "numbers": [
@@ -4295,6 +5215,145 @@
      "vr": "UV"
     }
    ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "Value": "private text",
+     "vr": "LO"
+    },
+    "(0009,1002)": {
+     "Value": [
+      1.0,
+      2.5
+     ],
+     "vr": "FD"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "OB"
+    },
+    "(0009,1004)": {
+     "Value": 65535,
+     "vr": "US"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
    "meta": [
     {
      "numbers": [
@@ -4443,6 +5502,32 @@
      "vr": "PN"
     }
    ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1010)": {
+     "Value": [
+      {
+       "Modality": "PT",
+       "PatientName": "In^Item"
+      },
+      {
+       "Modality": "CT"
+      }
+     ],
+     "vr": "SQ"
+    },
+    "(0009,1011)": {
+     "Value": "behind the sequence",
+     "vr": "LO"
+    },
+    "Modality": "PT",
+    "PatientName": "Unknown^Sequence",
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.20"
+   },
    "meta": [
     {
      "numbers": [
@@ -4556,6 +5641,21 @@
      "vr": "SQ"
     }
    ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Müller^Jörg=山田^太郎",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "Ärztliche Untersuchung – テスト"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "ISO_IR 192"
+    ],
+    "StudyDescription": "Ärztliche Untersuchung – テスト"
+   },
    "meta": [
     {
      "numbers": [

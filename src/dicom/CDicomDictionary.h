@@ -39,13 +39,14 @@ namespace DicomDictionary {
 
 //! a data element of the dictionary
 struct Element {
-  Element() : tag(0), vr("UN"), keyword(""), multiple(false), known(false) { }
+  Element() : tag(0), vr("UN"), keyword(""), multiple(false), known(false), repeating(false) { }
 
   quint32 tag;
   const char* vr;        //!< value representation of the element in implicit VR, e.g. "DS"
   const char* keyword;   //!< e.g. "PatientWeight"; "" if the element has none
   bool multiple;         //!< the value multiplicity is not 1
   bool known;            //!< an element of the dictionary (not a private or unknown one)
+  bool repeating;        //!< an element of a repeating group, whose keyword is the one of all its groups
 };
 
 //! @brief the element of a tag. Elements that are not in the dictionary: group lengths

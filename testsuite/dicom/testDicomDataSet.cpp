@@ -53,6 +53,12 @@ class TestDicomDataSet : public QObject
     void attributes();
     void stopAtPixelData();
     void invalidData();
+    void json_data();
+    void json();
+    void jsonValues();
+    void jsonNumbers_data();
+    void jsonNumbers();
+    void jsonInvalid();
 
   private:
     QJsonObject m_expected;
@@ -582,6 +588,320 @@ void TestDicomDataSet::invalidData()
   QVERIFY(numbers.numbers(0x00189087, values) == false);
   QVERIFY(numbers.numbers(0x00280011, values) == false);
   QCOMPARE(numbers.number(0x00101030, 3.0), 3.0);
+}
+
+//---------------------------------------------------------------------------------------------
+// the elements as JSON
+
+// the first difference between two JSON values, empty if they are the same
+static QString jsonDifference(const QJsonValue& actual, const QJsonValue& expected, const QString& path)
+{
+  if(actual.isObject() && expected.isObject()) {
+    const QJsonObject a = actual.toObject(), e = expected.toObject();
+    foreach(const QString& key, e.keys()) {
+      if(a.contains(key) == false)
+        return QString("%1.%2 is missing").arg(path, key);
+      const QString difference = jsonDifference(a.value(key), e.value(key), path + "." + key);
+      if(difference.isEmpty() == false)
+        return difference;
+    }
+    foreach(const QString& key, a.keys()) {
+      if(e.contains(key) == false)
+        return QString("%1.%2 is not expected").arg(path, key);
+    }
+    return QString();
+  }
+  if(actual.isArray() && expected.isArray()) {
+    const QJsonArray a = actual.toArray(), e = expected.toArray();
+    if(a.size() != e.size())
+      return QString("%1 has %2 instead of %3 values").arg(path).arg(a.size()).arg(e.size());
+    for(int i=0; i < e.size(); i++) {
+      const QString difference = jsonDifference(a.at(i), e.at(i), QString("%1[%2]").arg(path).arg(i));
+      if(difference.isEmpty() == false)
+        return difference;
+    }
+    return QString();
+  }
+  if(actual == expected)
+    return QString();
+
+  QJsonArray both;
+  both.append(actual);
+  both.append(expected);
+  return QString("%1: %2 (actual, expected)").arg(path, QString::fromUtf8(QJsonDocument(both).toJson(QJsonDocument::Compact)));
+}
+
+static QJsonObject jsonOf(const char* text)
+{
+  QJsonParseError error;
+  const QJsonDocument doc = QJsonDocument::fromJson(QByteArray(text), &error);
+  if(error.error != QJsonParseError::NoError)
+    qWarning("%s: %s", text, qPrintable(error.errorString()));
+  return doc.object();
+}
+
+void TestDicomDataSet::json_data()
+{
+  QTest::addColumn<QString>("name");
+  foreach(const QString& name, m_expected.keys()) {
+    if(m_expected.value(name).toObject().value("readable").toBool())
+      QTest::newRow(qPrintable(name)) << name;
+  }
+}
+
+// the elements of the files as JSON are those the reference implementation makes with
+// pydicom (dicom_section.py), and the JSON gives the elements again
+void TestDicomDataSet::json()
+{
+  QFETCH(QString, name);
+  const QJsonObject expected = m_expected.value(name).toObject().value("json").toObject();
+  QVERIFY(expected.isEmpty() == false);
+
+  CDicomInstance instance;
+  QVERIFY2(instance.read(fixture(name)), qPrintable(instance.error()));
+  const CDicomDataSet& source = instance.dataSet();
+  const QJsonObject json = source.toJson();
+  const QString difference = jsonDifference(json, expected, QString());
+  QVERIFY2(difference.isEmpty(), qPrintable(difference));
+
+  // all keys are keywords or tags that give the tag of their element
+  foreach(const CDicomDataSet::Element& e, source.elements()) {
+    const QString key = CDicomDataSet::jsonKey(e.tag);
+    QVERIFY2(json.contains(key), qPrintable(key));
+    quint32 tag = DicomDictionary::tagOfKeyword(key);
+    if(key.startsWith(QChar('(')))
+      QVERIFY(CMedIOHeaderDictionary::parseTag(key, tag));
+    QCOMPARE(tagText(tag), tagText(e.tag));
+  }
+
+  // back: text in UTF-8, which the character set of the data set has to tell then
+  CDicomDataSet utf8;
+  utf8.setUtf8(true);
+  QStringList invalid;
+  QVERIFY2(utf8.fromJson(json, &invalid), qPrintable(invalid.join(", ")));
+  QVERIFY(invalid.isEmpty());
+  QCOMPARE(utf8.size(), source.size());
+  QJsonObject expectedUtf8 = json;
+  if(source.contains(DicomTag::SpecificCharacterSet)) {
+    utf8.insert(CDicomDataSet::Element(DicomTag::SpecificCharacterSet, "CS", "ISO_IR 192"));
+    expectedUtf8["SpecificCharacterSet"] = QJsonArray() << QString("ISO_IR 192");
+  }
+  // (the character set is the one of the items as well)
+  CDicomDataSet decoded;
+  QVERIFY(decoded.decode(utf8.encode()));
+  const QString differenceUtf8 = jsonDifference(decoded.toJson(), expectedUtf8, QString());
+  QVERIFY2(differenceUtf8.isEmpty(), qPrintable(differenceUtf8));
+
+  // text in Latin-1 gives the bytes of a data set in Latin-1 again
+  if(source.characterSet() == "ISO_IR 100") {
+    CDicomDataSet latin1;
+    QVERIFY(latin1.fromJson(json));
+    QVERIFY(latin1.hasNonAscii());
+    QCOMPARE(latin1.encode().toHex(), source.encode().toHex());
+  }
+}
+
+// values of the kinds the files do not have (expected values: PS3.5 and docs/dicom.md)
+void TestDicomDataSet::jsonValues()
+{
+  typedef CDicomDataSet::Element Element;
+  const uchar nan[8] = { 0, 0, 0, 0, 0, 0, 0xF8, 0x7F };
+  const uchar big[8] = { 1, 0, 0, 0, 0, 0, 0x20, 0 };      // 2^53 + 1
+
+  CDicomDataSet d;
+  d.insert(Element(0x00101030, "DS", " 72.50 "));                   // Patient's Weight
+  d.insert(Element(0x00101020, "DS", "abc"));                       // Patient's Size: no number
+  d.insert(Element(0x00200032, "DS", "1.5\\x\\3"));                 // Image Position (Patient): one is no number
+  d.insert(Element(0x00280030, "DS", "1e400\\1"));                  // Pixel Spacing: not finite
+  d.insert(Element(0x00200013, "IS", "12345678901234567890"));      // Instance Number: beyond 2^53
+  d.insert(Element(0x00200011, "IS", "7.5"));                       // Series Number: no integer
+  d.insert(Element(0x00200012, "IS", "-12 "));                      // Acquisition Number
+  d.insert(Element(0x00189087, "FD", QByteArray(reinterpret_cast<const char*>(nan), 8)));   // Diffusion b-value
+  d.insert(Element(0x00720083, "UV", QByteArray(reinterpret_cast<const char*>(big), 8)));   // Selector UV Value
+  d.insert(Element(0x00280010, "US", QByteArray("\x01\x02\x03", 3)));                       // Rows: no 16 bit values
+  d.insert(Element(0x00080050, "SH", QByteArray()));                // Accession Number: no value
+  d.insert(Element(0x00104000, "LT", "  indented\\text \r\n  "));   // Patient Comments: one value
+  d.insert(Element(0x00080120, "UR", " http://example.org/a\\b "));  // URN Code Value
+  d.insert(Element(0x00100010, "LO", "Doe^Jane"));                  // Patient's Name with another VR
+  d.insert(Element(0x00100020, "LO", "A \\ B"));                    // Patient ID: two values
+  d.insert(Element(0x00080008, "CS", "ORIGINAL"));                  // Image Type: can have several values
+  d.insert(Element(0x00089999, "LO", "unknown"));                   // not in the data dictionary
+  d.insert(Element(0x60020010, "US", QByteArray("\x05\x00", 2)));   // Overlay Rows of the group 6002
+  d.insert(Element(0x60000011, "US", QByteArray("\x06\x00", 2)));   // Overlay Columns of the group 6000
+  d.insert(Element(0x00280009, "AT", QByteArray("\x18\x00\x63\x10", 4)));   // Frame Increment Pointer
+  d.insert(Element(0x00082218, "SQ", QByteArray()));                // Anatomic Region Sequence without items
+  d.insert(Element(0x00091001, "XX", "raw"));                       // a value representation that is none
+
+  const QJsonObject expected = jsonOf(
+    "{\"PatientWeight\": 72.5, \"PatientSize\": \"abc\", \"ImagePositionPatient\": [\"1.5\", \"x\", \"3\"],"
+    " \"PixelSpacing\": [\"1e400\", \"1\"], \"InstanceNumber\": \"12345678901234567890\", \"SeriesNumber\": \"7.5\","
+    " \"AcquisitionNumber\": -12,"
+    " \"DiffusionBValue\": {\"vr\": \"FD\", \"InlineBinary\": \"AAAAAAAA+H8=\"},"
+    " \"SelectorUVValue\": {\"vr\": \"UV\", \"InlineBinary\": \"AQAAAAAAIAA=\"},"
+    " \"Rows\": {\"vr\": \"US\", \"InlineBinary\": \"AQID\"},"
+    " \"AccessionNumber\": null, \"PatientComments\": \"  indented\\\\text \\r\\n\","
+    " \"URNCodeValue\": \"http://example.org/a\\\\b\","
+    " \"PatientName\": {\"vr\": \"LO\", \"Value\": \"Doe^Jane\"}, \"PatientID\": [\"A\", \"B\"],"
+    " \"ImageType\": [\"ORIGINAL\"], \"(0008,9999)\": {\"vr\": \"LO\", \"Value\": \"unknown\"},"
+    " \"(6002,0010)\": {\"vr\": \"US\", \"Value\": 5}, \"(6000,0011)\": {\"vr\": \"US\", \"Value\": 6},"
+    " \"FrameIncrementPointer\": [\"(0018,1063)\"],"
+    " \"AnatomicRegionSequence\": [], \"(0009,1001)\": {\"vr\": \"XX\", \"InlineBinary\": \"cmF3\"}}");
+  QCOMPARE(expected.size(), d.size());
+  const QJsonObject json = d.toJson();
+  const QString difference = jsonDifference(json, expected, QString());
+  QVERIFY2(difference.isEmpty(), qPrintable(difference));
+
+  // back: all but the element with the unknown VR
+  CDicomDataSet back;
+  QStringList invalid;
+  QVERIFY(back.fromJson(json, &invalid) == false);
+  QCOMPARE(invalid, QStringList() << "(0009,1001)");
+  QCOMPARE(back.size(), d.size() - 1);
+  QVERIFY(back.hasNonAscii() == false);
+  QCOMPARE(back.find(0x00101030)->value, QByteArray("72.5"));
+  QCOMPARE(back.find(0x00101020)->value, QByteArray("abc"));
+  QCOMPARE(back.find(0x00200032)->value, QByteArray("1.5\\x\\3"));
+  QCOMPARE(back.find(0x00200013)->value, QByteArray("12345678901234567890"));
+  QCOMPARE(back.find(0x00200012)->value, QByteArray("-12"));
+  QCOMPARE(back.find(0x00189087)->value, d.find(0x00189087)->value);
+  QCOMPARE(back.find(0x00720083)->value, d.find(0x00720083)->value);
+  QCOMPARE(back.find(0x00280010)->value, d.find(0x00280010)->value);
+  QVERIFY(back.find(0x00080050)->value.isEmpty());
+  QCOMPARE(back.find(0x00104000)->value, QByteArray("  indented\\text \r\n"));
+  QCOMPARE(back.find(0x00100010)->vr, QByteArray("LO"));
+  QCOMPARE(back.find(0x00100020)->value, QByteArray("A\\B"));
+  QCOMPARE(back.find(0x00080008)->value, QByteArray("ORIGINAL"));
+  QCOMPARE(back.find(0x00089999)->vr, QByteArray("LO"));
+  QCOMPARE(back.find(0x60020010)->value, d.find(0x60020010)->value);
+  QCOMPARE(back.find(0x00280009)->value, d.find(0x00280009)->value);
+  QCOMPARE(back.find(0x00082218)->vr, QByteArray("SQ"));
+  QVERIFY(back.find(0x00082218)->items.isEmpty());
+  QJsonObject expectedBack = expected;
+  expectedBack.remove("(0009,1001)");
+  const QString differenceBack = jsonDifference(back.toJson(), expectedBack, QString());
+  QVERIFY2(differenceBack.isEmpty(), qPrintable(differenceBack));
+
+  // text beyond ASCII: Latin-1 by default (other characters are lost), or UTF-8
+  const QJsonObject text = jsonOf("{\"StudyDescription\": \"\\u00c4rztliche Untersuchung \\u2013 \\u30c6\\u30b9\\u30c8\","
+                                  " \"ReferencedStudySequence\": [{\"StudyDescription\": \"M\\u00fcller\"}]}");
+  CDicomDataSet latin1;
+  QVERIFY(latin1.fromJson(text));
+  QVERIFY(latin1.hasNonAscii());
+  QCOMPARE(latin1.find(0x00081030)->value, QByteArray("\xC4rztliche Untersuchung ? ???"));
+  QCOMPARE(latin1.find(0x00081110)->items.first().find(0x00081030)->value, QByteArray("M\xFCller"));
+  CDicomDataSet utf8;
+  utf8.setUtf8(true);
+  QVERIFY(utf8.isUtf8());
+  QVERIFY(utf8.fromJson(text));
+  QVERIFY(utf8.hasNonAscii());
+  QCOMPARE(utf8.find(0x00081030)->value, text.value("StudyDescription").toString().toUtf8());
+  QCOMPARE(utf8.find(0x00081110)->items.first().find(0x00081030)->value, QByteArray("M\xC3\xBCller"));
+  CDicomDataSet ascii;
+  QVERIFY(ascii.fromJson(jsonOf("{\"StudyDescription\": \"plain\"}")));
+  QVERIFY(ascii.hasNonAscii() == false);
+
+  // elements are the same if their tags, value representations, values and items are
+  QVERIFY(CDicomDataSet::sameElement(*d.find(0x00101030), *d.find(0x00101030)));
+  QVERIFY(CDicomDataSet::sameElement(*d.find(0x00101030), Element(0x00101030, "DS", "72.5")) == false);
+  QVERIFY(CDicomDataSet::sameElement(*d.find(0x00101030), Element(0x00101030, "LO", " 72.50 ")) == false);
+  QVERIFY(CDicomDataSet::sameElement(*d.find(0x00101030), Element(0x00101031, "DS", " 72.50 ")) == false);
+  Element sequence = *utf8.find(0x00081110);
+  QVERIFY(CDicomDataSet::sameElement(sequence, *utf8.find(0x00081110)));
+  sequence.items[0].insert(Element(0x00080050, "SH", "1"));
+  QVERIFY(CDicomDataSet::sameElement(sequence, *utf8.find(0x00081110)) == false);
+  sequence = *utf8.find(0x00081110);
+  sequence.items.append(CDicomDataSet());
+  QVERIFY(CDicomDataSet::sameElement(sequence, *utf8.find(0x00081110)) == false);
+}
+
+void TestDicomDataSet::jsonNumbers_data()
+{
+  QTest::addColumn<double>("number");
+  QTest::addColumn<QByteArray>("text");
+
+  QTest::newRow("zero") << 0.0 << QByteArray("0");
+  QTest::newRow("integer") << 60780000.0 << QByteArray("60780000");
+  QTest::newRow("negative") << -1024.0 << QByteArray("-1024");
+  QTest::newRow("fraction") << 0.1 << QByteArray("0.1");
+  QTest::newRow("digits") << 6586.2 << QByteArray("6586.2");
+  QTest::newRow("small") << 1e-7 << QByteArray("0.0000001");
+  QTest::newRow("16 characters") << 123456789012.125 << QByteArray("123456789012.125");
+  QTest::newRow("large") << 1.5e20 << QByteArray("1.5e+20");
+  QTest::newRow("very small") << 2.5e-20 << QByteArray("2.5e-20");
+  QTest::newRow("rounded") << 1.0 / 3.0 << QByteArray("0.33333333333333");
+  QTest::newRow("rounded with exponent") << 1.23456789012345e30 << QByteArray("1.2345678901e+30");
+}
+
+// numbers are written as decimal strings of at most 16 characters (DS), the shortest
+// ones that give the number again if there is one
+void TestDicomDataSet::jsonNumbers()
+{
+  QFETCH(double, number);
+  QFETCH(QByteArray, text);
+
+  QJsonObject json;
+  json["PatientWeight"] = number;
+  CDicomDataSet d;
+  QVERIFY(d.fromJson(json));
+  QCOMPARE(d.find(0x00101030)->vr, QByteArray("DS"));
+  QCOMPARE(d.find(0x00101030)->value, text);
+  QVERIFY(text.size() <= 16);
+  if(QByteArray(QTest::currentDataTag()).startsWith("rounded") == false)
+    QCOMPARE(text.toDouble(), number);
+}
+
+// keys and values that are no elements are told and left out
+void TestDicomDataSet::jsonInvalid()
+{
+  const QJsonObject json = jsonOf(
+    "{\"Modality\": \"PT\","
+    " \"NoSuchElement\": 1,"                                             // no keyword
+    " \"OverlayRows\": 5,"                                               // the keyword of all its groups
+    " \"(0009,1001)\": \"value without a value representation\","
+    " \"(0009,10)\": {\"vr\": \"LO\", \"Value\": \"no tag\"},"
+    " \"PatientWeight\": true,"                                          // no number
+    " \"PatientID\": 5,"                                                 // no text
+    " \"Rows\": 70000,"                                                  // no 16 bit value
+    " \"Columns\": 1.5,"
+    " \"BitsStored\": \"16\","
+    " \"PatientComments\": [\"a\", \"b\"],"                              // text with one value
+    " \"StudyID\": \"a\\\\b\","                                          // a backslash separates values
+    " \"(0009,1002)\": {\"vr\": \"ZZ\", \"InlineBinary\": \"AAEC\"},"     // no value representation
+    " \"(0009,1003)\": {\"vr\": \"OB\", \"InlineBinary\": \"not base64!\"},"
+    " \"(0009,1004)\": {\"vr\": \"OB\", \"Value\": \"AAEC\"},"           // bytes are InlineBinary
+    " \"(0009,1005)\": {\"vr\": \"LO\"},"
+    " \"(0009,1006)\": {\"vr\": \"SQ\", \"InlineBinary\": \"AAEC\"},"
+    " \"FrameIncrementPointer\": [\"0018\"],"                            // no tag
+    " \"SeriesNumber\": 1.5,"                                            // no integer
+    " \"AnatomicRegionSequence\": [5],"                                  // no item
+    " \"ReferencedStudySequence\": [{\"StudyID\": \"1\", \"Rows\": -1}, {\"NoSuchElement\": 2}],"
+    " \"(0009,1007)\": {\"vr\": \"US\", \"Value\": [1, 65535]}}");
+
+  CDicomDataSet d;
+  QStringList invalid;
+  QVERIFY(d.fromJson(json, &invalid) == false);
+  invalid.sort();
+  QStringList expected;
+  expected << "NoSuchElement" << "OverlayRows" << "(0009,1001)" << "(0009,10)" << "PatientWeight" << "PatientID"
+           << "Rows" << "Columns" << "BitsStored" << "PatientComments" << "StudyID" << "(0009,1002)" << "(0009,1003)"
+           << "(0009,1004)" << "(0009,1005)" << "(0009,1006)" << "FrameIncrementPointer" << "SeriesNumber"
+           << "AnatomicRegionSequence" << "ReferencedStudySequence[0].Rows" << "ReferencedStudySequence[1].NoSuchElement";
+  expected.sort();
+  QCOMPARE(invalid.join(" "), expected.join(" "));
+
+  // the other elements are added, also the other elements of the items
+  QCOMPARE(d.size(), 3);
+  QCOMPARE(d.text(0x00080060), QString("PT"));
+  QCOMPARE(d.find(0x00091007)->value.toHex(), QByteArray("0100ffff"));
+  QCOMPARE(d.find(0x00081110)->items.size(), 2);
+  QCOMPARE(d.find(0x00081110)->items.first().text(0x00200010), QString("1"));
+  QVERIFY(d.find(0x00081110)->items.last().isEmpty());
+
+  // without the list of the keys
+  CDicomDataSet other;
+  QVERIFY(other.fromJson(json) == false);
+  QCOMPARE(other.size(), 3);
+  QVERIFY(other.fromJson(QJsonObject()));
 }
 
 QTEST_GUILESS_MAIN(TestDicomDataSet)
