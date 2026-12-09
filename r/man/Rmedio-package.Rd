@@ -26,8 +26,8 @@
   Reads and writes medical imaging data with the 'libmedio' C++ library
   (\url{https://github.com/hzdr-MedImaging/libmedio}): images of the
   formats used in nuclear medicine, ECAT7, NIfTI, Philips PET, Interfile,
-  (read only) Siemens Concorde microPET and, if the package was built with
-  the HDF5 library (\code{\link{medioHDF5}}), HDF5.
+  (read only) Siemens Concorde microPET and DICOM image series and, if the
+  package was built with the HDF5 library (\code{\link{medioHDF5}}), HDF5.
 }
 \details{
   \code{\link{readMedio}} reads all frames of an image file of any format

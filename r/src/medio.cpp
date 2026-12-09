@@ -38,6 +38,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <CDicomFile>
 #include <CHDF5File>
 #include <CInterfileFile>
 #include <CMedIOData>
@@ -249,6 +250,12 @@ RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation, SEXP obl
       const QString reason = static_cast<CInterfileFile*>(file.data.get())->openError();
       if(reason.isEmpty() == false)
         fail("'" + name + "' is an Interfile file: " + reason);
+    }
+    // DICOM: several series in the directory, missing slices, compressed pixel data, ...
+    if(file.data->dataFormat() == CMedIOData::DICOM) {
+      const QString reason = static_cast<CDicomFile*>(file.data.get())->openError();
+      if(reason.isEmpty() == false)
+        fail("'" + name + "' is a DICOM series: " + reason);
     }
     fail("unable to open '" + name + "'");
   }

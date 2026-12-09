@@ -1,7 +1,7 @@
 # Converting between all formats: medioConvert
 The command line tool `medioConvert` converts a complete image file of any
-format libmedio reads (ECAT7, NIfTI, Philips, Interfile, microPET, HDF5) into
-any format it writes (ECAT7, NIfTI, Philips, Interfile, HDF5):
+format libmedio reads (ECAT7, NIfTI, Philips, Interfile, microPET, HDF5, DICOM
+series) into any format it writes (ECAT7, NIfTI, Philips, Interfile, HDF5):
 ```bash
 medioConvert [-f|--format ecat|nifti|philips|interfile|hdf5] [--layout medio|itk|minc]
              [--resample[=linear|nearest] | --no-resample] [--oblique-tolerance=<voxels>]
@@ -18,6 +18,9 @@ named `.mnc` writes a MINC 2 file, see [HDF5](hdf5.md#writing-minc-2-files)
 and `--no-extension` are the options for ECAT7 and Philips files converted into
 NIfTI, see [NIfTI](nifti.md); other conversions refuse them.
 
+A DICOM series is given as its directory or as one of its files, see
+[DICOM](dicom.md): `medioConvert study/pet/ pet.nii.gz`.
+
 ## One program per conversion
 The same program is installed under a name per conversion,
 `<source>2<target>`, as symbolic link to `medioConvert` (as copy on Windows):
@@ -26,15 +29,19 @@ ecat2nifti --float pet.v pet.nii.gz
 ecat2hdf5 pet.v                # writes pet.h5
 hdf52nifti pet.h5 pet.nii.gz
 interfile2ecat pet.hv out.v
+dicom2nifti study/pet/         # writes study/pet.nii
 ```
 - Called as `<source>2<target>` the program takes `<input> [output]` (and the
   options for images with oblique voxel axes, see below). The
   input has to be a file of the source format, and the output is written in
   the target format whatever its name is; it defaults to the name of the input
   with the extension of the target (`.v`, `.nii`, `.img`, `.hv`, `.h5`).
-- Sources are `ecat`, `nifti`, `philips`, `interfile`, `micropet` and `hdf5`,
-  targets `ecat`, `nifti`, `philips`, `interfile` and `hdf5`. The names with
-  `hdf5` are only installed if libmedio has HDF5 support.
+- Sources are `ecat`, `nifti`, `philips`, `interfile`, `micropet`, `dicom` and
+  `hdf5`, targets `ecat`, `nifti`, `philips`, `interfile` and `hdf5`. The names
+  with `hdf5` are only installed if libmedio has HDF5 support.
+- The default output of a DICOM series given as directory is named after the
+  directory (`study/pet/` gives `study/pet.nii`), the one of a file of the
+  series after that file.
 - `ecat2nifti`, `nifti2ecat`, `philips2nifti` and `nifti2philips` were
   programs of their own before. They keep their arguments, their default
   output names and the files they write, see [NIfTI](nifti.md).

@@ -18,9 +18,10 @@
 */
 
 // Conversions between all writable formats with the format independent interface:
-// every image test file is written into every other writable format (ECAT7, NIfTI,
-// Philips, Interfile) and read again, with readVolume()/writeVolume() and with
-// readMatrix()/writeMatrix(). The physical values, the positions of the voxels,
+// every image test file (also the DICOM series, which are only read) is written into
+// every other writable format (ECAT7, NIfTI, Philips, Interfile) and read again, with
+// readVolume()/writeVolume() and with readMatrix()/writeMatrix(). The physical values,
+// the positions of the voxels,
 // the frame timing, the stored data type and the attributes have to be those of the
 // source, except where a format cannot store them (see the exceptions below). Chains
 // of conversions through all formats keep them as well. A volume with oblique voxel
@@ -83,10 +84,11 @@ bool storable(CMedIOData::Format format, const QString& key)
   return true;
 }
 
-// the file to open: the file itself, the main header (.mhdr) or the header of a directory
+// the file to open: the file itself, the directory of a DICOM series, the main header
+// (.mhdr) or the header of a directory
 QString fileToOpen(const MedIOTestFile& file)
 {
-  if(QFileInfo(file.path).isDir() == false)
+  if(QFileInfo(file.path).isDir() == false || file.format == "dicom")
     return file.path;
 
   const QDir dir(file.path);
@@ -249,13 +251,16 @@ void compareFiles(const QString& sourceName, const QString& targetName, CMedIODa
       kept = kept && storable(f, key);
     if(kept == false)
       continue;
-    // times: the same time, in UTC if they have a zone
+    // times: the same time, in UTC if they have a zone. ECAT7 and Philips files store
+    // whole seconds, so the fraction of a second a DICOM series gives is lost in them.
     if(key.endsWith("DateTime"))
     {
       const QDateTime a = QDateTime::fromString(expected.value(key).toString(), Qt::ISODateWithMs);
       const QDateTime b = QDateTime::fromString(actual.value(key).toString(), Qt::ISODateWithMs);
-      QVERIFY2(a.isValid() && a == b, qPrintable(QString("%1: %2 instead of %3").arg(key, actual.value(key).toString(),
-                                                                                    expected.value(key).toString())));
+      const bool seconds = through.contains(CMedIOData::ECAT) || through.contains(CMedIOData::Philips);
+      const bool same = seconds ? a.toSecsSinceEpoch() == b.toSecsSinceEpoch() : a == b;
+      QVERIFY2(a.isValid() && same, qPrintable(QString("%1: %2 instead of %3").arg(key, actual.value(key).toString(),
+                                                                                  expected.value(key).toString())));
       continue;
     }
     const QJsonValue a = expected.value(key);
@@ -313,8 +318,7 @@ void TestConversions::allFormats_data()
   foreach(const MedIOTestFile& file, m_data.files)
   {
     // the image files (one per format and dataset: the others hold the same images)
-    if(file.format == "dicom" || file.format == "raw" || file.relativePath.endsWith(".pair") ||
-       file.relativePath.endsWith(".syn"))
+    if(file.format == "raw" || file.relativePath.endsWith(".pair") || file.relativePath.endsWith(".syn"))
       continue;
     for(unsigned t = 0; t < sizeof(Targets) / sizeof(Targets[0]); t++)
     {

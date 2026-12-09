@@ -116,6 +116,55 @@ stopifnot(identical(again$format, "interfile"),
           near(again$frame_start, interfile$frame_start, 1e-9),
           identical(again$attributes$PatientName, interfile$attributes$PatientName))
 
+# DICOM series: the directory of a series or one of its files. The expected values are
+# those pydicom reads from the synthetic series (series.json): the slices in the order of
+# their positions, with the scale factor of every slice
+dicom <- jsonlite::fromJSON(extdata("dicom/series.json"), simplifyVector = FALSE)$directories
+oblique <- dicom[["pet-oblique"]][[1]]
+dicom_values <- function(series)
+  vapply(series$volumes, function(v) unlist(v$values), numeric(series$columns * series$rows * series$slices))
+check_series <- function(image, series)
+{
+  stopifnot(identical(image$format, "dicom"),
+            identical(dim(image$data), as.integer(c(series$columns, series$rows, series$slices, length(series$volumes)))),
+            near(as.vector(image$data), as.vector(dicom_values(series)), 1e-6),
+            near(image$affine, t(vapply(series$volumes[[1]]$affine, unlist, numeric(4))), 1e-9),
+            near(image$frame_start, unlist(series$frame_start_s), 1e-9),
+            near(image$frame_duration, unlist(series$frame_duration_s), 1e-9),
+            identical(image$attributes$SeriesInstanceUID, series$series_instance_uid))
+  invisible(image)
+}
+series <- check_series(readMedio(extdata("dicom/pet-oblique")), oblique)
+stopifnot(same_file(series$filename, extdata("dicom/pet-oblique")),
+          identical(series$attributes$Radiopharmaceutical, "FDG"),
+          identical(series$attributes$AcquisitionDateTime, oblique$attributes$AcquisitionDateTime),
+          length(series$attributes$Frames) == 2L,
+          near(series$attributes$Frames[[2]]$DecayFactor, oblique$frame_attributes[[2]]$DecayFactor))
+check_series(readMedio(file.path(extdata("dicom/pet-oblique"), oblique$volumes[[2]]$files[[1]])), oblique)
+second <- readMedio(extdata("dicom/pet-oblique"), frames = 2)
+stopifnot(identical(dim(second$data), c(6L, 5L, 4L, 1L)),
+          near(as.vector(second$data), dicom_values(oblique)[, 2], 1e-6),
+          near(second$frame_start, 10))
+# a directory with two series is read with a file of the series wanted
+fails(readMedio(extdata("dicom/two-series")), "is a DICOM series: .* holds 2 series")
+for (s in dicom[["two-series"]])
+  check_series(readMedio(file.path(extdata("dicom/two-series"), s$volumes[[1]]$files[[2]])), s)
+# written into another format: a NIfTI file keeps the oblique axes. Its voxels can have
+# another order, the largest value is at the same position of the patient.
+nii <- file.path(tempdir(), "series.nii")
+writeMedio(series, nii, overwrite = TRUE)
+again <- readMedio(nii)
+position_of_maximum <- function(image)
+{
+  voxel <- arrayInd(which.max(image$data[, , , 1]), dim(image$data)[1:3])
+  as.vector(image$affine %*% c(voxel - 1, 1))
+}
+stopifnot(near(sort(again$data), sort(series$data), 1e-6),
+          near(position_of_maximum(again), position_of_maximum(series), 1e-4),
+          near(again$frame_start, series$frame_start, 1e-6),
+          near(again$frame_duration, series$frame_duration, 1e-6),
+          identical(again$attributes$Radiopharmaceutical, "FDG"))
+
 # the header attributes (DICOM keywords, native fields in the section of the format)
 stopifnot(identical(dynamic$attributes$PatientName, "Phantom_NEMA_Cu61_kontrast8"),
           near(dynamic$attributes$PatientWeight, 8.63),

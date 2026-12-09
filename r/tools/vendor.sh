@@ -99,6 +99,14 @@ for f in ecat/pet-static.v ecat/pet-dynamic.v nifti/pet-dynamic.nii.gz philips/p
   cp "${topdir}/testsuite/data/${f}" "${topdir}/testsuite/data/${f}.json" "${extdata}/"
 done
 
+# small synthetic DICOM series and the values pydicom reads from them
+# (testsuite/dicom/data/generate_fixtures.py)
+mkdir -p "${extdata}/dicom"
+cp "${topdir}/testsuite/dicom/data/series.json" "${extdata}/dicom/"
+for s in pet-oblique two-series; do
+  cp -R "${topdir}/testsuite/dicom/data/series/${s}" "${extdata}/dicom/"
+done
+
 if [ "${data_only}" = true ]; then
   echo "bundled the test data into ${extdata}"
 else

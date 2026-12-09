@@ -81,6 +81,11 @@ for(int k=0; k < frames.size(); k++) {
   physical values as float32 or float64: integers do not stay integers.
   Reading gives the frames of the first gate and bed position. A new file
   gets its name when it is closed.
+- DICOM series (see [dicom.md](dicom.md)) are given as their directory or one
+  of their files and can only be read. Their volumes are the frames 1..n, with
+  the slices in the order of their positions, the scale factor of every slice
+  and the affine of the series, which can have oblique axes like the one of a
+  NIfTI file.
 - Without a format, `readMainHeader(header)` and `readMatrix(data, header, frame)`
   return the main header and frames in the format of the file itself, e.g.
   for a file created by `CMedIODataFactory` whose format is not known.

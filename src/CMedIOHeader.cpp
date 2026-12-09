@@ -287,6 +287,7 @@ bool CMedIOHeader::convertFrom(CMedIOData* pData)
       case CMedIOData::PhilipsBin:
       case CMedIOData::Interfile:
       case CMedIOData::HDF5:
+      case CMedIOData::DICOM:
         E("medio datatype %d conversion not implemented!", pData->dataFormat());
         result = false;
       break;
@@ -314,6 +315,7 @@ bool CMedIOHeader::isMainHeader(void) const
     case CMedIOHeader::NIFTIMainHeader:
     case CMedIOHeader::InterfileMainHeader:
     case CMedIOHeader::HDF5MainHeader:
+    case CMedIOHeader::DicomMainHeader:
       result = true;
     break;
     
@@ -323,6 +325,7 @@ bool CMedIOHeader::isMainHeader(void) const
     case CMedIOHeader::PhilipsListviewHeader:
     case CMedIOHeader::InterfileFrameHeader:
     case CMedIOHeader::HDF5FrameHeader:
+    case CMedIOHeader::DicomFrameHeader:
       result = false;
     break;
   }

@@ -43,3 +43,20 @@ add_test(NAME dicom_dataset
          COMMAND testDicomDataSet
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
+
+# DICOM series: the series of the test data and the synthetic series of data/series
+# (data/series.json, see generate_fixtures.py)
+add_executable(testDicomFile testDicomFile.cpp)
+target_include_directories(testDicomFile PRIVATE ${CMAKE_SOURCE_DIR}/testsuite/common)
+target_compile_definitions(testDicomFile PRIVATE MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
+                                                 MEDIO_TEST_DATA_DIR="${MEDIO_TEST_DATA_DIR}")
+target_link_libraries(testDicomFile Qt5::Core
+                                    Qt5::Test
+                                    ZLIB::ZLIB
+                                    ${CMAKE_PROJECT_NAME}-static
+                                    ${RTDEBUG_STATIC_LIB}
+)
+add_test(NAME dicom_file
+         COMMAND testDicomFile
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)

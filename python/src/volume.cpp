@@ -32,6 +32,7 @@
 
 #include <nanobind/stl/unique_ptr.h>
 
+#include <CDicomFile>
 #include <CHDF5File>
 #include <CInterfileFile>
 #include <CMedIOData>
@@ -647,6 +648,12 @@ std::unique_ptr<MedIOFile> openFile(const py::object& path, const py::object& ob
       const QString reason = static_cast<CInterfileFile*>(data)->openError();
       if(reason.isEmpty() == false)
         raise(PyExc_ValueError, "'" + fileName + "' is an Interfile file: " + reason);
+    }
+    // DICOM: several series in the directory, missing slices, compressed pixel data, ...
+    if(data->dataFormat() == CMedIOData::DICOM) {
+      const QString reason = static_cast<CDicomFile*>(data)->openError();
+      if(reason.isEmpty() == false)
+        raise(PyExc_ValueError, "'" + fileName + "' is a DICOM series: " + reason);
     }
     raise(PyExc_OSError, "unable to open '" + fileName + "'");
   }
@@ -1322,7 +1329,11 @@ completed, there is no new file (OSError).
         py::sig("def open(path: str | os.PathLike[str], oblique: str | None = None, "
                 "interpolation: str | None = None, oblique_tolerance: float | None = None) -> File"), R"doc(
 Open an ECAT7, NIfTI (.nii, .nii.gz, .hdr/.img), Philips (.img, .syn), Interfile (a
-header, a Siemens main header .mhdr or a data file) or microPET file for reading.
+header, a Siemens main header .mhdr or a data file) or microPET file or a DICOM series
+for reading. A DICOM series is given as its directory or as one of its files: its
+images are the files of the directory with the same Series Instance UID, and its
+volumes (the frames of a dynamic study) are the frames 1..n of the file. A directory
+with several series is opened with a file of the series to read.
 ``oblique="always"`` reads the volumes of a file with oblique voxel axes (a rotated
 affine) resampled onto axes parallel to the patient axes, see ``File.oblique``,
 ``File.interpolation`` and ``File.oblique_tolerance``, which the arguments set.
@@ -1537,7 +1548,8 @@ images hold no frame timing or header attributes: give them as for ``pmedio.Imag
         py::sig("def load(path: str | os.PathLike[str], frames: collections.abc.Sequence[int] | None = None, "
                 "orientation: str | None = None, oblique: str | None = None, "
                 "interpolation: str | None = None, oblique_tolerance: float | None = None) -> Image"), R"doc(
-Load all frames of an ECAT7, NIfTI, Philips, Interfile or microPET file as pmedio.Image: the physical
+Load all frames of an ECAT7, NIfTI, Philips, Interfile or microPET file or of a DICOM series
+(its directory or one of its files) as pmedio.Image: the physical
 values as one 4D array (float32, float64 for float64 data), affine, timing and header
 attributes. ``frames`` selects frames by their numbers (``File.frame_numbers()``),
 ``orientation`` reorders the voxels (e.g. "RAS", the nibabel convention; default: the voxel

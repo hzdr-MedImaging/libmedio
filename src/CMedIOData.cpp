@@ -37,6 +37,7 @@
 #include "CInterfileMainHeader.h"
 #include "CHDF5File.h"
 #include "CHDF5MainHeader.h"
+#include "CDicomFile.h"
 
 #include <QString>
 
@@ -187,8 +188,7 @@ static bool nativeRepresentation(CMedIOData* file, CMedIOData::Format format, sh
 {
   if(format != file->dataFormat())
     return false;
-  if(file->obliqueHandling() != CMedIOData::ResampleAlways ||
-     (format != CMedIOData::NIFTI && format != CMedIOData::HDF5))
+  if(file->obliqueHandling() != CMedIOData::ResampleAlways || MedIOMatrix::storesObliqueAxes(format) == false)
     return true;
 
   CMedIOVolume volume;
@@ -544,6 +544,13 @@ QStringList CMedIOData::fileNames() const
         if(names.contains(name) == false)
           names << name;
       }
+    break;
+
+    case CMedIOData::DICOM:
+      // the files of the open series; a series that is not open: the directory or file given
+      names = static_cast<const CDicomFile*>(this)->seriesFileNames();
+      if(names.isEmpty())
+        names << fileName();
     break;
 
     default:

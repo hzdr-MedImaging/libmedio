@@ -28,7 +28,7 @@ Needs pydicom and numpy (the versions the CI installs, see
 up. Regenerated with the same versions, expected.json is identical; the bytes of
 the deflated file depend on the zlib library.
 
-Files:
+Files of the data set and file reader (expected.json):
   explicit-le.dcm       explicit VR little endian, all kinds of value representations
   implicit-le.dcm       the same data set in implicit VR little endian
   explicit-be.dcm       the same data set in explicit VR big endian
@@ -42,6 +42,21 @@ Files:
                         Specific Character Sets
   truncated.dcm         explicit-le.dcm cut in the middle of an element
   not-dicom.bin         no DICOM file
+
+Series of images, one directory per series (series.json: the volumes numpy makes of
+the files pydicom reads, and the frame times and attributes the series were made
+with), for the tests of the series reader (testsuite/dicom/testDicomFile.cpp):
+  series/pet-oblique/     PET, two frames of four slices with oblique axes, pixels that
+                          are no squares, a scale factor per slice, a time zone
+  series/ct-tilted/       CT with a tilted gantry (sheared volume), implicit VR, unsigned
+                          12 bit values in 16 bits with other bits set above them
+  series/mr-temporal/     MR, three volumes of sagittal slices in explicit VR big endian,
+                          ordered by their Temporal Position Identifier
+  series/float-timed/     32 bit floating point values (Float Pixel Data), two volumes
+                          ordered by their acquisition times
+  series/intercepts/      slices with different Rescale Intercepts
+  series/single-slice/    one image of unsigned 8 bit values
+  series/two-series/      two series in one directory, signed 32 bit values
 """
 
 import json
@@ -202,6 +217,308 @@ def unknown_sequence(path):
         f.write(data[:pos] + sequence + data[pos:])
 
 
+# ---------------------------------------------------------------------------------------
+# series of images
+
+SERIES_ROWS, SERIES_COLUMNS = 5, 6
+STUDY_UID = '1.2.826.0.1.3680043.8.498.100'
+
+
+def series_values(seed, low, high):
+    """Made up values of an image in the range low...high (the extremes are among them)."""
+    n = SERIES_ROWS * SERIES_COLUMNS
+    values = (np.arange(n, dtype=np.int64) * 7919 + seed * 104729) % (high - low + 1) + low
+    values[seed % n] = low
+    values[(seed * 7 + 3) % n] = high
+    return values.reshape(SERIES_ROWS, SERIES_COLUMNS)
+
+
+def ds_number(value):
+    """A decimal string (DS) of at most 16 characters."""
+    text = ('%.6f' % value).rstrip('0').rstrip('.')
+    return '0' if text in ('', '-0') else text
+
+
+def series_image(series, number, sop_class, modality, position, orientation, spacing, pixels,
+                 bits_stored=None, description=None):
+    """An image of a series: the elements all images have."""
+    ds = Dataset()
+    ds.SpecificCharacterSet = 'ISO_IR 100'
+    ds.ImageType = ['ORIGINAL', 'PRIMARY']
+    ds.SOPClassUID = sop_class
+    ds.SOPInstanceUID = '%s.%d.%d' % (STUDY_UID, series, number)
+    ds.StudyDate = '20260603'
+    ds.SeriesDate = '20260603'
+    ds.StudyTime = '170000'
+    ds.SeriesTime = '170456.000000'
+    ds.Modality = modality
+    ds.Manufacturer = 'libmedio test'
+    ds.SeriesDescription = description or 'Synthetic series %d' % series
+    ds.ManufacturerModelName = 'Synthetic'
+    ds.PatientName = 'Series^Test'
+    ds.PatientID = 'TEST-0002'
+    ds.PatientBirthDate = '19700101'
+    ds.PatientSex = 'O'
+    ds.PatientWeight = '72.5'
+    ds.StudyInstanceUID = STUDY_UID
+    ds.SeriesInstanceUID = '%s.%d' % (STUDY_UID, series)
+    ds.SeriesNumber = str(series)
+    ds.InstanceNumber = str(number)
+    ds.PatientPosition = 'HFS'
+    ds.ImagePositionPatient = [ds_number(x) for x in position]
+    ds.ImageOrientationPatient = [ds_number(x) for x in orientation]
+    ds.FrameOfReferenceUID = STUDY_UID + '.0'
+    ds.SamplesPerPixel = 1
+    ds.PhotometricInterpretation = 'MONOCHROME2'
+    ds.Rows = SERIES_ROWS
+    ds.Columns = SERIES_COLUMNS
+    ds.PixelSpacing = [ds_number(x) for x in spacing]
+    if pixels.dtype.kind == 'f':
+        ds.BitsAllocated = 32
+        ds.FloatPixelData = pixels.astype('<f4').tobytes()
+    else:
+        ds.BitsAllocated = pixels.dtype.itemsize * 8
+        ds.BitsStored = bits_stored or ds.BitsAllocated
+        ds.HighBit = ds.BitsStored - 1
+        ds.PixelRepresentation = 1 if pixels.dtype.kind == 'i' else 0
+        ds.PixelData = pixels.astype(pixels.dtype.newbyteorder('<')).tobytes()
+    return ds
+
+
+def save_series_image(ds, directory, name, transfer_syntax=ExplicitVRLittleEndian):
+    os.makedirs(directory, exist_ok=True)
+    file_meta(ds, transfer_syntax)
+    if transfer_syntax == ExplicitVRBigEndian and 'PixelData' in ds:
+        native = np.frombuffer(ds.PixelData, dtype='<i%d' % (ds.BitsAllocated // 8))
+        ds.PixelData = native.astype(native.dtype.newbyteorder('>')).tobytes()
+    ds.save_as(os.path.join(directory, name), implicit_vr=(transfer_syntax == ImplicitVRLittleEndian),
+               little_endian=(transfer_syntax != ExplicitVRBigEndian), enforce_file_format=True)
+
+
+def rotation(degrees_z, degrees_x):
+    """Directions of the rows and columns of images turned around z and then x."""
+    z, x = np.radians(degrees_z), np.radians(degrees_x)
+    turn_z = np.array([[np.cos(z), -np.sin(z), 0], [np.sin(z), np.cos(z), 0], [0, 0, 1]])
+    turn_x = np.array([[1, 0, 0], [0, np.cos(x), -np.sin(x)], [0, np.sin(x), np.cos(x)]])
+    m = turn_x @ turn_z
+    return m[:, 0], m[:, 1], m[:, 2]
+
+
+def make_series(out):
+    """Writes the series; returns what series.json tells about how they were made:
+    the frame times (s) and attributes."""
+    made = {}
+    directory = lambda name: os.path.join(out, 'series', name)
+
+    # PET: 2 frames x 4 slices with oblique axes. The files are not in the order of the slices.
+    row, column, normal = rotation(30, 20)
+    origin = np.array([-40.5, -30.25, 100.0])
+    frames = [(5000, 10000), (25000, 30000)]       # Frame Reference Time, Actual Frame Duration (ms)
+    slices = 4
+    for frame, (reference, duration) in enumerate(frames):
+        for k in range(slices):
+            index = frame * slices + (slices - k)        # Image Index 1 is the last slice of the first frame
+            pixels = series_values(index, -200, 32767).astype('<i2')
+            ds = series_image(1, index, '1.2.840.10008.5.1.4.1.1.128', 'PT', origin + k * 3.0 * normal,
+                              list(row) + list(column), (2.5, 1.25), pixels, description='Oblique PET')
+            ds.AcquisitionDate = '20260603'
+            ds.AcquisitionTime = '170456.250000'
+            ds.TimezoneOffsetFromUTC = '+0200'
+            ds.SliceThickness = '3'
+            ds.RescaleIntercept = '0'
+            ds.RescaleSlope = ds_number(0.5 + 0.25 * k + frame)
+            ds.Units = 'BQML'
+            ds.SeriesType = ['DYNAMIC', 'IMAGE']
+            ds.NumberOfSlices = slices
+            ds.NumberOfTimeSlices = len(frames)
+            ds.ImageIndex = index
+            ds.FrameReferenceTime = str(reference)
+            ds.ActualFrameDuration = str(duration)
+            ds.DecayCorrection = 'START'
+            ds.DecayFactor = ds_number(1.0 + 0.001 * (frame + 1))
+            ds.DoseCalibrationFactor = '1'
+            item = Dataset()
+            item.Radiopharmaceutical = 'FDG'
+            item.RadiopharmaceuticalStartTime = '235000.000000'     # later than the series: the day before
+            item.RadionuclideTotalDose = '250000000'
+            item.RadionuclideHalfLife = '6586.2'
+            ds.RadiopharmaceuticalInformationSequence = Sequence([item])
+            save_series_image(ds, directory('pet-oblique'), 'IM%04d.dcm' % ((index * 5) % 8 + 1))
+    made['pet-oblique'] = {
+        'frame_start_s': [0, 10], 'frame_duration_s': [10, 30],
+        'attributes': {'AcquisitionDateTime': '2026-06-03T17:04:56.25+02:00',
+                       'RadiopharmaceuticalStartDateTime': '2026-06-02T23:50:00+02:00',
+                       'Radiopharmaceutical': 'FDG', 'RadionuclideTotalDose': 250000000, 'Units': 'BQML',
+                       'PatientName': 'Series^Test', 'ManufacturerModelName': 'Synthetic'},
+        'frame_attributes': [{'ActualFrameDuration': 10000, 'FrameReferenceTime': 5000, 'DecayFactor': 1.001},
+                             {'ActualFrameDuration': 30000, 'FrameReferenceTime': 25000, 'DecayFactor': 1.002}]}
+
+    # CT with a tilted gantry: the slices are tilted, the table moves along z. Unsigned 12 bit
+    # values with other bits above them, which are no part of the values.
+    tilt = np.radians(15)
+    for k in range(5):
+        values = series_values(20 + k, 0, 4095)
+        garbage = (np.arange(values.size).reshape(values.shape) * (k + 3)) % 16
+        ds = series_image(2, k + 1, '1.2.840.10008.5.1.4.1.1.2', 'CT', (-60.0, -45.5, -20.0 + 2.0 * k),
+                          (1, 0, 0, 0, np.cos(tilt), -np.sin(tilt)), (0.75, 0.75),
+                          (values | (garbage << 12)).astype('<u2'), bits_stored=12, description='Tilted CT')
+        ds.SliceThickness = '2'
+        ds.GantryDetectorTilt = '15'
+        ds.RescaleIntercept = '-1024'
+        ds.RescaleSlope = '1'
+        ds.RescaleType = 'HU'
+        save_series_image(ds, directory('ct-tilted'), 'slice%d.dcm' % (5 - k), ImplicitVRLittleEndian)
+    made['ct-tilted'] = {'frame_start_s': [0], 'frame_duration_s': [0], 'bits_stored': 12,
+                         'attributes': {'PatientID': 'TEST-0002'}, 'frame_attributes': [{}]}
+
+    # MR: 3 volumes x 3 sagittal slices, acquired at the same time as far as the images tell
+    for volume in range(3):
+        for k in range(3):
+            number = volume * 3 + k + 1
+            pixels = series_values(40 + number, 0, 3000).astype('<i2')
+            ds = series_image(3, 10 - number, '1.2.840.10008.5.1.4.1.1.4', 'MR', (-12.0 + 4.0 * k, -50.0, 70.0),
+                              (0, 1, 0, 0, 0, -1), (1.5, 2.0), pixels, description='Dynamic MR')
+            ds.AcquisitionDate = '20260603'
+            ds.AcquisitionTime = '171500'
+            ds.SliceThickness = '4'
+            ds.SpacingBetweenSlices = '4'
+            ds.TemporalPositionIdentifier = str(volume + 1)
+            ds.NumberOfTemporalPositions = '3'
+            save_series_image(ds, directory('mr-temporal'), 'mr.%d.dcm' % number, ExplicitVRBigEndian)
+    made['mr-temporal'] = {'frame_start_s': [0, 0, 0], 'frame_duration_s': [0, 0, 0],
+                           'attributes': {'AcquisitionDateTime': '2026-06-03T17:15:00'},
+                           'frame_attributes': [{}, {}, {}]}
+
+    # floating point values, 2 volumes x 2 coronal slices acquired 12.5 s after each other
+    for volume in range(2):
+        for k in range(2):
+            number = volume * 2 + k + 1
+            pixels = (series_values(60 + number, -1000, 1000) * 0.125 + 0.03125).astype('<f4')
+            ds = series_image(4, number, '1.2.840.10008.5.1.4.1.1.7', 'OT', (-30.0, 10.0 + 5.0 * k, 25.0),
+                              (1, 0, 0, 0, 0, -1), (3.0, 3.0), pixels, description='Floating point values')
+            ds.AcquisitionDateTime = '20260603171500.5' if volume == 0 else '20260603171513'
+            ds.SliceThickness = '5'
+            save_series_image(ds, directory('float-timed'), 'float%d.dcm' % number)
+    made['float-timed'] = {'frame_start_s': [0, 12.5], 'frame_duration_s': [0, 0],
+                           'attributes': {'AcquisitionDateTime': '2026-06-03T17:15:00.5'},
+                           'frame_attributes': [{}, {}]}
+
+    # slices with different intercepts: the volume has no common scaling of its stored values
+    for k in range(3):
+        pixels = series_values(80 + k, -500, 500).astype('<i2')
+        ds = series_image(5, k + 1, '1.2.840.10008.5.1.4.1.1.2', 'CT', (-10.0, -10.0, 5.0 + 1.5 * k),
+                          (1, 0, 0, 0, 1, 0), (1.0, 1.0), pixels, description='Different intercepts')
+        ds.SliceThickness = '1.5'
+        ds.RescaleIntercept = ds_number(-1000.0 + 250.5 * k)
+        ds.RescaleSlope = ds_number(1.0 + 0.5 * k)
+        save_series_image(ds, directory('intercepts'), 'IM%d.dcm' % (k + 1))
+    made['intercepts'] = {'frame_start_s': [0], 'frame_duration_s': [0], 'physical': True,
+                          'attributes': {}, 'frame_attributes': [{}]}
+
+    # one image: the slice thickness is the size of its voxels along the normal
+    pixels = series_values(90, 0, 255).astype('u1')
+    ds = series_image(6, 1, '1.2.840.10008.5.1.4.1.1.7', 'OT', (-20.0, -15.0, 7.5), (1, 0, 0, 0, 1, 0),
+                      (2.0, 2.0), pixels, description='Single slice')
+    ds.SliceThickness = '3.27'
+    save_series_image(ds, directory('single-slice'), 'image.dcm')
+    made['single-slice'] = {'frame_start_s': [0], 'frame_duration_s': [0], 'slice_thickness_mm': 3.27,
+                            'attributes': {}, 'frame_attributes': [{}]}
+
+    # two series in one directory
+    for series, modality in ((7, 'CT'), (8, 'MR')):
+        for k in range(2):
+            pixels = series_values(100 + series * 2 + k, -100000, 100000).astype('<i4')
+            ds = series_image(series, k + 1, '1.2.840.10008.5.1.4.1.1.7', modality,
+                              (-5.0, -5.0, 2.0 * k + series), (1, 0, 0, 0, 1, 0), (1.0, 1.0), pixels,
+                              description='Series %d of two' % (series - 6))
+            ds.SliceThickness = '2'
+            ds.RescaleIntercept = '0'
+            ds.RescaleSlope = '0.001'
+            save_series_image(ds, directory('two-series'), '%s%d.dcm' % (modality.lower(), k + 1))
+    made['two-series'] = {'frame_start_s': [0], 'frame_duration_s': [0],
+                          'attributes': {}, 'frame_attributes': [{}]}
+
+    return made
+
+
+def series_expected(directory, made):
+    """The series of a directory as numpy makes their volumes of the files pydicom reads:
+    slices ordered along the normal of the images, the volumes of a series in the order
+    of the files given by the image index of PET, the temporal position or the time."""
+    by_series = {}
+    for name in sorted(os.listdir(directory)):
+        ds = pydicom.dcmread(os.path.join(directory, name))
+        by_series.setdefault(str(ds.SeriesInstanceUID), []).append((name, ds))
+
+    result = []
+    for uid in sorted(by_series):
+        images = by_series[uid]
+        first = images[0][1]
+        orientation = np.array([float(x) for x in first.ImageOrientationPatient])
+        row, column = orientation[:3], orientation[3:]
+        normal = np.cross(row, column)
+        spacing = [float(x) for x in first.PixelSpacing]
+
+        def location(image):
+            return float(np.dot([float(x) for x in image[1].ImagePositionPatient], normal))
+
+        def time_key(image):
+            ds = image[1]
+            if 'ImageIndex' in ds:
+                return (int(ds.ImageIndex) - 1) // int(ds.NumberOfSlices)
+            if 'TemporalPositionIdentifier' in ds:
+                return int(ds.TemporalPositionIdentifier)
+            return float(str(ds.get('AcquisitionDateTime', '0')))
+
+        keys = sorted(set(time_key(image) for image in images))
+        volumes = []
+        for key in keys:
+            members = sorted((image for image in images if time_key(image) == key), key=location)
+            positions = [np.array([float(x) for x in ds.ImagePositionPatient]) for _, ds in members]
+            if len(members) > 1:
+                step = (positions[-1] - positions[0]) / (len(members) - 1)
+            else:
+                step = normal * made['slice_thickness_mm']
+            affine = np.column_stack([row * spacing[1], column * spacing[0], step, positions[0]])
+
+            stored, physical, slopes, intercepts = [], [], [], []
+            for _, ds in members:
+                if 'FloatPixelData' in ds:
+                    values = np.frombuffer(ds.FloatPixelData, dtype='<f4').astype(np.float64)
+                else:
+                    values = ds.pixel_array.astype(np.int64).flatten()
+                    if 'bits_stored' in made:
+                        values = values & ((1 << made['bits_stored']) - 1)
+                slope = float(ds.get('RescaleSlope', 1))
+                intercept = float(ds.get('RescaleIntercept', 0))
+                slopes.append(slope)
+                intercepts.append(intercept)
+                stored += [float(v) for v in values]
+                physical += [float(v) * slope + intercept for v in values]
+            volume = {'files': [name for name, _ in members],
+                      'affine': [[float(x) for x in line] for line in affine],
+                      'values': physical}
+            if made.get('physical'):
+                # (no common intercept: the volume holds the physical values)
+                volume.update({'scale_factors': [1.0] * len(members), 'intercept': 0.0, 'stored': physical})
+            else:
+                volume.update({'scale_factors': slopes, 'intercept': intercepts[0], 'stored': stored})
+            volumes.append(volume)
+
+        if 'FloatPixelData' in first or made.get('physical'):
+            data_type = 'float32'
+        else:
+            data_type = ('int' if first.PixelRepresentation else 'uint') + str(first.BitsAllocated)
+        result.append({
+            'series_instance_uid': uid, 'modality': str(first.Modality), 'sop_class_uid': str(first.SOPClassUID),
+            'description': str(first.SeriesDescription), 'number': int(first.SeriesNumber), 'images': len(images),
+            'columns': int(first.Columns), 'rows': int(first.Rows), 'slices': len(images) // len(keys),
+            'data_type': data_type, 'volumes': volumes,
+            'frame_start_s': made['frame_start_s'], 'frame_duration_s': made['frame_duration_s'],
+            'attributes': made['attributes'], 'frame_attributes': made['frame_attributes']})
+    return result
+
+
 def element_json(elem):
     e = {'tag': '(%04X,%04X)' % (elem.tag.group, elem.tag.element), 'vr': elem.VR}
     if elem.VR == 'SQ':
@@ -312,7 +629,17 @@ def main():
     with open(path('expected.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(expected, f, indent=1, ensure_ascii=False, sort_keys=True)
         f.write('\n')
-    print('wrote %d files and expected.json into %s' % (len(names), out))
+
+    made = make_series(out)
+    series = {'generator': 'pydicom %s, numpy' % pydicom.__version__, 'directories': {}}
+    for name in sorted(made):
+        series['directories'][name] = series_expected(os.path.join(out, 'series', name), made[name])
+    with open(path('series.json'), 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(series, f, indent=1, ensure_ascii=False, sort_keys=True)
+        f.write('\n')
+
+    print('wrote %d files, expected.json, %d series and series.json into %s'
+          % (len(names), sum(len(x) for x in series['directories'].values()), out))
 
 
 if __name__ == '__main__':

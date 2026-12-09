@@ -7,7 +7,7 @@ independent access with numpy arrays.
 ```python
 import pmedio
 
-image = pmedio.load("image.v", orientation="RAS")    # ECAT7, NIfTI, Philips, Interfile, microPET
+image = pmedio.load("image.v", orientation="RAS")    # ECAT7, NIfTI, Philips, Interfile, microPET, DICOM
 image.data                                            # physical values (nx, ny, nz, frames), float32
 image.affine                                          # 3 x 4, voxel -> LPS (mm)
 image.frame_start, image.frame_duration               # s, one per frame
@@ -66,7 +66,7 @@ image.save("image.nii.gz")                            # or pmedio.save(path, ima
 import numpy as np
 import pmedio
 
-with pmedio.open("image.nii.gz") as f:              # ECAT7, NIfTI, Philips, Interfile, microPET
+with pmedio.open("image.nii.gz") as f:              # ECAT7, NIfTI, Philips, Interfile, microPET, DICOM
     for frame in f.frame_numbers():
         v = f.read_volume(frame)                      # pmedio.Volume, voxel order of the file
         values = v.values()                           # physical values, shape (nx, ny, nz)
@@ -130,6 +130,19 @@ new code uses `load()`/`save()`, which also read and write ECAT7 files:
 dict (DICOM keywords, native fields in the section of the format, frame
 attributes in `Frames`), and `pmedio.dictionary_entry("(0010,1030)")` returns
 an entry of the dictionary, see [Format independent header attributes](header-attributes.md).
+
+## DICOM
+A DICOM series is loaded and opened with its directory or with one of its
+files (`pmedio.Format.DICOM`), see [dicom.md](dicom.md):
+```python
+image = pmedio.load("study/pet")                     # all frames of the series
+with pmedio.open("study/pet/IM0001.dcm") as f:       # the series of the file
+    v = f.read_volume(1)
+    v.scale_factors                                   # the Rescale Slope of every slice
+```
+A directory with several series is opened with a file of the series to read;
+a series that cannot be read (missing slices, compressed pixel data) raises a
+`ValueError` with the reason. DICOM series cannot be written yet.
 
 ## HDF5
 HDF5 files (`.h5`, `.hdf5`, `.hdf`, see [hdf5.md](hdf5.md)) are read and

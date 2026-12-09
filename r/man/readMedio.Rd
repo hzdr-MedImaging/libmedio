@@ -25,8 +25,8 @@
   \code{.hdr}/\code{.img}), Philips PET (\code{.img}, \code{.syn}),
   Interfile (a header, a Siemens main header \code{.mhdr} or a data file),
   Siemens Concorde microPET or (with HDF5 support, see \code{\link{medioHDF5}})
-  HDF5 image file as one 4D array, together with the
-  geometry, the frame timing and the header attributes.
+  HDF5 image file or of a DICOM image series as one 4D array, together with
+  the geometry, the frame timing and the header attributes.
 }
 \usage{
 readMedio(fname, frames = NULL, orientation = NULL,
@@ -35,7 +35,11 @@ readMedio(fname, frames = NULL, orientation = NULL,
 }
 \arguments{
   \item{fname}{
-    path to the image file.
+    path to the image file. A DICOM series is given as its directory or as
+    one of its files: its images are the files of the directory with the
+    same Series Instance UID, its volumes (e.g. the frames of a dynamic
+    study) are the frames of the image. A directory with several series is
+    read with a file of the series wanted.
   }
   \item{frames}{
     numbers of the frames to read, in the order given (numbered from 1 for

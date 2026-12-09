@@ -233,16 +233,24 @@ CDicomInstance::CDicomInstance()
 {
 }
 
-bool CDicomInstance::isDicomFile(const QString& fileName)
+bool CDicomInstance::isDicomFile(const QString& fileName, bool* prefix)
 {
   ENTER();
   bool result = false;
+  if(prefix != NULL)
+    *prefix = false;
 
   QFile file(fileName);
-  if(file.open(QIODevice::ReadOnly)) {
+  if(fileName.isEmpty() == false && file.open(QIODevice::ReadOnly)) {
     const QByteArray start = file.read(144);
     bool explicitVR = false;
-    result = hasPrefix(start) || startsLikeDataSet(start, explicitVR);
+    if(hasPrefix(start)) {
+      result = true;
+      if(prefix != NULL)
+        *prefix = true;
+    } else {
+      result = startsLikeDataSet(start, explicitVR);
+    }
   }
 
   RETURN(result);

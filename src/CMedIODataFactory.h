@@ -43,10 +43,14 @@ class CMedIODataFactory
 {
   public:
     //! @brief identifies fileformat and returns the type of it
+    //!
+    //! A directory is a DICOM series (CMedIOData::DICOM) if it holds at least one DICOM
+    //! file, as is each of its files (see CDicomFile).
     static CMedIOData::Format identify(const QString& fileName);
 
     //! @brief identifies fileformat and constructs CMedIOData object
-    //! @param file: filename where medical data is located
+    //! @param file: filename where medical data is located (DICOM: the directory of a
+    //!        series or one of its files)
     //! @return CMedIOData object if format is known otherwise NULL
     static CMedIOData* create(const QString& fileName);
 
@@ -82,13 +86,13 @@ class CMedIODataFactory
     // Names of the formats, as used by the language bindings (Python, R)
 
     //! @brief name of a format: "unknown", "ecat", "micropet", "philips", "philipsbin",
-    //!        "nifti", "interfile" or "hdf5" (a string literal)
+    //!        "nifti", "interfile", "hdf5" or "dicom" (a string literal)
     static const char* formatName(CMedIOData::Format format);
 
     //! @brief format of a name, in any letter case: names starting with "e" are ECAT, with
     //!        "n" NIFTI, with "philipsbin" PhilipsBin, with other "p" Philips, with "c" or "m"
-    //!        ConcordeMicropet, with "i" Interfile, with "h" HDF5 and with "u" Unknown, so that the names of
-    //!        formatName() and abbreviations like "NIfTI" or "micropet" are accepted
+    //!        ConcordeMicropet, with "i" Interfile, with "h" HDF5, with "d" DICOM and with "u" Unknown, so
+    //!        that the names of formatName() and abbreviations like "NIfTI" or "micropet" are accepted
     //! @return false (format unchanged) for other names
     static bool formatFromName(const QString& name, CMedIOData::Format& format);
 };

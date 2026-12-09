@@ -56,7 +56,8 @@ class CMedIOData : public QFile {
       PhilipsBin,
       NIFTI,             //!< NIfTI format
       Interfile,         //!< Interfile (see CInterfileFile)
-      HDF5               //!< HDF5 (see CHDF5File)
+      HDF5,              //!< HDF5 (see CHDF5File)
+      DICOM              //!< DICOM image series (see CDicomFile)
     };
 
     //! @enum enumeration carrying special IO error codes which

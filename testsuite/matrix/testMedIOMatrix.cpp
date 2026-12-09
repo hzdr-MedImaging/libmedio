@@ -3418,9 +3418,10 @@ void TestMedIOMatrix::formatOfFileName()
 void TestMedIOMatrix::formatNames()
 {
   const CMedIOData::Format formats[] = { CMedIOData::Unknown, CMedIOData::ConcordeMicropet, CMedIOData::ECAT,
-                                         CMedIOData::Philips, CMedIOData::PhilipsBin, CMedIOData::NIFTI };
-  const char* names[] = { "unknown", "micropet", "ecat", "philips", "philipsbin", "nifti" };
-  for(int i=0; i < 6; i++) {
+                                         CMedIOData::Philips, CMedIOData::PhilipsBin, CMedIOData::NIFTI,
+                                         CMedIOData::DICOM };
+  const char* names[] = { "unknown", "micropet", "ecat", "philips", "philipsbin", "nifti", "dicom" };
+  for(int i=0; i < 7; i++) {
     QCOMPARE(QString(CMedIODataFactory::formatName(formats[i])), QString(names[i]));
     CMedIOData::Format format = CMedIOData::NIFTI;
     QVERIFY(CMedIODataFactory::formatFromName(names[i], format));
@@ -3431,7 +3432,8 @@ void TestMedIOMatrix::formatNames()
   const struct { const char* name; CMedIOData::Format format; } abbreviations[] = {
     { "NIfTI", CMedIOData::NIFTI }, { "n", CMedIOData::NIFTI }, { "ECAT7", CMedIOData::ECAT },
     { "Philips", CMedIOData::Philips }, { "PhilipsBin", CMedIOData::PhilipsBin },
-    { "concorde", CMedIOData::ConcordeMicropet }, { "microPET", CMedIOData::ConcordeMicropet } };
+    { "concorde", CMedIOData::ConcordeMicropet }, { "microPET", CMedIOData::ConcordeMicropet },
+    { "DICOM", CMedIOData::DICOM }, { "d", CMedIOData::DICOM } };
   for(const auto& a : abbreviations) {
     CMedIOData::Format format = CMedIOData::Unknown;
     QVERIFY2(CMedIODataFactory::formatFromName(a.name, format), a.name);
@@ -3439,7 +3441,7 @@ void TestMedIOMatrix::formatNames()
   }
 
   // other names: false, the format is unchanged
-  const char* invalid[] = { "", "dicom", "xyz", "1" };
+  const char* invalid[] = { "", "xyz", "1" };
   for(const char* name : invalid) {
     CMedIOData::Format format = CMedIOData::ECAT;
     QVERIFY2(CMedIODataFactory::formatFromName(name, format) == false, name);

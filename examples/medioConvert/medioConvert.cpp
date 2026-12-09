@@ -36,6 +36,7 @@
 // package: the main header of the source in the representation of the target format,
 // then every frame as volume.
 
+#include <CDicomFile.h>
 #include <CHDF5File.h>
 #include <CInterfileFile.h>
 #include <CMedIOData.h>
@@ -72,7 +73,8 @@ const FormatName formatNames[] = {
   { "philips", CMedIOData::Philips, ".img" },
   { "interfile", CMedIOData::Interfile, ".hv" },
   { "hdf5", CMedIOData::HDF5, ".h5" },
-  { "micropet", CMedIOData::ConcordeMicropet, NULL }
+  { "micropet", CMedIOData::ConcordeMicropet, NULL },
+  { "dicom", CMedIOData::DICOM, NULL }
 };
 
 const FormatName* formatOfName(const QString& name)
@@ -216,7 +218,8 @@ void usage(const char* name)
   cout << "Usage: " << name << " [options] <input> <output>" << endl
        << endl
        << "Converts an image file of any format libmedio reads (ECAT7, NIfTI, Philips," << endl
-       << "Interfile, microPET, HDF5) into another format." << endl
+       << "Interfile, microPET, HDF5, DICOM) into another format. A DICOM series is given" << endl
+       << "as its directory or as one of its files." << endl
        << endl
        << "Options:" << endl
        << "  -f, --format <format>  format of the output: ecat, nifti, philips, interfile or" << endl
@@ -253,6 +256,11 @@ void usageOfAlias(const char* name, const FormatName& source, const FormatName& 
        << "Converts an image file of the format " << source.name << " into the format " << target.name << "." << endl
        << "The output defaults to the input file name with the extension " << target.extension << "; an" << endl
        << "existing output file is replaced." << endl;
+  if(source.format == CMedIOData::DICOM)
+  {
+    cout << "The input is the directory of a DICOM series or one of its files; the files of" << endl
+         << "the series are those of the directory with the same series instance UID." << endl;
+  }
   if(hdf5)
   {
     cout << "--layout itk writes an image as ITK reads and writes it, --layout minc a MINC 2" << endl
@@ -265,10 +273,17 @@ void usageOfAlias(const char* name, const FormatName& source, const FormatName& 
        << "The program is medioConvert under another name, see medioConvert --help." << endl;
 }
 
-// the file name without its extension (.nii.gz and the like: without both)
+// the file name without its extension (.nii.gz and the like: without both); a directory
+// (a DICOM series) without the separators at its end
 QString withoutExtension(const QString& fileName)
 {
   QString name = fileName;
+  if(QFileInfo(name).isDir())
+  {
+    while(name.size() > 1 && (name.endsWith('/') || name.endsWith('\\')))
+      name.chop(1);
+    return name;
+  }
   if(name.endsWith(".gz", Qt::CaseInsensitive))
     name.chop(3);
   const int dot = name.lastIndexOf('.');
@@ -522,8 +537,12 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
     // Interfile: compressed data that cannot be read
     CInterfileFile* interfile =
         (in->dataFormat() == CMedIOData::Interfile) ? static_cast<CInterfileFile*>(in.data()) : NULL;
+    // DICOM: e.g. several series in the directory, missing slices, compressed pixel data
+    CDicomFile* dicom = (in->dataFormat() == CMedIOData::DICOM) ? static_cast<CDicomFile*>(in.data()) : NULL;
     if(hdf5)
       error = QString("'%1' is an HDF5 file: %2").arg(input, hdf5->openError());
+    else if(dicom && dicom->openError().isEmpty() == false)
+      error = QString("'%1' is a DICOM series: %2").arg(input, dicom->openError());
     else if(interfile && interfile->openError().isEmpty() == false)
       error = QString("'%1' is an Interfile file: %2").arg(input, interfile->openError());
     else

@@ -81,7 +81,8 @@ class CDicomInstance
 
     //! @brief true if the file is a DICOM file: it has the prefix "DICM" followed by the
     //!        file meta information, or it starts like a data set without them (see above)
-    static bool isDicomFile(const QString& fileName);
+    //! @param prefix set to true if the file has the preamble and the prefix "DICM"
+    static bool isDicomFile(const QString& fileName, bool* prefix = NULL);
 
     //! @brief read the file meta information and the data set up to the pixel data
     //! @return false if the file cannot be read, error() gives the reason
