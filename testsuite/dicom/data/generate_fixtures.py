@@ -23,7 +23,8 @@ reader of libmedio (testsuite/dicom/testDicomDataSet.cpp).
 
     python3 generate_fixtures.py [output directory]     # default: this directory
 
-Needs pydicom and numpy (the versions the CI installs, see
+Needs pydicom and numpy, and pylibjpeg with pylibjpeg-libjpeg, with which pydicom
+decodes the JPEG images made here (the versions the CI installs, see
 .github/workflows/ci.yml). The files hold no patient data: all values are made
 up. Regenerated with the same versions, expected.json and series.json are
 identical; the bytes of the deflated files (deflated.dcm, also the one of
@@ -42,6 +43,9 @@ Files of the data set and file reader (expected.json):
   no-preamble.dcm       a data set in implicit VR without preamble and file meta information
   unknown-sequence.dcm  explicit VR with a private sequence stored as UN of undefined length
   rle.dcm               RLE Lossless: encapsulated pixel data
+  jpeg2000.dcm          the data set of rle.dcm with the transfer syntax JPEG 2000 Image
+                        Compression (Lossless Only), whose pixel data is not decoded (its
+                        fragment is no JPEG 2000 image); not in expected.json
   latin2.dcm, cyrillic.dcm, greek.dcm, utf8.dcm, gb18030.dcm,
   japanese.dcm, korean.dcm
                         Specific Character Sets
@@ -86,6 +90,25 @@ Multi-frame images, whose frames are the slices of the volumes:
                           at the offsets of the Grid Frame Offset Vector
   series/rt-dose-z/       RT Dose whose Grid Frame Offset Vector holds the z coordinates of
                           the planes, which lie against their normal
+
+Compressed pixel data (encapsulated: the frames in fragments):
+  series/rle/             PET in RLE Lossless: three slices of signed 16 bit values with a
+                          scale factor each, a fragment per file
+  series/rle-frames/      RT Dose in RLE Lossless: three frames of unsigned 16 bit values in a
+                          file, with a Basic Offset Table
+  series/jpeg-lossless/   MR in JPEG Lossless, first-order prediction (Process 14, Selection
+                          Value 1): three slices of unsigned 12 bit values in 16 bits
+  series/jpeg-lossless-frames/
+                          Enhanced MR in JPEG Lossless (Process 14): seven frames of signed 16
+                          bit values in three files, coded with the predictors 1 to 7 and two
+                          Huffman codes. The frames are found with the Basic Offset Table
+                          (a.dcm: two fragments per frame), the Extended Offset Table (b.dcm)
+                          and the end of the JPEG images (c.dcm: two fragments per frame,
+                          restart intervals)
+  series/jpeg-lossless-8bit/
+                          one image of unsigned 8 bit values in JPEG Lossless
+
+Multi-frame images that are no volumes:
   series/no-volumes/      multi-frame images of four series that cannot be read as volumes
                           (not in series.json): planar NM images (nm-planar.dcm), an Enhanced
                           MR image without the functional groups of one of its frames
@@ -107,7 +130,7 @@ import dicom_section  # noqa: E402
 from pydicom.dataset import Dataset, FileMetaDataset
 from pydicom.sequence import Sequence
 from pydicom.uid import (DeflatedExplicitVRLittleEndian, ExplicitVRBigEndian, ExplicitVRLittleEndian,
-                         ImplicitVRLittleEndian, RLELossless)
+                         ImplicitVRLittleEndian, JPEG2000Lossless, JPEGLossless, JPEGLosslessSV1, RLELossless)
 
 ROWS, COLUMNS = 3, 4
 PIXELS = np.array([[-300, -2, -1, 0], [1, 2, 255, 256], [1000, 32767, -32768, 12345]], dtype='<i2')
@@ -545,6 +568,7 @@ def make_series(out):
                           'attributes': {}, 'frame_attributes': [{}]}
 
     make_multiframe_series(out, made)
+    make_compressed_series(out, made)
     return made
 
 
@@ -863,6 +887,236 @@ def make_multiframe_series(out, made):
     save_series_image(ds, directory('no-volumes'), 'rt-dose-oblique.dcm')
 
 
+# ---------------------------------------------------------------------------------------
+# compressed pixel data
+def compressed_values(seed, rows, columns, low, high):
+    """Made up values of an image in the range low...high (the extremes are among them),
+    with areas of equal values and neighbours that are half of the range apart."""
+    n = rows * columns
+    values = (np.arange(n, dtype=np.int64) * 7919 + seed * 104729) % (high - low + 1) + low
+    values[:n // 3] = low + (high - low) // 4               # an area of equal values
+    values[n // 3:n // 3 + columns] = np.arange(columns) + low + seed
+    middle = low + (high - low + 1) // 2
+    values[-4:] = [low, middle, high, middle - 1]
+    return values.reshape(rows, columns)
+
+
+def jpeg_lossless(pixels, precision, predictor=1, point_transform=0, restart_lines=0, code_lengths=None):
+    """A lossless JPEG image (ITU-T T.81 annex H, Huffman coding, start of frame SOF3) of
+    the values of an image, taken as unsigned values of `precision` bits.
+
+    Every sample is coded as its difference to a prediction from its neighbours to the left
+    (a), above (b) and above to the left (c): the Huffman code of the number of bits of the
+    difference, followed by these bits. code_lengths gives the lengths of the Huffman codes
+    of the numbers of bits 0...16 (default: 5 bits each). With restart_lines the scan has
+    restart intervals of that many lines. pydicom has no encoder of this format; it reads the
+    images made here with the decoder of pylibjpeg-libjpeg."""
+    rows, columns = pixels.shape
+    samples = ((pixels.astype(np.int64) & ((1 << precision) - 1)) >> point_transform).tolist()
+
+    # the Huffman code (T.81 annex C): codes in the order of their lengths
+    lengths = code_lengths or [5] * 17
+    order = sorted(range(17), key=lambda category: (lengths[category], category))
+    counts = [sum(1 for category in order if lengths[category] == length) for length in range(1, 17)]
+    codes, code, previous = {}, 0, lengths[order[0]]
+    for category in order:
+        code <<= lengths[category] - previous
+        previous = lengths[category]
+        codes[category] = code
+        code += 1
+
+    scan = bytearray()
+    state = {'bits': 0, 'count': 0}
+
+    def put(value, count):
+        state['bits'] = (state['bits'] << count) | value
+        state['count'] += count
+        while state['count'] >= 8:
+            state['count'] -= 8
+            byte = (state['bits'] >> state['count']) & 0xFF
+            scan.append(byte)
+            if byte == 0xFF:
+                scan.append(0)                 # a byte FF of the data is followed by a byte 00
+        state['bits'] &= (1 << state['count']) - 1
+
+    def fill():
+        if state['count']:
+            put((1 << (8 - state['count'])) - 1, 8 - state['count'])
+
+    first = True                               # the first line of the scan or of a restart interval
+    for y in range(rows):
+        if restart_lines and y and y % restart_lines == 0:
+            fill()
+            scan.extend((0xFF, 0xD0 + (y // restart_lines - 1) % 8))
+            first = True
+        for x in range(columns):
+            if x == 0:
+                prediction = (1 << (precision - point_transform - 1)) if first else samples[y - 1][0]
+            elif first:
+                prediction = samples[y][x - 1]
+            else:
+                a, b, c = samples[y][x - 1], samples[y - 1][x], samples[y - 1][x - 1]
+                prediction = (a, b, c, a + b - c, a + ((b - c) >> 1), b + ((a - c) >> 1), (a + b) >> 1)[predictor - 1]
+            difference = (samples[y][x] - prediction) & 0xFFFF           # modulo 65536: -32767...32768
+            if difference > 32768:
+                difference -= 65536
+            category = 16 if difference == 32768 else abs(difference).bit_length()
+            put(codes[category], lengths[category])
+            if 0 < category < 16:
+                put(difference if difference > 0 else difference + (1 << category) - 1, category)
+        first = False
+    fill()
+
+    image = b'\xFF\xD8'
+    image += b'\xFF\xC3' + struct.pack('>HBHHBBBB', 11, precision, rows, columns, 1, 1, 0x11, 0)
+    image += b'\xFF\xC4' + struct.pack('>HB', 2 + 1 + 16 + 17, 0) + bytes(counts) + bytes(order)
+    if restart_lines:
+        image += b'\xFF\xDD' + struct.pack('>HH', 4, restart_lines * columns)
+    image += b'\xFF\xDA' + struct.pack('>HBBBBBB', 8, 1, 1, 0, predictor, 0, point_transform)
+    return image + bytes(scan) + b'\xFF\xD9'
+
+
+def encapsulate(ds, frames, fragments=1, offset_table=None):
+    """The compressed frames as the encapsulated pixel data of the data set (PS3.5 A.4): an
+    item with the Basic Offset Table and the frames in `fragments` fragments each.
+    offset_table: 'basic' (the offsets of the frames in the first item) or
+    'extended' (in the Extended Offset Table of the data set); without, the first item is
+    empty."""
+    items, offsets, sizes = b'', [], []
+    for frame in frames:
+        offsets.append(len(items))
+        sizes.append(len(frame))
+        size = -(-len(frame) // fragments)
+        size += size % 2
+        for start in range(0, len(frame), size):
+            fragment = frame[start:start + size]
+            fragment += b'\0' * (len(fragment) % 2)        # fragments have an even length
+            items += b'\xFE\xFF\x00\xE0' + struct.pack('<I', len(fragment)) + fragment
+    table = struct.pack('<%dI' % len(offsets), *offsets) if offset_table == 'basic' else b''
+    if offset_table == 'extended':
+        ds.add_new(0x7FE00001, 'OV', struct.pack('<%dQ' % len(offsets), *offsets))      # Extended Offset Table
+        ds.add_new(0x7FE00002, 'OV', struct.pack('<%dQ' % len(sizes), *sizes))          # ... Lengths
+    # (pydicom writes the delimiter behind a value of undefined length)
+    ds.add_new(0x7FE00010, 'OB', b'\xFE\xFF\x00\xE0' + struct.pack('<I', len(table)) + table + items)
+    ds['PixelData'].is_undefined_length = True
+
+
+def rle_compress(ds, pixels):
+    """Compress the pixel data of the data set with the RLE encoder of pydicom."""
+    uid = ds.SOPInstanceUID
+    file_meta(ds, ExplicitVRLittleEndian)
+    ds.compress(RLELossless, pixels, encoding_plugin='pydicom')
+    ds.SOPInstanceUID = uid                                # (compress() makes a new one)
+    ds.file_meta.MediaStorageSOPInstanceUID = uid
+
+
+def save_compressed(ds, directory, name):
+    os.makedirs(directory, exist_ok=True)
+    ds.save_as(os.path.join(directory, name), implicit_vr=False, little_endian=True, enforce_file_format=True)
+
+
+def make_compressed_series(out, made):
+    directory = lambda name: os.path.join(out, 'series', name)
+    rows, columns = 6, 10
+    nothing = {'frame_start_s': [0], 'frame_duration_s': [0], 'attributes': {}, 'frame_attributes': [{}]}
+
+    # RLE Lossless: PET, three slices of signed 16 bit values (two segments per frame)
+    for k in range(3):
+        pixels = compressed_values(400 + k, rows, columns, -32768, 32767).astype('<i2')
+        ds = series_image(21, k + 1, '1.2.840.10008.5.1.4.1.1.128', 'PT', (-12.0, -8.0, 30.0 + 2.5 * k),
+                          (1, 0, 0, 0, 1, 0), (1.5, 1.5), pixels, description='PET, RLE Lossless')
+        ds.SliceThickness = '2.5'
+        ds.RescaleIntercept = '0'
+        ds.RescaleSlope = ds_number(0.25 * (k + 1))
+        ds.Units = 'BQML'
+        ds.SeriesType = ['STATIC', 'IMAGE']
+        ds.NumberOfSlices = 3
+        ds.ImageIndex = k + 1
+        ds.FrameReferenceTime = '30000'
+        ds.ActualFrameDuration = '60000'
+        ds.DecayCorrection = 'START'
+        rle_compress(ds, pixels)
+        save_compressed(ds, directory('rle'), 'pet%d.dcm' % (k + 1))
+    made['rle'] = {'frame_start_s': [0], 'frame_duration_s': [60], 'attributes': {'Units': 'BQML'},
+                   'frame_attributes': [{'ActualFrameDuration': 60000, 'FrameReferenceTime': 30000}]}
+
+    # RLE Lossless: RT Dose, three frames of unsigned 16 bit values in a file
+    pixels = np.stack([compressed_values(410 + k, rows, columns, 0, 65535) for k in range(3)]).astype('<u2')
+    ds = series_dataset(22, 1, '1.2.840.10008.5.1.4.1.1.481.2', 'RTDOSE', 'Dose, RLE Lossless')
+    ds.ImagePositionPatient = ['-15', '-12.5', '-4']
+    ds.ImageOrientationPatient = ['1', '0', '0', '0', '1', '0']
+    ds.PixelSpacing = ['2.5', '2.5']
+    ds.SliceThickness = ''
+    ds.FrameIncrementPointer = [0x3004000C]
+    ds.DoseUnits = 'GY'
+    ds.DoseType = 'PHYSICAL'
+    ds.DoseSummationType = 'PLAN'
+    ds.GridFrameOffsetVector = ['0', '3', '6']
+    ds.DoseGridScaling = '0.001'
+    set_pixels(ds, pixels)
+    rle_compress(ds, pixels)
+    save_compressed(ds, directory('rle-frames'), 'dose.dcm')
+    made['rle-frames'] = dict(nothing)
+
+    # JPEG Lossless, first-order prediction: MR, three slices of unsigned 12 bit values
+    for k in range(3):
+        pixels = compressed_values(420 + k, rows, columns, 0, 4095).astype('<u2')
+        ds = series_image(23, k + 1, '1.2.840.10008.5.1.4.1.1.4', 'MR', (-12.0, -8.0, 30.0 + 4.0 * k),
+                          (1, 0, 0, 0, 1, 0), (1.5, 1.5), pixels, bits_stored=12, description='JPEG Lossless')
+        ds.SliceThickness = '4'
+        encapsulate(ds, [jpeg_lossless(pixels, 12)])
+        file_meta(ds, JPEGLosslessSV1)
+        save_compressed(ds, directory('jpeg-lossless'), 'mr%d.dcm' % (k + 1))
+    made['jpeg-lossless'] = dict(nothing)
+
+    # JPEG Lossless: Enhanced MR, seven frames of signed 16 bit values in three files, coded
+    # with the predictors 1 to 7. The frames of the first file have two fragments each, a
+    # Basic Offset Table and Huffman codes of 2 to 16 bits; those of the second one a fragment
+    # each (as the Extended Offset Table requires); those of the last one two fragments each
+    # without offset table, and restart intervals of two lines.
+    long_codes = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16, 16]
+    files = (('a.dcm', (2, 0, 4), 2, 'basic', {'code_lengths': long_codes}),
+             ('b.dcm', (6, 1), 1, 'extended', {}),
+             ('c.dcm', (5, 3), 2, None, {'restart_lines': 2}))
+    predictor = 1
+    for number, (name, slices, fragments, offset_table, options) in enumerate(files):
+        pixels = np.stack([compressed_values(430 + k, rows, columns, -32768, 32767) for k in slices]).astype('<i2')
+        ds = series_dataset(24, number + 1, '1.2.840.10008.5.1.4.1.1.4.1', 'MR', 'Enhanced MR, JPEG Lossless',
+                            ('ORIGINAL', 'PRIMARY', 'M', 'NONE'))
+        ds.AcquisitionDateTime = '20260603173000'
+        set_pixels(ds, pixels)
+        shared = Dataset()
+        shared.PlaneOrientationSequence = one_item(ImageOrientationPatient=['1', '0', '0', '0', '1', '0'])
+        shared.PixelMeasuresSequence = one_item(PixelSpacing=['1.5', '1.5'], SliceThickness='4')
+        shared.PixelValueTransformationSequence = one_item(RescaleIntercept='0', RescaleSlope='0.5', RescaleType='US')
+        ds.SharedFunctionalGroupsSequence = Sequence([shared])
+        frames, compressed = [], []
+        for n, k in enumerate(slices):
+            frame = Dataset()
+            frame.PlanePositionSequence = one_item(ImagePositionPatient=['-10', '-10', ds_number(5.0 + 4.0 * k)])
+            frame.FrameContentSequence = one_item(StackID='1', InStackPositionNumber=k + 1)
+            frames.append(frame)
+            compressed.append(jpeg_lossless(pixels[n], 16, predictor, **options))
+            predictor += 1
+        ds.PerFrameFunctionalGroupsSequence = Sequence(frames)
+        encapsulate(ds, compressed, fragments, offset_table)
+        file_meta(ds, JPEGLossless)
+        save_compressed(ds, directory('jpeg-lossless-frames'), name)
+    made['jpeg-lossless-frames'] = {'frame_start_s': [0], 'frame_duration_s': [0],
+                                    'attributes': {'AcquisitionDateTime': '2026-06-03T17:30:00'}, 'frame_attributes': [{}]}
+
+    # JPEG Lossless: one image of unsigned 8 bit values (samples of 8 bits in the bytes of
+    # the values), predictor 7
+    pixels = compressed_values(440, rows, columns, 0, 255).astype('u1')
+    ds = series_image(25, 1, '1.2.840.10008.5.1.4.1.1.7', 'OT', (-20.0, -15.0, 7.5), (1, 0, 0, 0, 1, 0),
+                      (2.0, 2.0), pixels, description='JPEG Lossless, 8 bits')
+    ds.SliceThickness = '5'
+    encapsulate(ds, [jpeg_lossless(pixels, 8, 7)])
+    file_meta(ds, JPEGLossless)
+    save_compressed(ds, directory('jpeg-lossless-8bit'), 'image.dcm')
+    made['jpeg-lossless-8bit'] = dict(nothing, slice_thickness_mm=5.0)
+
+
 def functional_group(ds, frame, sequence, keyword, default=None):
     """The value of an element of a functional group of a frame of a multi-frame image: of
     the groups of the frame, or of those all frames share."""
@@ -1096,6 +1350,10 @@ def main():
     ds.SOPInstanceUID = '1.2.826.0.1.3680043.8.498.1'      # (compress() makes a new one)
     ds.file_meta.MediaStorageSOPInstanceUID = ds.SOPInstanceUID
     ds.save_as(path('rle.dcm'), enforce_file_format=True)
+
+    # the same file as one of a transfer syntax that is not decoded
+    ds.file_meta.TransferSyntaxUID = JPEG2000Lossless
+    ds.save_as(path('jpeg2000.dcm'), enforce_file_format=True)
 
     charsets = {
         'latin2.dcm': ('ISO_IR 101', 'Novák^Jiří', 'Příliš žluťoučký'),

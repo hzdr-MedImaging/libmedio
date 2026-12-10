@@ -163,6 +163,10 @@ stopifnot(identical(dim(second$data), c(6L, 5L, 4L, 1L)),
 fails(readMedio(extdata("dicom/two-series")), "is a DICOM series: .* holds 2 series")
 for (s in dicom[["two-series"]])
   check_series(readMedio(file.path(extdata("dicom/two-series"), s$volumes[[1]]$files[[2]])), s)
+# series with compressed pixel data: images in RLE Lossless, and multi-frame images in JPEG
+# Lossless whose frames have several fragments
+for (name in c("rle", "jpeg-lossless-frames"))
+  check_series(readMedio(extdata(file.path("dicom", name))), dicom[[name]][[1]])
 # written into another format: a NIfTI file keeps the oblique axes. Its voxels can have
 # another order, the largest value is at the same position of the patient.
 nii <- file.path(tempdir(), "series.nii")

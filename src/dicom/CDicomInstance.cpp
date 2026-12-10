@@ -22,6 +22,7 @@
 //! @brief private: contains the implementation of the class CDicomInstance
 
 #include "CDicomInstance.h"
+#include "CDicomCodec.h"
 #include "CDicomDictionary.h"
 #include "CDicomSeries.h"
 #include "MedIOLimits.h"
@@ -42,6 +43,8 @@ const char* const CDicomTransferSyntax::ExplicitVRLittleEndian = "1.2.840.10008.
 const char* const CDicomTransferSyntax::DeflatedExplicitVRLittleEndian = "1.2.840.10008.1.2.1.99";
 const char* const CDicomTransferSyntax::ExplicitVRBigEndian = "1.2.840.10008.1.2.2";
 const char* const CDicomTransferSyntax::RLELossless = "1.2.840.10008.1.2.5";
+const char* const CDicomTransferSyntax::JPEGLossless = "1.2.840.10008.1.2.4.57";
+const char* const CDicomTransferSyntax::JPEGLosslessSV1 = "1.2.840.10008.1.2.4.70";
 
 CDicomTransferSyntax CDicomTransferSyntax::ofUID(const QByteArray& uid)
 {
@@ -49,6 +52,7 @@ CDicomTransferSyntax CDicomTransferSyntax::ofUID(const QByteArray& uid)
     { "1.2.840.10008.1.2", "Implicit VR Little Endian" },
     { "1.2.840.10008.1.2.1", "Explicit VR Little Endian" },
     { "1.2.840.10008.1.2.1.99", "Deflated Explicit VR Little Endian" },
+    { "1.2.840.10008.1.2.1.98", "Encapsulated Uncompressed Explicit VR Little Endian" },
     { "1.2.840.10008.1.2.2", "Explicit VR Big Endian" },
     { "1.2.840.10008.1.2.5", "RLE Lossless" },
     { "1.2.840.10008.1.2.4.50", "JPEG Baseline (Process 1)" },
@@ -77,6 +81,7 @@ CDicomTransferSyntax CDicomTransferSyntax::ofUID(const QByteArray& uid)
   syntax.deflated = (uid == DeflatedExplicitVRLittleEndian);
   syntax.encapsulated = (uid != ImplicitVRLittleEndian && uid != ExplicitVRLittleEndian &&
                          uid != DeflatedExplicitVRLittleEndian && uid != ExplicitVRBigEndian);
+  syntax.decodable = (syntax.encapsulated == false || DicomCodec::isSupported(uid));
   return syntax;
 }
 
@@ -232,7 +237,7 @@ class FileBytes
 //=============================================================================================
 
 CDicomInstance::CDicomInstance()
-  : m_pixelTag(0), m_pixelLength(0), m_pixelOffset(0), m_dataSetOffset(0)
+  : m_pixelTag(0), m_pixelLength(0), m_pixelOffset(0), m_dataSetOffset(0), m_firstFragment(0), m_hasAllFragments(false)
 {
 }
 
@@ -275,6 +280,11 @@ bool CDicomInstance::read(const QString& fileName)
   m_pixelLength = 0;
   m_pixelOffset = 0;
   m_dataSetOffset = 0;
+  m_fragments.clear();
+  m_basicOffsets.clear();
+  m_firstFragment = 0;
+  m_hasAllFragments = false;
+  m_frameStarts.clear();
 
   QFile file(fileName);
   if(file.open(QIODevice::ReadOnly) == false) {
@@ -353,6 +363,8 @@ bool CDicomInstance::read(const QString& fileName)
             m_pixelVR = decoded.pixelVR;
             m_pixelLength = (decoded.pixelLength == 0xFFFFFFFF) ? -1 : static_cast<qint64>(decoded.pixelLength);
             m_pixelOffset = decoded.pixelOffset + (m_syntax.deflated ? 0 : pos);
+            if(m_pixelLength < 0 && m_syntax.deflated == false)
+              readFragments(file);
           }
           result = true;
         }
@@ -379,6 +391,8 @@ bool CDicomInstance::readPixelData(QByteArray& data, int bytesPerValue, qint64 o
 
   if(m_pixelTag == 0) {
     m_error = "the file has no pixel data";
+  } else if(m_pixelLength < 0 && m_syntax.decodable) {
+    m_error = QString("the pixel data is compressed (%1): it is read frame by frame").arg(m_syntax.name);
   } else if(m_pixelLength < 0) {
     m_error = QString("the pixel data is compressed (%1), which is not supported").arg(m_syntax.name);
   } else if(offset < 0 || length < 0 || offset > m_pixelLength - length) {
@@ -540,4 +554,196 @@ qint64 CDicomInstance::pixelLength() const
 qint64 CDicomInstance::pixelOffset() const
 {
   return m_pixelOffset;
+}
+
+int CDicomInstance::fragments() const
+{
+  return m_fragments.size();
+}
+
+bool CDicomInstance::hasAllFragments() const
+{
+  return m_hasAllFragments;
+}
+
+// Encapsulated pixel data (PS3.5 A.4): items (FFFE,E000) up to the sequence delimitation
+// item (FFFE,E0DD). The first item holds the Basic Offset Table, which may be empty, the
+// others the fragments.
+void CDicomInstance::readFragments(QFile& file)
+{
+  ENTER();
+
+  const qint64 size = file.size();
+  qint64 at = m_pixelOffset;
+  bool first = true;
+  while(m_hasAllFragments == false) {
+    uchar header[8];
+    if(at + 8 > size || file.seek(at) == false || file.read(reinterpret_cast<char*>(header), 8) != 8)
+      break;
+    const quint32 tag = (static_cast<quint32>(qFromLittleEndian<quint16>(header)) << 16) | qFromLittleEndian<quint16>(header + 2);
+    const qint64 length = qFromLittleEndian<quint32>(header + 4);
+    if(tag == DicomTag::SequenceDelimitation) {
+      m_hasAllFragments = true;
+    } else if(tag != DicomTag::Item || length == 0xFFFFFFFFLL || at + 8 + length > size) {
+      break;
+    } else if(first) {
+      // the offsets of the frames, values of 32 bits (a table that cannot be read is no table)
+      if(length % 4 == 0 && length <= 64 * 1024 * 1024) {
+        const QByteArray table = file.read(length);
+        for(int i=0; table.size() == length && i + 4 <= table.size(); i += 4)
+          m_basicOffsets.append(u32(table, i));
+      }
+      m_firstFragment = at + 8 + length;
+      first = false;
+    } else {
+      Fragment fragment;
+      fragment.offset = at + 8;
+      fragment.length = length;
+      m_fragments.append(fragment);
+    }
+    at += 8 + length;
+  }
+
+  LEAVE();
+}
+
+bool CDicomInstance::assignFragments(int frames, QString& error) const
+{
+  ENTER();
+  error.clear();
+
+  const int count = m_fragments.size();
+  if(m_pixelLength >= 0 || m_pixelTag == 0) {
+    error = "has no compressed pixel data";
+  } else if(frames < 1 || count < frames) {
+    error = QString("has compressed pixel data of %1 fragments, too few for its %2 frames").arg(count).arg(frames);
+  } else if(m_frameStarts.size() != frames) {
+    QVector<int> starts;
+    if(frames == 1) {
+      starts.append(0);
+    } else {
+      // the offset tables: the Basic Offset Table and the Extended Offset Table, values of
+      // 64 bits. A table counts if every offset is the start of a fragment.
+      QList<qint64> extended;
+      const CDicomDataSet::Element* e = m_dataSet.find(DicomTag::ExtendedOffsetTable);
+      for(int i=0; e != NULL && i + 8 <= e->value.size(); i += 8)
+        extended.append(static_cast<qint64>(qFromLittleEndian<quint64>(reinterpret_cast<const uchar*>(e->value.constData()) + i)));
+      for(int t=0; t < 2 && starts.isEmpty(); t++) {
+        const QList<qint64>& offsets = (t == 0) ? m_basicOffsets : extended;
+        if(offsets.size() != frames)
+          continue;
+        int fragment = 0;
+        for(int f=0; f < frames; f++) {
+          while(fragment < count && m_fragments[fragment].offset - 8 - m_firstFragment < offsets[f])
+            fragment++;
+          if(fragment >= count || m_fragments[fragment].offset - 8 - m_firstFragment != offsets[f] ||
+             (f > 0 && fragment == starts.last()))
+            break;
+          starts.append(fragment);
+        }
+        if(starts.size() != frames || starts.first() != 0)
+          starts.clear();
+      }
+
+      if(starts.isEmpty() && count == frames) {
+        for(int f=0; f < frames; f++)
+          starts.append(f);
+      }
+
+      if(starts.isEmpty() && DicomCodec::isJPEG(m_syntax.uid)) {
+        // JPEG images end with the marker EOI (FF D9), a fragment of odd length with a byte 00 behind it
+        QFile file(m_fileName);
+        bool ended = true;
+        const bool isOpen = file.open(QIODevice::ReadOnly);
+        for(int i=0; isOpen && i < count; i++) {
+          if(ended)
+            starts.append(i);
+          const Fragment& fragment = m_fragments[i];
+          const qint64 tail = qMin<qint64>(3, fragment.length);
+          QByteArray last;
+          if(file.seek(fragment.offset + fragment.length - tail))
+            last = file.read(tail);
+          ended = last.endsWith("\xFF\xD9") || last == QByteArray("\xFF\xD9\x00", 3);
+        }
+        if(starts.size() != frames || ended == false)
+          starts.clear();
+      }
+    }
+
+    if(starts.isEmpty())
+      error = QString("has compressed pixel data of %1 fragments that cannot be assigned to its %2 frames: "
+                      "it has no offset table of the frames").arg(count).arg(frames);
+    else
+      m_frameStarts = starts;
+  }
+
+  RETURN(error.isEmpty());
+  return error.isEmpty();
+}
+
+bool CDicomInstance::hasFrames(int frames, QString* error) const
+{
+  QString reason;
+  const bool result = assignFragments(frames, reason);
+  if(error != NULL)
+    *error = reason;
+  return result;
+}
+
+bool CDicomInstance::readFrame(int frame, int frames, int rows, int columns, int bytesPerValue, QByteArray& data)
+{
+  ENTER();
+  bool result = false;
+  data.clear();
+  m_error.clear();
+
+  QString reason;
+  if(m_pixelTag == 0) {
+    m_error = "the file has no pixel data";
+  } else if(m_pixelLength >= 0) {
+    m_error = "the pixel data is not compressed";
+  } else if(m_syntax.decodable == false || m_pixelTag != DicomTag::PixelData) {
+    m_error = QString("the pixel data is compressed (%1), which is not supported").arg(m_syntax.name);
+  } else if(m_hasAllFragments == false) {
+    m_error = "the file ends within its pixel data";
+  } else if(assignFragments(frames, reason) == false) {
+    m_error = QString("the file %1").arg(reason);
+  } else if(frame < 0 || frame >= frames) {
+    m_error = QString("the image has no frame %1").arg(frame + 1);
+  } else {
+    const int first = m_frameStarts[frame];
+    const int end = (frame + 1 < frames) ? m_frameStarts[frame + 1] : m_fragments.size();
+    qint64 length = 0;
+    for(int i=first; i < end; i++)
+      length += m_fragments[i].length;
+
+    QFile file(m_fileName);
+    QByteArray compressed;
+    if(length > MedIOLimits::MaxByteArraySize) {
+      m_error = "the compressed frame is too large";
+    } else if(file.open(QIODevice::ReadOnly) == false) {
+      m_error = QString("the file cannot be opened: %1").arg(file.errorString());
+    } else {
+      bool ok = true;
+      compressed.reserve(static_cast<int>(length));
+      for(int i=first; i < end && ok; i++) {
+        const QByteArray bytes = file.seek(m_fragments[i].offset) ? file.read(m_fragments[i].length) : QByteArray();
+        ok = (bytes.size() == m_fragments[i].length);
+        compressed.append(bytes);
+      }
+      if(ok == false) {
+        m_error = "the pixel data cannot be read";
+      } else if(DicomCodec::decode(m_syntax.uid, compressed, rows, columns, bytesPerValue, data, reason) == false) {
+        m_error = (frames > 1) ? QString("frame %1: %2").arg(frame + 1).arg(reason) : reason;
+      } else {
+        result = true;
+      }
+    }
+  }
+
+  if(result == false)
+    D("%s: %s", m_fileName.toLocal8Bit().constData(), m_error.toLocal8Bit().constData());
+
+  RETURN(result);
+  return result;
 }

@@ -56,6 +56,8 @@ SERIES = ["pet-oblique", "ct-tilted", "mr-temporal", "float-timed", "intercepts"
 # (Enhanced PET and MR, a legacy converted image), tomographic NM images and RT Dose
 MULTI_FRAME = ["enhanced-pet", "enhanced-mr", "enhanced-mr-echoes", "legacy-pet", "nm-tomo", "nm-gated", "rt-dose",
                "rt-dose-z"]
+# series with compressed pixel data: RLE Lossless and JPEG Lossless, images and multi-frame images
+COMPRESSED = ["rle", "rle-frames", "jpeg-lossless", "jpeg-lossless-frames", "jpeg-lossless-8bit"]
 
 
 def series_json():
@@ -162,7 +164,7 @@ def test_load_dataset():
 # the synthetic series
 
 @needs_fixtures
-@pytest.mark.parametrize("name", SERIES + MULTI_FRAME)
+@pytest.mark.parametrize("name", SERIES + MULTI_FRAME + COMPRESSED)
 def test_read_series(name):
     (series,) = series_json()[name]
     directory = FIXTURE_DIR / "series" / name
@@ -240,7 +242,7 @@ def test_two_series_in_a_directory():
 
 @needs_fixtures
 def test_series_that_cannot_be_read(tmp_path):
-    # a missing slice, compressed pixel data, a directory without DICOM images
+    # a missing slice, compressed pixel data that is not decoded, a directory without DICOM images
     source = FIXTURE_DIR / "series" / "ct-tilted"
     missing = tmp_path / "missing"
     shutil.copytree(source, missing)
@@ -250,11 +252,11 @@ def test_series_that_cannot_be_read(tmp_path):
 
     compressed = tmp_path / "compressed"
     compressed.mkdir()
-    shutil.copy(FIXTURE_DIR / "rle.dcm", compressed)
-    with pytest.raises(ValueError, match="compressed"):
+    shutil.copy(FIXTURE_DIR / "jpeg2000.dcm", compressed)
+    with pytest.raises(ValueError, match="compressed .JPEG 2000 Image Compression .Lossless Only.., which is not supported"):
         pmedio.open(compressed)
-    with pytest.raises(ValueError, match="compressed"):
-        pmedio.open(compressed / "rle.dcm")
+    with pytest.raises(ValueError, match="compressed .JPEG 2000"):
+        pmedio.open(compressed / "jpeg2000.dcm")
 
     empty = tmp_path / "empty"
     empty.mkdir()
@@ -272,6 +274,40 @@ def test_series_that_cannot_be_read(tmp_path):
 def test_multi_frame_images_that_are_no_volumes(name, reason):
     with pytest.raises(ValueError, match=reason):
         pmedio.open(FIXTURE_DIR / "series" / "no-volumes" / name)
+
+
+@needs_fixtures
+def test_compressed_pixel_data(tmp_path):
+    """Compressed images are read like the others: an image in RLE Lossless alone, and the
+    values pydicom decodes from the frames of JPEG Lossless images in several fragments."""
+    pydicom = pytest.importorskip("pydicom")
+    shutil.copy(FIXTURE_DIR / "rle.dcm", tmp_path)
+    with pmedio.open(tmp_path / "rle.dcm") as f:
+        assert f.format == pmedio.Format.DICOM
+        v = f.read_volume(1)
+        assert v.shape == (4, 3, 1)
+        assert np.array_equal(np.asarray(v.stored())[:, :, 0].T, pydicom.dcmread(FIXTURE_DIR / "rle.dcm").pixel_array)
+
+    directory = FIXTURE_DIR / "series" / "jpeg-lossless-frames"
+    originals = [pydicom.dcmread(p) for p in sorted(directory.iterdir())]
+    assert [str(d.file_meta.TransferSyntaxUID) for d in originals] == ["1.2.840.10008.1.2.4.57"] * 3
+    assert [int(d.NumberOfFrames) for d in originals] == [3, 2, 2]
+    with pmedio.open(directory) as f:
+        assert f.read_volume(1).shape == (10, 6, 7)
+
+    # a frame that cannot be decoded is found when the volume is read: the scan of the
+    # JPEG image of a slice ends after a few bytes
+    damaged = tmp_path / "damaged"
+    shutil.copytree(FIXTURE_DIR / "series" / "jpeg-lossless", damaged)
+    data = bytearray((damaged / "mr2.dcm").read_bytes())
+    scan = data.index(bytes.fromhex("ffda0008"))
+    data[scan + 14:scan + 16] = bytes.fromhex("ffd9")
+    (damaged / "mr2.dcm").write_bytes(data)
+    with pmedio.open(damaged) as f:
+        with pytest.raises(RuntimeError, match="unable to read frame 1"):
+            f.read_volume(1)
+    with pytest.raises(RuntimeError, match="unable to read frame 1"):
+        pmedio.load(damaged)
 
 
 @needs_fixtures
@@ -317,7 +353,7 @@ def test_other_elements_in_other_formats(tmp_path, extension):
 # series written into NIfTI files, read with nibabel
 
 @needs_fixtures
-@pytest.mark.parametrize("name", SERIES + MULTI_FRAME)
+@pytest.mark.parametrize("name", SERIES + MULTI_FRAME + COMPRESSED)
 def test_series_to_nifti(tmp_path, name):
     nib = pytest.importorskip("nibabel")
     (series,) = series_json()[name]

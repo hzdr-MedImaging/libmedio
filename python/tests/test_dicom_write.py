@@ -579,8 +579,33 @@ def test_multi_frame_image_as_series(tmp_path, name):
 
 
 @needs_fixtures
+def test_compressed_series_as_series(tmp_path):
+    """A PET series with compressed pixel data (RLE Lossless) is written without compression:
+    pydicom reads the values of the source from the images in explicit VR little endian."""
+    source = FIXTURE_DIR / "series" / "rle"
+    originals = {float(d.ImagePositionPatient[2]): d for d in (pydicom.dcmread(p) for p in source.iterdir())}
+    assert all(d.file_meta.TransferSyntaxUID == pydicom.uid.RLELossless for d in originals.values())
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        out.write_volume(f.read_volume(1), 1)
+
+    images = read_series(tmp_path / "series")
+    assert_series(images, 1)
+    assert len(images) == len(originals) == 3
+    for d in images:
+        original = originals[float(d.ImagePositionPatient[2])]
+        assert d.file_meta.TransferSyntaxUID == pydicom.uid.ExplicitVRLittleEndian
+        assert not d["PixelData"].is_undefined_length
+        assert len(d.PixelData) == d.Rows * d.Columns * 2
+        assert np.array_equal(d.pixel_array, original.pixel_array)
+        assert float(d.RescaleSlope) == pytest.approx(float(original.RescaleSlope), rel=1e-9)
+        assert d.Units == "BQML"
+        assert d.SeriesInstanceUID != original.SeriesInstanceUID
+
+
+@needs_fixtures
 @pytest.mark.parametrize("name, modality", [("ct-tilted", "CT"), ("mr-temporal", "MR"), ("single-slice", "OT"),
-                                            ("enhanced-mr", "MR"), ("nm-tomo", "NM"), ("rt-dose", "RTDOSE")])
+                                            ("enhanced-mr", "MR"), ("nm-tomo", "NM"), ("rt-dose", "RTDOSE"),
+                                            ("jpeg-lossless", "MR"), ("rle-frames", "RTDOSE")])
 def test_series_of_other_modalities(tmp_path, name, modality):
     with pmedio.open(FIXTURE_DIR / "series" / name) as source:
         with pytest.raises(ValueError, match="images of the modality %s cannot be written yet" % modality):

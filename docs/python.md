@@ -141,8 +141,10 @@ with pmedio.open("study/pet/IM0001.dcm") as f:       # the series of the file
     v.scale_factors                                   # the Rescale Slope of every slice
 ```
 A directory with several series is opened with a file of the series to read;
-a series that cannot be read (missing slices, compressed pixel data) raises a
-`ValueError` with the reason. The frames of multi-frame images (Enhanced PET,
+a series that cannot be read (missing slices, pixel data compressed with a
+method that is not decoded) raises a `ValueError` with the reason. Pixel data
+compressed with RLE Lossless or JPEG Lossless is read like pixel data without
+compression. The frames of multi-frame images (Enhanced PET,
 MR and CT, tomographic NM images, RT Dose) are slices like the images of
 single files.
 

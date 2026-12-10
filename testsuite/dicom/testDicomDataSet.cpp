@@ -29,6 +29,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 
+#include "CDicomCodec.h"
 #include "CDicomDataSet.h"
 #include "CDicomDictionary.h"
 #include "CDicomInstance.h"
@@ -43,6 +44,9 @@ class TestDicomDataSet : public QObject
     void dictionary();
     void headerDictionary();
     void transferSyntaxes();
+    void codecRLE();
+    void codecJPEGLossless();
+    void fragments();
     void identify_data();
     void identify();
     void files_data();
@@ -161,10 +165,332 @@ void TestDicomDataSet::transferSyntaxes()
   s = CDicomTransferSyntax::ofUID("1.2.840.10008.1.2.4.90");
   QVERIFY(s.explicitVR && s.bigEndian == false && s.deflated == false && s.encapsulated);
   QCOMPARE(s.name, QString("JPEG 2000 Image Compression (Lossless Only)"));
+  QVERIFY(s.decodable == false);
   // an unknown transfer syntax: compressed pixel data, named by its UID
   s = CDicomTransferSyntax::ofUID("1.2.3.4");
-  QVERIFY(s.explicitVR && s.encapsulated);
+  QVERIFY(s.explicitVR && s.encapsulated && s.decodable == false);
   QCOMPARE(s.name, QString("1.2.3.4"));
+
+  // the transfer syntaxes whose compressed pixel data is decoded
+  QVERIFY(CDicomTransferSyntax::ofUID("1.2.840.10008.1.2").decodable);
+  QVERIFY(CDicomTransferSyntax::ofUID("1.2.840.10008.1.2.1.99").decodable);
+  s = CDicomTransferSyntax::ofUID(CDicomTransferSyntax::RLELossless);
+  QVERIFY(s.explicitVR && s.encapsulated && s.decodable);
+  QCOMPARE(s.name, QString("RLE Lossless"));
+  s = CDicomTransferSyntax::ofUID(CDicomTransferSyntax::JPEGLossless);
+  QVERIFY(s.encapsulated && s.decodable);
+  QCOMPARE(s.name, QString("JPEG Lossless, Non-Hierarchical (Process 14)"));
+  s = CDicomTransferSyntax::ofUID(CDicomTransferSyntax::JPEGLosslessSV1);
+  QVERIFY(s.encapsulated && s.decodable);
+  QVERIFY(DicomCodec::isSupported("1.2.840.10008.1.2.5") && DicomCodec::isSupported("1.2.840.10008.1.2.4.70"));
+  const char* const others[] = { "1.2.840.10008.1.2.1", "1.2.840.10008.1.2.1.98", "1.2.840.10008.1.2.4.50", "1.2.840.10008.1.2.4.51",
+                                 "1.2.840.10008.1.2.4.80", "1.2.840.10008.1.2.4.81", "1.2.840.10008.1.2.4.90",
+                                 "1.2.840.10008.1.2.4.91", "1.2.840.10008.1.2.4.201", "1.2.840.10008.1.2.4.100" };
+  for(unsigned i=0; i < sizeof(others) / sizeof(others[0]); i++)
+    QVERIFY2(DicomCodec::isSupported(others[i]) == false, others[i]);
+  QCOMPARE(CDicomTransferSyntax::ofUID("1.2.840.10008.1.2.1.98").name, QString("Encapsulated Uncompressed Explicit VR Little Endian"));
+
+  // the frames of JPEG images end with a marker, those of the other formats do not
+  QVERIFY(DicomCodec::isJPEG("1.2.840.10008.1.2.4.70") && DicomCodec::isJPEG("1.2.840.10008.1.2.4.90"));
+  QVERIFY(DicomCodec::isJPEG("1.2.840.10008.1.2.5") == false && DicomCodec::isJPEG("1.2.840.10008.1.2.4.100") == false);
+
+  QByteArray data("x");
+  QString error;
+  QVERIFY(DicomCodec::decode("1.2.840.10008.1.2.4.90", QByteArray(100, '\0'), 2, 2, 2, data, error) == false);
+  QVERIFY(data.isEmpty());
+  QVERIFY2(error.contains("1.2.840.10008.1.2.4.90 is not decoded"), qPrintable(error));
+}
+
+namespace {
+
+// a frame of RLE Lossless (PS3.5 annex G): the header with the number of segments and
+// their offsets, and the segments
+QByteArray rleFrame(const QList<QByteArray>& segments)
+{
+  QByteArray header(64, '\0');
+  QByteArray body;
+  qToLittleEndian<quint32>(static_cast<quint32>(segments.size()), reinterpret_cast<uchar*>(header.data()));
+  for(int i=0; i < segments.size() && i < 15; i++) {
+    qToLittleEndian<quint32>(static_cast<quint32>(64 + body.size()), reinterpret_cast<uchar*>(header.data()) + 4 + 4 * i);
+    body += segments[i];
+  }
+  return header + body;
+}
+
+} // namespace
+
+// RLE Lossless, frames made by hand: a byte n of 0...127 is followed by n+1 bytes, a
+// byte n of 129...255 by a byte to repeat 257-n times, a byte 128 by nothing
+void TestDicomDataSet::codecRLE()
+{
+  QByteArray data;
+  QString error;
+
+  // values of one byte: two bytes, three times 7F, nothing, one byte; a byte that
+  // makes the length of the segment even
+  QByteArray frame = rleFrame(QList<QByteArray>() << QByteArray::fromHex("011020" "FE7F" "80" "0005" "00"));
+  QVERIFY2(DicomCodec::decodeRLE(frame, 2, 3, 1, data, error), qPrintable(error));
+  QCOMPARE(data.toHex(), QByteArray("10207f7f7f05"));
+  QVERIFY(error.isEmpty());
+  QVERIFY(DicomCodec::decode("1.2.840.10008.1.2.5", frame, 2, 3, 1, data, error));
+  QCOMPARE(data.toHex(), QByteArray("10207f7f7f05"));
+
+  // values of four bytes, 0x11223344 and 0xA1B2C3D4: a segment for every byte of the
+  // values, the most significant byte first; the values are little endian
+  frame = rleFrame(QList<QByteArray>() << QByteArray::fromHex("0111A100") << QByteArray::fromHex("0122B200")
+                                       << QByteArray::fromHex("0133C300") << QByteArray::fromHex("0144D400"));
+  QVERIFY2(DicomCodec::decodeRLE(frame, 1, 2, 4, data, error), qPrintable(error));
+  QCOMPARE(data.toHex(), QByteArray("44332211d4c3b2a1"));
+
+  // values of two bytes: 0x0102 three times, with runs of the high and the low bytes
+  frame = rleFrame(QList<QByteArray>() << QByteArray::fromHex("FE01") << QByteArray::fromHex("FE02"));
+  QVERIFY2(DicomCodec::decodeRLE(frame, 3, 1, 2, data, error), qPrintable(error));
+  QCOMPARE(data.toHex(), QByteArray("020102010201"));
+
+  // the longest runs: 128 times a byte, 128 bytes
+  QByteArray bytes;
+  for(int i=0; i < 128; i++)
+    bytes.append(static_cast<char>(i));
+  frame = rleFrame(QList<QByteArray>() << QByteArray::fromHex("81AA") + QByteArray::fromHex("7F") + bytes);
+  QVERIFY2(DicomCodec::decodeRLE(frame, 16, 16, 1, data, error), qPrintable(error));
+  QCOMPARE(data, QByteArray(128, '\xAA') + bytes);
+
+  // bytes behind the last value of a segment are ignored
+  frame = rleFrame(QList<QByteArray>() << QByteArray::fromHex("03010203" "04"));
+  QVERIFY2(DicomCodec::decodeRLE(frame, 1, 3, 1, data, error), qPrintable(error));
+  QCOMPARE(data.toHex(), QByteArray("010203"));
+
+  // frames that cannot be decoded: no data, the reason
+  data = "x";
+  QVERIFY(DicomCodec::decodeRLE(QByteArray(63, '\0'), 1, 1, 1, data, error) == false);
+  QVERIFY(data.isEmpty());
+  QVERIFY2(error.contains("has 63 bytes, less than its header"), qPrintable(error));
+
+  frame = rleFrame(QList<QByteArray>() << QByteArray::fromHex("FE01") << QByteArray::fromHex("FE02"));
+  QVERIFY(DicomCodec::decodeRLE(frame, 3, 1, 1, data, error) == false);
+  QVERIFY2(error.contains("has 2 segments instead of 1"), qPrintable(error));
+  QVERIFY(DicomCodec::decodeRLE(frame, 3, 1, 4, data, error) == false);
+  QVERIFY2(error.contains("has 2 segments instead of 4"), qPrintable(error));
+
+  // a segment that ends within a run, and one with too few values
+  QVERIFY(DicomCodec::decodeRLE(frame, 2, 3, 2, data, error) == false);
+  QVERIFY2(error.contains("segment 1 of the RLE compressed frame holds 3 values instead of 6"), qPrintable(error));
+  QVERIFY(data.isEmpty());
+  frame = rleFrame(QList<QByteArray>() << QByteArray::fromHex("050102"));
+  QVERIFY(DicomCodec::decodeRLE(frame, 2, 3, 1, data, error) == false);
+  QVERIFY2(error.contains("holds 0 values instead of 6"), qPrintable(error));
+
+  // offsets of segments outside of the frame
+  frame = rleFrame(QList<QByteArray>() << QByteArray::fromHex("FE01") << QByteArray::fromHex("FE02"));
+  frame[8] = 100;
+  QVERIFY(DicomCodec::decodeRLE(frame, 3, 1, 2, data, error) == false);
+  QVERIFY2(error.contains("segment 1 of the RLE compressed frame is not within the frame"), qPrintable(error));
+  frame[8] = 66;
+  frame[4] = 10;
+  QVERIFY(DicomCodec::decodeRLE(frame, 3, 1, 2, data, error) == false);
+  QVERIFY2(error.contains("segment 1 of the RLE compressed frame is not within the frame (offset 10)"), qPrintable(error));
+
+  // no frame of that size
+  QVERIFY(DicomCodec::decodeRLE(frame, 0, 1, 2, data, error) == false);
+  QVERIFY2(error.contains("no frame of 1 x 0 values"), qPrintable(error));
+  QVERIFY(DicomCodec::decodeRLE(frame, 3, 1, 3, data, error) == false);
+  QVERIFY(DicomCodec::decodeRLE(frame, 65536, 65536, 2, data, error) == false);
+}
+
+// JPEG lossless: an image of 4 x 3 samples of 16 bits made with the encoder of DCMTK
+// (dcmcjpeg +el +sv 4 +pt 2 of DCMTK 3.6.7: predictor 4, point transform 2) of the
+// values below, which are multiples of 4. The image has an application segment (JFIF)
+// in front of its frame header. The fixtures of the series have images of the other
+// predictors and precisions, with restart intervals and other Huffman codes.
+void TestDicomDataSet::codecJPEGLossless()
+{
+  const QByteArray image = QByteArray::fromHex(
+    "ffd8ffe000104a46494600010100000100010000ffc3000b100003000401011100ffc4001700010101010000000000000000000000000d0e010f"
+    "ffda00080101000400029fff00dbff00e0001fff0003e6000ba30a0004f82e4cf5ff00ffffd9");
+  const quint16 values[12] = { 0, 4, 65532, 32768, 32764, 1000, 1004, 40000, 8, 8, 8, 12 };
+
+  QByteArray data;
+  QString error;
+  QVERIFY2(DicomCodec::decodeJPEGLossless(image, 3, 4, 2, data, error), qPrintable(error));
+  QVERIFY(error.isEmpty());
+  QCOMPARE(data.size(), 24);
+  for(int i=0; i < 12; i++)
+    QCOMPARE(qFromLittleEndian<quint16>(reinterpret_cast<const uchar*>(data.constData()) + 2 * i), values[i]);
+  QVERIFY(DicomCodec::decode("1.2.840.10008.1.2.4.57", image, 3, 4, 2, data, error));
+  QVERIFY(DicomCodec::decode("1.2.840.10008.1.2.4.70", image, 3, 4, 2, data, error));
+
+  // the samples in values of 32 bits
+  QVERIFY2(DicomCodec::decodeJPEGLossless(image, 3, 4, 4, data, error), qPrintable(error));
+  QCOMPARE(data.size(), 48);
+  for(int i=0; i < 12; i++)
+    QCOMPARE(qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(data.constData()) + 4 * i), quint32(values[i]));
+
+  // a byte 00 behind the image, which makes the length of a fragment even
+  QVERIFY(DicomCodec::decodeJPEGLossless(image + QByteArray(1, '\0'), 3, 4, 2, data, error));
+
+  // images that do not fit the frame
+  data = "x";
+  QVERIFY(DicomCodec::decodeJPEGLossless(image, 3, 4, 1, data, error) == false);
+  QVERIFY(data.isEmpty());
+  QVERIFY2(error.contains("samples of 16 bits, more than the 8 bits allocated"), qPrintable(error));
+  QVERIFY(DicomCodec::decodeJPEGLossless(image, 4, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("has 4 x 3 samples, the frame 4 x 4"), qPrintable(error));
+  QVERIFY(DicomCodec::decodeJPEGLossless(image, 3, 0, 2, data, error) == false);
+  QVERIFY2(error.contains("no frame of 0 x 3 values"), qPrintable(error));
+
+  // no JPEG image, an image without scan, one that ends within a marker segment
+  QVERIFY(DicomCodec::decodeJPEGLossless(QByteArray(100, '\0'), 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("does not start with the marker SOI"), qPrintable(error));
+  QVERIFY(DicomCodec::decodeJPEGLossless(QByteArray(), 3, 4, 2, data, error) == false);
+  const int frameHeader = image.indexOf("\xFF\xC3");
+  const int scanHeader = image.indexOf("\xFF\xDA");
+  QVERIFY(frameHeader > 0 && scanHeader > frameHeader);
+  QVERIFY(DicomCodec::decodeJPEGLossless(image.left(scanHeader) + QByteArray::fromHex("ffd9"), 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("has no scan"), qPrintable(error));
+  QVERIFY(DicomCodec::decodeJPEGLossless(image.left(scanHeader), 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("has no scan"), qPrintable(error));
+  QVERIFY(DicomCodec::decodeJPEGLossless(image.left(scanHeader + 6), 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("ends within the segment of a marker"), qPrintable(error));
+
+  // a scan that ends too early
+  QVERIFY(DicomCodec::decodeJPEGLossless(image.left(image.size() - 14) + QByteArray::fromHex("ffd9"), 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("the scan of the JPEG image cannot be decoded (line"), qPrintable(error));
+  QVERIFY(data.isEmpty());
+
+  // another JPEG process: baseline (SOF0), JPEG-LS (SOF55 is no marker of JPEG: no frame header)
+  QByteArray other = image;
+  other[frameHeader + 1] = '\xC0';
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("is not coded in the lossless mode with Huffman coding (start of frame marker FFC0)"), qPrintable(error));
+  other[frameHeader + 1] = '\xF7';
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("has no frame header in front of its scan"), qPrintable(error));
+
+  // a colour image, samples of 17 bits
+  other = image;
+  other[frameHeader + 9] = 3;
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("frame header of the JPEG image is too short"), qPrintable(error));
+  other = image;
+  other[frameHeader + 4] = 17;
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 4, data, error) == false);
+  QVERIFY2(error.contains("has samples of 17 bits"), qPrintable(error));
+
+  // the scan header: a predictor that is none, a Huffman table that is not defined, a
+  // point transform that leaves no bits
+  other = image;
+  other[scanHeader + 7] = 0;
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("has the predictor 0"), qPrintable(error));
+  other[scanHeader + 7] = 8;
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("has the predictor 8"), qPrintable(error));
+  other = image;
+  other[scanHeader + 6] = 0x20;
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("has no Huffman table 2 for its scan"), qPrintable(error));
+  other = image;
+  other[scanHeader + 9] = 0x0F;
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error));
+  other[frameHeader + 4] = 12;
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("has the point transform 15 for samples of 12 bits"), qPrintable(error));
+
+  // a restart interval that is no number of lines; a restart marker that is missing
+  const QByteArray interval = QByteArray::fromHex("ffdd00040003");
+  other = image.left(scanHeader) + interval + image.mid(scanHeader);
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("a restart interval of 3 samples, which are no whole lines of 4 samples"), qPrintable(error));
+  other[scanHeader + 5] = 4;
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("the restart marker in front of line 2 of the JPEG image is missing"), qPrintable(error));
+
+  // a Huffman table that is no code (two codes of one bit and two longer ones instead of
+  // a code of 1, 2, 3 and 4 bits each), and one that is longer than its segment
+  const int table = image.indexOf("\xFF\xC4");
+  QVERIFY(table > 0);
+  other = image;
+  other[table + 5] = 2;
+  other[table + 8] = 0;
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("is no Huffman code"), qPrintable(error));
+  other = image;
+  other[table + 5] = 3;
+  QVERIFY(DicomCodec::decodeJPEGLossless(other, 3, 4, 2, data, error) == false);
+  QVERIFY2(error.contains("a Huffman table of the JPEG image is too short"), qPrintable(error));
+}
+
+// the fragments of compressed pixel data and its frames
+void TestDicomDataSet::fragments()
+{
+  // a frame in one fragment
+  CDicomInstance instance;
+  QVERIFY2(instance.read(fixture("rle.dcm")), qPrintable(instance.error()));
+  QCOMPARE(instance.pixelLength(), qint64(-1));
+  QCOMPARE(instance.fragments(), 1);
+  QVERIFY(instance.hasAllFragments());
+  QString error = "x";
+  QVERIFY(instance.hasFrames(1, &error));
+  QVERIFY(error.isEmpty());
+  QVERIFY(instance.hasFrames(1));
+  QVERIFY(instance.hasFrames(2, &error) == false);
+  QVERIFY2(error.contains("has compressed pixel data of 1 fragments, too few for its 2 frames"), qPrintable(error));
+  QVERIFY(instance.hasFrames(0) == false);
+
+  QByteArray data("x");
+  QVERIFY(instance.readFrame(1, 1, 3, 4, 2, data) == false);
+  QVERIFY(data.isEmpty());
+  QVERIFY2(instance.error().contains("the image has no frame 2"), qPrintable(instance.error()));
+  QVERIFY(instance.readFrame(0, 2, 3, 4, 2, data) == false);
+  QVERIFY2(instance.error().contains("too few for its 2 frames"), qPrintable(instance.error()));
+  // (the frame has two segments, the bytes of values of 16 bits)
+  QVERIFY(instance.readFrame(0, 1, 3, 4, 1, data) == false);
+  QVERIFY2(instance.error().contains("has 2 segments instead of 1"), qPrintable(instance.error()));
+  QVERIFY2(instance.readFrame(0, 1, 3, 4, 2, data), qPrintable(instance.error()));
+  QCOMPARE(data.size(), 24);
+
+  // pixel data that is not compressed has no fragments
+  QVERIFY(instance.read(fixture("explicit-le.dcm")));
+  QCOMPARE(instance.fragments(), 0);
+  QVERIFY(instance.hasFrames(1, &error) == false);
+  QVERIFY2(error.contains("has no compressed pixel data"), qPrintable(error));
+  QVERIFY(instance.readFrame(0, 1, 3, 4, 2, data) == false);
+  QVERIFY2(instance.error().contains("is not compressed"), qPrintable(instance.error()));
+  QVERIFY(instance.read(fixture("utf8.dcm")));
+  QVERIFY(instance.readFrame(0, 1, 3, 4, 2, data) == false);
+  QVERIFY2(instance.error().contains("no pixel data"), qPrintable(instance.error()));
+
+  // a transfer syntax that is not decoded: its fragments are known, its frames are not read
+  QVERIFY2(instance.read(fixture("jpeg2000.dcm")), qPrintable(instance.error()));
+  QCOMPARE(instance.transferSyntax().name, QString("JPEG 2000 Image Compression (Lossless Only)"));
+  QCOMPARE(instance.fragments(), 1);
+  QVERIFY(instance.hasAllFragments());
+  QVERIFY(instance.readFrame(0, 1, 3, 4, 2, data) == false);
+  QVERIFY2(instance.error().contains("is compressed (JPEG 2000 Image Compression (Lossless Only)), which is not supported"),
+           qPrintable(instance.error()));
+  QVERIFY(instance.readPixelData(data) == false);
+  QVERIFY2(instance.error().contains("which is not supported"), qPrintable(instance.error()));
+
+  // a file that ends within a fragment, and one without the delimiter behind its fragments
+  QFile source(fixture("rle.dcm"));
+  QVERIFY(source.open(QIODevice::ReadOnly));
+  const QByteArray bytes = source.readAll();
+  QVERIFY(bytes.endsWith(QByteArray::fromHex("feffdde000000000")));
+  QTemporaryDir tmp;
+  QVERIFY(tmp.isValid());
+  const int cuts[2] = { 20, 8 };
+  for(int i=0; i < 2; i++) {
+    const QString name = tmp.filePath(QString("cut%1.dcm").arg(cuts[i]));
+    QFile cut(name);
+    QVERIFY(cut.open(QIODevice::WriteOnly));
+    cut.write(bytes.left(bytes.size() - cuts[i]));
+    cut.close();
+    QVERIFY2(instance.read(name), qPrintable(instance.error()));
+    QVERIFY(instance.hasAllFragments() == false);
+    QCOMPARE(instance.fragments(), i);
+    QVERIFY(instance.readFrame(0, 1, 3, 4, 2, data) == false);
+    QVERIFY2(instance.error().contains("ends within its pixel data"), qPrintable(instance.error()));
+  }
 }
 
 void TestDicomDataSet::identify_data()
@@ -305,14 +631,17 @@ void TestDicomDataSet::files()
   QCOMPARE(tagText(instance.pixelTag()), pixel.value("tag").toString());
   QByteArray data;
   if(pixel.value("encapsulated").toBool()) {
+    // compressed pixel data (RLE Lossless) is read frame by frame
     QCOMPARE(instance.pixelLength(), qint64(-1));
     QVERIFY(instance.readPixelData(data) == false);
-    QVERIFY2(instance.error().contains("RLE Lossless"), qPrintable(instance.error()));
-    return;
+    QVERIFY2(instance.error().contains("is compressed (RLE Lossless): it is read frame by frame"), qPrintable(instance.error()));
+    const int rows = static_cast<int>(instance.dataSet().number(0x00280010, 0.0));
+    const int columns = static_cast<int>(instance.dataSet().number(0x00280011, 0.0));
+    QVERIFY2(instance.readFrame(0, 1, rows, columns, 2, data), qPrintable(instance.error()));
+  } else {
+    QCOMPARE(instance.pixelLength(), qint64(pixel.value("length").toInt()));
+    QVERIFY2(instance.readPixelData(data), qPrintable(instance.error()));
   }
-
-  QCOMPARE(instance.pixelLength(), qint64(pixel.value("length").toInt()));
-  QVERIFY2(instance.readPixelData(data), qPrintable(instance.error()));
   const QJsonArray values = pixel.value("values").toArray();
   QCOMPARE(data.size(), values.size() * 2);
   for(int i=0; i < values.size(); i++) {

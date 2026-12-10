@@ -451,7 +451,7 @@ double CDicomSeries::meanTime(double duration, double halfLife)
 }
 
 CDicomSeries::Image::Image()
-  : frame(0), seriesNumber(0), encapsulated(false), pixelLength(0), complete(true), pixelTag(0), rows(0), columns(0), samples(1),
+  : frame(0), seriesNumber(0), encapsulated(false), decodable(true), pixelLength(0), complete(true), pixelTag(0), rows(0), columns(0), samples(1),
     numberOfFrames(1),
     bitsAllocated(0), bitsStored(0), highBit(0), isSigned(false), hasPosition(false), hasOrientation(false),
     hasSpacing(false), thickness(0.0), location(0.0), slope(1.0), intercept(0.0), hasDuration(false),
@@ -602,11 +602,17 @@ bool CDicomSeries::describe(const CDicomInstance& instance, QList<Image>& images
   file.transferSyntax = instance.transferSyntax().name;
   file.encapsulated = (instance.pixelLength() < 0);
   file.pixelLength = instance.pixelLength();
-  // (the size of a deflated data set is known when it is read)
-  file.complete = file.encapsulated || instance.transferSyntax().deflated ||
-                  QFileInfo(instance.fileName()).size() >= instance.pixelOffset() + instance.pixelLength();
-
   file.pixelTag = instance.pixelTag();
+  // (compressed pixel data is Pixel Data, the frames of the floating point elements are not compressed)
+  file.decodable = file.encapsulated == false ||
+                   (instance.transferSyntax().decodable && file.pixelTag == DicomTag::PixelData);
+  // (the size of a deflated data set is known when it is read)
+  if(file.encapsulated)
+    file.complete = instance.hasAllFragments();
+  else
+    file.complete = instance.transferSyntax().deflated ||
+                    QFileInfo(instance.fileName()).size() >= instance.pixelOffset() + instance.pixelLength();
+
   file.rows = static_cast<int>(d.number(DicomTag::Rows, 0.0));
   file.columns = static_cast<int>(d.number(DicomTag::Columns, 0.0));
   file.samples = static_cast<int>(d.number(DicomTag::SamplesPerPixel, 1.0));
@@ -628,7 +634,16 @@ bool CDicomSeries::describe(const CDicomInstance& instance, QList<Image>& images
   const qint64 frameBytes = static_cast<qint64>(qMax(0, file.rows)) * qMax(0, file.columns) *
                             CMedIOVolume::bytesPerVoxel(storedType(file.pixelTag, file.bitsAllocated, file.isSigned));
   int count = all ? frames : 1;
-  if(count > 1 && (file.encapsulated || frameBytes <= 0 || file.pixelLength / frameBytes < count))
+  bool hasFrames = (frameBytes > 0);
+  if(file.encapsulated) {
+    // compressed frames: the fragments of every frame
+    hasFrames = hasFrames && file.decodable && file.complete;
+    if(file.decodable && file.complete && instance.hasFrames(frames, &file.pixelProblem) == false)
+      hasFrames = false;
+  } else if(hasFrames) {
+    hasFrames = (file.pixelLength / frameBytes >= count);
+  }
+  if(count > 1 && hasFrames == false)
     count = 1;
 
   QString problem;
@@ -1001,12 +1016,14 @@ bool CDicomSeries::check(QString& error) const
                                        image.highBit >= image.bitsAllocated || image.highBit + 1 < image.bitsStored))
       error = QString("%1 has invalid Bits Stored (%2) or High Bit (%3) for Bits Allocated %4")
               .arg(name).arg(image.bitsStored).arg(image.highBit).arg(image.bitsAllocated);
-    else if(image.encapsulated)
+    else if(image.decodable == false)
       error = QString("the pixel data of %1 is compressed (%2), which is not supported").arg(name, image.transferSyntax);
-    else if(image.pixelLength < pixelBytes)
+    else if(image.encapsulated == false && image.pixelLength < pixelBytes)
       error = QString("%1 has pixel data of %2 bytes instead of %3").arg(name).arg(image.pixelLength).arg(pixelBytes);
     else if(image.complete == false)
       error = QString("%1 ends within its pixel data").arg(name);
+    else if(image.pixelProblem.isEmpty() == false)
+      error = QString("%1 %2").arg(name, image.pixelProblem);
     else if(image.problem.isEmpty() == false)
       error = QString("%1 %2").arg(name, image.problem);
     else if(image.hasPosition == false || image.hasOrientation == false)
@@ -1537,7 +1554,10 @@ bool CDicomSeries::readVolume(int index, QByteArray& data, QString& error) const
       if(ok)
         current = image.fileName;
     }
-    if(ok && instance.transferSyntax().deflated && image.numberOfFrames > 1) {
+    if(ok && image.encapsulated) {
+      // a compressed frame
+      ok = instance.readFrame(image.frame, image.numberOfFrames, image.rows, image.columns, bytes, pixels);
+    } else if(ok && instance.transferSyntax().deflated && image.numberOfFrames > 1) {
       if(hasInflated == false)
         hasInflated = ok = instance.readPixelData(inflated, bytes);
       if(ok)

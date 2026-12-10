@@ -57,6 +57,8 @@ formats. A directory is a DICOM series if it holds at least one DICOM file.
 - The transfer syntaxes without compression: implicit VR little endian,
   explicit VR little endian, explicit VR big endian and deflated explicit VR
   little endian.
+- Compressed pixel data of the transfer syntaxes RLE Lossless and JPEG
+  Lossless (Process 14), see [Compressed pixel data](#compressed-pixel-data).
 - Bits Stored and High Bit: values that do not fill their Bits Allocated are
   taken from their bits, with their sign.
 - Multi-frame images whose frames are slices: images with functional groups
@@ -64,10 +66,10 @@ formats. A directory is a DICOM series if it holds at least one DICOM file.
   tomographic NM images and RT Dose, see
   [Multi-frame images](#multi-frame-images).
 
-Not read yet: compressed (encapsulated) pixel data, colour images, and
-multi-frame images whose frames have no positions (planar NM images,
-ultrasound, secondary captures). `openError()` says why a series cannot be
-read.
+Not read yet: pixel data compressed with other methods (the other JPEG
+processes, JPEG-LS, JPEG 2000, ...), colour images, and multi-frame images
+whose frames have no positions (planar NM images, ultrasound, secondary
+captures). `openError()` says why a series cannot be read.
 
 ### Multi-frame images
 
@@ -127,6 +129,41 @@ files once. Only the frames that are needed are read from a file.
   the Image Position (Patient), along the normal of the planes if the first
   offset is 0, otherwise as the z coordinates of axial planes. The values are
   scaled with Dose Grid Scaling.
+
+### Compressed pixel data
+
+Compressed pixel data is stored in fragments (encapsulated pixel data, PS3.5
+A.4). libmedio decodes the frames of these transfer syntaxes itself, without
+further libraries:
+
+| Transfer syntax | UID | |
+| --- | --- | --- |
+| RLE Lossless | `1.2.840.10008.1.2.5` | values of 8, 16 or 32 bits |
+| JPEG Lossless, Non-Hierarchical (Process 14) | `1.2.840.10008.1.2.4.57` | samples of 2 to 16 bits, all predictors (Selection Values 1 to 7), point transforms, restart intervals of whole lines |
+| JPEG Lossless, Non-Hierarchical, First-Order Prediction (Process 14, Selection Value 1) | `1.2.840.10008.1.2.4.70` | the same with the predictor 1 |
+
+Both methods are lossless: the values read are those of the images before
+they were compressed, and they are given like the values of images without
+compression (data type, Bits Stored and High Bit, scaling). A frame is decoded
+when its volume is read; a frame that cannot be decoded (a damaged file) makes
+reading the volume fail.
+
+The fragments of the frames of a multi-frame image are found with the Basic
+Offset Table of the pixel data or with the Extended Offset Table (7FE0,0001).
+Without these tables every frame has one fragment, as RLE Lossless requires
+it; the frames of JPEG images may have several fragments, and a frame ends
+with the fragment that ends its JPEG image (the marker EOI).
+
+Series of the other transfer syntaxes with compressed pixel data are not
+opened, and `openError()` names the transfer syntax: JPEG Baseline and
+Extended (lossy), JPEG-LS, JPEG 2000, High-Throughput JPEG 2000, JPEG XL, the
+video formats and Encapsulated Uncompressed Explicit VR Little Endian. They
+need codecs libmedio does not have; such series can be decompressed with other
+tools before they are read (e.g. `gdcmconv --raw` of GDCM, `dcmdjpeg` or
+`dcmdjpls` of DCMTK).
+
+Series are always [written](#writing-series) without compression, also those
+that were read from compressed images.
 
 ## Volumes
 
@@ -428,7 +465,12 @@ The series of `testsuite/data/dicom` are read and compared with the values
 pydicom reads from them (`testsuite/data/tools/make_expected.py`); synthetic
 series made with pydicom (`testsuite/dicom/data/generate_fixtures.py`) cover
 oblique and sheared volumes, the transfer syntaxes, data types and the order of
-slices and volumes. The section `DICOM` of the attributes is compared with the
+slices and volumes. The series with compressed pixel data are compared with
+the values pydicom decodes from them: RLE Lossless with its own decoder, the
+JPEG Lossless images (which the script encodes, as pydicom has no encoder for
+them) with the decoder of pylibjpeg-libjpeg. Frames made by hand and a JPEG
+image encoded with DCMTK cover the decoders themselves
+(`testsuite/dicom/testDicomDataSet.cpp`). The section `DICOM` of the attributes is compared with the
 elements as `testsuite/dicom/data/dicom_section.py` makes them with pydicom,
 for the synthetic series and for those of the test data.
 

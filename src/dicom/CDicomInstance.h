@@ -25,9 +25,13 @@
 #define CDICOMINSTANCE_H
 
 #include <QByteArray>
+#include <QList>
 #include <QString>
+#include <QVector>
 
 #include "CDicomDataSet.h"
+
+class QFile;
 
 //! DICOM tags of the file meta information (PS3.10)
 namespace DicomTag {
@@ -43,7 +47,7 @@ namespace DicomTag {
 //! a transfer syntax (PS3.5 10 and annex A)
 struct CDicomTransferSyntax
 {
-  CDicomTransferSyntax() : explicitVR(true), bigEndian(false), deflated(false), encapsulated(false) { }
+  CDicomTransferSyntax() : explicitVR(true), bigEndian(false), deflated(false), encapsulated(false), decodable(true) { }
 
   //! @brief the transfer syntax of a UID; unknown UIDs are taken as explicit VR little
   //!        endian with encapsulated (compressed) pixel data, as all transfer syntaxes
@@ -55,6 +59,8 @@ struct CDicomTransferSyntax
   static const char* const DeflatedExplicitVRLittleEndian;   //!< "1.2.840.10008.1.2.1.99"
   static const char* const ExplicitVRBigEndian;              //!< "1.2.840.10008.1.2.2"
   static const char* const RLELossless;                      //!< "1.2.840.10008.1.2.5"
+  static const char* const JPEGLossless;                     //!< "1.2.840.10008.1.2.4.57"
+  static const char* const JPEGLosslessSV1;                  //!< "1.2.840.10008.1.2.4.70"
 
   QByteArray uid;
   QString name;        //!< e.g. "JPEG 2000 Image Compression"; the UID for unknown transfer syntaxes
@@ -62,6 +68,7 @@ struct CDicomTransferSyntax
   bool bigEndian;
   bool deflated;       //!< the data set is compressed with zlib (deflate)
   bool encapsulated;   //!< the pixel data is stored in fragments (compressed)
+  bool decodable;      //!< the pixel data is not compressed, or its compression is decoded (CDicomCodec.h)
 };
 
 //! @class CDicomInstance
@@ -71,9 +78,17 @@ struct CDicomTransferSyntax
 //! Read are files with the preamble and the prefix "DICM" in the transfer syntaxes
 //! implicit VR little endian, explicit VR little and big endian and deflated explicit
 //! VR little endian, and the data sets of the transfer syntaxes with compressed pixel
-//! data (the pixel data itself is not decoded here). Files without preamble and file
-//! meta information that start with an element of the group 0008 (or 0002) in little
-//! endian byte order are read as data sets in implicit or explicit VR.
+//! data. Files without preamble and file meta information that start with an element
+//! of the group 0008 (or 0002) in little endian byte order are read as data sets in
+//! implicit or explicit VR.
+//!
+//! Compressed pixel data is encapsulated (PS3.5 A.4): an element of undefined length
+//! with the Basic Offset Table and the fragments of the frames as items. readFrame()
+//! gives the values of a frame of the transfer syntaxes that are decoded (CDicomCodec.h).
+//! The fragments of a frame are those from its offset in the Basic Offset Table or the
+//! Extended Offset Table (7FE0,0001) on; without these tables every frame has one
+//! fragment, a single frame has all fragments, and the frames of JPEG images end with
+//! the fragments that end with the marker EOI.
 class CDicomInstance
 {
   public:
@@ -96,8 +111,25 @@ class CDicomInstance
     //!        image follow each other in its pixel data
     //! @param length number of bytes to read, -1: up to the end of the pixel data
     //! @return false if the file has no pixel data, the pixel data is encapsulated
-    //!         (compressed) or cannot be read; error() gives the reason
+    //!         (compressed: see readFrame()) or cannot be read; error() gives the reason
     bool readPixelData(QByteArray& data, int bytesPerValue = 2, qint64 offset = 0, qint64 length = -1);
+
+    //! @brief true if the fragments of the encapsulated pixel data of the file read can
+    //!        be assigned to the frames of the image (see above)
+    //! @param frames Number of Frames of the image
+    //! @param error why they cannot
+    bool hasFrames(int frames, QString* error = NULL) const;
+
+    //! @brief a frame of the encapsulated pixel data of the file read, decoded: its
+    //!        values row by row as pixel data without compression holds them, in
+    //!        little endian byte order
+    //! @param frame number of the frame, from 0
+    //! @param frames Number of Frames of the image
+    //! @param rows, columns of the image
+    //! @param bytesPerValue Bits Allocated in bytes
+    //! @return false if the pixel data is not encapsulated, its compression is not
+    //!         decoded or the frame cannot be read or decoded; error() gives the reason
+    bool readFrame(int frame, int frames, int rows, int columns, int bytesPerValue, QByteArray& data);
 
     //! @brief write a DICOM file: the preamble, the prefix "DICM", the file meta
     //!        information and the data set in explicit VR little endian, with the
@@ -132,8 +164,18 @@ class CDicomInstance
     qint64 pixelLength() const;
     //! @brief offset of the pixel data in the file (deflated files: in the data set)
     qint64 pixelOffset() const;
+    //! @brief number of fragments of encapsulated pixel data (without the Basic Offset Table)
+    int fragments() const;
+    //! @brief true if the file holds the fragments of its encapsulated pixel data up to
+    //!        the delimiter that ends them
+    bool hasAllFragments() const;
 
   private:
+    // the fragments of encapsulated pixel data: fills m_fragments, m_basicOffsets, ...
+    void readFragments(QFile& file);
+    // the first fragment of every frame: m_frameStarts
+    bool assignFragments(int frames, QString& error) const;
+
     QString m_fileName;
     QString m_error;
     CDicomTransferSyntax m_syntax;
@@ -144,6 +186,16 @@ class CDicomInstance
     qint64 m_pixelLength;
     qint64 m_pixelOffset;
     qint64 m_dataSetOffset;   //!< offset of the data set in the file
+
+    struct Fragment {
+      qint64 offset;          // of its bytes in the file (its item starts 8 bytes in front of them)
+      qint64 length;
+    };
+    QList<Fragment> m_fragments;
+    QList<qint64> m_basicOffsets;         //!< the Basic Offset Table: of every frame the offset of its first fragment
+    qint64 m_firstFragment;               //!< offset of the item of the first fragment, which the offsets count from
+    bool m_hasAllFragments;
+    mutable QVector<int> m_frameStarts;   //!< the first fragment of the frames the fragments were assigned to
 };
 
 #endif // CDICOMINSTANCE_H

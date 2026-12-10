@@ -37,7 +37,8 @@ src/                       # the library
   interfile/               # Interfile (see docs/interfile.md)
   hdf5/                    # HDF5 (optional, CMake option MEDIO_WITH_HDF5; reading and writing the layout of docs/hdf5.md)
   dicom/                   # DICOM: image series (CDicomFile, see docs/dicom.md); private: data dictionary, data sets and
-                           # Part 10 files, the series reader (CDicomSeries) and writer (CDicomSeriesWriter, PET images);
+                           # Part 10 files, the decoders of compressed pixel data (CDicomCodec: RLE, JPEG lossless), the
+                           # series reader (CDicomSeries) and writer (CDicomSeriesWriter, PET images);
                            # also used by the DICOM extension of NIfTI
   philips/                 # Philips PET formats
   micropet/                # Siemens Concorde microPET
@@ -56,8 +57,8 @@ testsuite/                 # QtTest/CTest test suite
   hdf5/                    # identification, reading and writing of HDF5 files, with and without HDF5 support
                            # (data/: fixtures made with h5py, data/itk/: images of ITK, data/minc/: MINC 2 files);
                            # tools/: prototype and checker of the HDF5 layout (docs/hdf5.md), Python
-  dicom/                   # DICOM data sets and files: dictionary, transfer syntaxes, character sets; reading and
-                           # writing series
+  dicom/                   # DICOM data sets and files: dictionary, transfer syntaxes, character sets, compressed
+                           # pixel data; reading and writing series
                            # (data/: synthetic files and series made with pydicom; dicom_section.py: the elements of
                            # a series as JSON with pydicom, the reference of the section "DICOM" of the attributes)
 python/                    # Python bindings and their tests
@@ -141,7 +142,7 @@ Run the checks that match the files you touched:
 | `testsuite/nifti/data/` | regenerate with `generate_fixtures.py` into a temporary directory and compare byte by byte |
 | `testsuite/interfile/data/` | made with `make_sinogram_fixture.py` from the files of a sinogram, which are not in the repository: do not change the files; with the original files, regenerate into a temporary directory and compare byte by byte |
 | `testsuite/attributes/data/` | regenerate with `generate_dictionary.py` into a temporary directory and compare byte by byte |
-| `testsuite/dicom/data/` | regenerate with `generate_fixtures.py` (pydicom, numpy) into a temporary directory and compare byte by byte, also the series in `series/` (the bytes of the files `deflated.dcm`, also the one in `series/enhanced-mr-echoes/`, depend on the zlib library: there `expected.json` and `series.json` have to be identical and the tests have to pass with the regenerated files) |
+| `testsuite/dicom/data/` | regenerate with `generate_fixtures.py` (pydicom, numpy, pylibjpeg with pylibjpeg-libjpeg) into a temporary directory and compare byte by byte, also the series in `series/` (the bytes of the files `deflated.dcm`, also the one in `series/enhanced-mr-echoes/`, depend on the zlib library: there `expected.json` and `series.json` have to be identical and the tests have to pass with the regenerated files) |
 | `src/dicom/CDicomDictionaryData.h`, the version of pydicom of the CI | `python3 scripts/generate_dicom_dictionary.py --check` |
 | `testsuite/hdf5/data/` | regenerate with `generate_fixtures.py` (h5py; `itk/generate_fixtures.py`: h5py and SimpleITK; `minc/generate_fixtures.py`: the MINC tools, h5py and nibabel) into a temporary directory: `expected.json` has to be identical, and the tests have to pass with the regenerated files (`-DMEDIO_WITH_HDF5=ON`) |
 | `conda.recipe/`, `python/conda.recipe/`, `r/conda.recipe/`, `conda-packages.yml`, versions | `conda.recipe/build-local.sh <librtdebug checkout>` (rattler-build, `conda-forge-pinning`); the workflow `conda-packages.yml` builds and tests them in the pull request. `PKG_VERSION`, the recipes, `python/pyproject.toml` and `r/DESCRIPTION` have the same version |

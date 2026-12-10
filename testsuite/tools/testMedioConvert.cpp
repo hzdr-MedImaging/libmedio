@@ -989,6 +989,41 @@ void TestMedioConvert::dicomSeriesErrors()
   }
   QVERIFY(out.entryList(QDir::Files).isEmpty());
   QCOMPARE(content(copy.filePath(files.last())), content(QDir(series).filePath(files.last())));
+
+  // series with compressed pixel data (RLE Lossless, JPEG Lossless) are converted like the
+  // others; a frame that cannot be decoded leaves no output behind
+  const QString compressed = QString(MEDIO_DICOM_FIXTURE_DIR) + "/series";
+  result = run(tool("dicom2nifti"), QStringList() << compressed + "/rle" << out.filePath("rle.nii"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(compressed + "/rle", out.filePath("rle.nii"), CMedIOData::NIFTI), QString());
+  result = run(tool("dicom2ecat"), QStringList() << compressed + "/jpeg-lossless-frames/b.dcm" << out.filePath("jpeg.v"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(compressed + "/jpeg-lossless-frames", out.filePath("jpeg.v"), CMedIOData::ECAT), QString());
+  QVERIFY(QFile::remove(out.filePath("rle.nii")) && QFile::remove(out.filePath("jpeg.v")));
+
+  QVERIFY(QDir(m_tmp.path()).mkpath("dicom/damaged"));
+  const QDir damaged(m_tmp.filePath("dicom/damaged"));
+  foreach(const QString& name, QDir(compressed + "/jpeg-lossless").entryList(QDir::Files))
+    QVERIFY(QFile::copy(compressed + "/jpeg-lossless/" + name, damaged.filePath(name)));
+  QFile image(damaged.filePath("mr2.dcm"));
+  QVERIFY(image.open(QIODevice::ReadWrite));
+  QByteArray bytes = image.readAll();
+  const int scan = bytes.indexOf(QByteArray::fromHex("ffda0008"));
+  QVERIFY(scan > 0 && scan + 20 < bytes.size());
+  // (the scan of the JPEG image ends after a few bytes)
+  bytes.replace(scan + 14, 2, QByteArray::fromHex("ffd9"));
+  QVERIFY(image.seek(0) && image.write(bytes) == bytes.size());
+  image.close();
+  const char* const targets[] = { "a.nii", "a.v", "a.hv", "a.h5" };
+  for(unsigned i = 0; i < sizeof(targets) / sizeof(targets[0]); i++)
+  {
+    const Result failed = run(tool("medioConvert"), QStringList() << damaged.path() << out.filePath(targets[i]));
+    QVERIFY2(failed.exitCode == 1, targets[i]);
+    QVERIFY2(out.entryList(QDir::Files).isEmpty(), targets[i]);
+  }
+  QVERIFY(run(tool("medioConvert"), QStringList() << "-f" << "dicom" << compressed + "/rle" << out.filePath("series")).exitCode == 0);
+  QCOMPARE(QDir(out.filePath("series")).entryList(QDir::Files).size(), 3);
+  QVERIFY(QDir(out.filePath("series")).removeRecursively());
 }
 
 // DICOM series as target: every format into a series of PET images, with the program

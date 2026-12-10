@@ -232,6 +232,7 @@ class TestDicomWriter : public QObject
     void rewrittenSeries();
     void multiFrameSource_data();
     void multiFrameSource();
+    void compressedSource();
     void nativeInterface();
     void modalities();
     void directory();
@@ -959,6 +960,62 @@ void TestDicomWriter::rewrittenSeries()
 // A series read from a multi-frame image is written as PET images, one file per slice:
 // the frames of the source with their positions, scaling and times, without what
 // describes them in a multi-frame image.
+// A series with compressed pixel data (RLE Lossless) as source: the images written
+// hold the same values without compression, in explicit VR little endian.
+void TestDicomWriter::compressedSource()
+{
+  const QString source = fixture("series/rle");
+  const QString target = m_tmp.filePath("from-rle");
+
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(source));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  foreach(const QString& name, in->fileNames())
+  {
+    CDicomInstance instance;
+    QVERIFY(instance.read(name));
+    QCOMPARE(instance.transferSyntax().uid, QByteArray(CDicomTransferSyntax::RLELossless));
+  }
+
+  CMedIOVolume v;
+  QVERIFY(in->readVolume(v, 1));
+  {
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(target, CMedIOData::DICOM));
+    QVERIFY(out.isNull() == false);
+    CMedIOHeader* header = NULL;
+    QVERIFY(in->readMainHeader(header, CMedIOData::DICOM) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
+    QVERIFY(out->writeVolume(v, 1));
+    out->close();
+    QCOMPARE(out->errorStatus(), CMedIOData::MERR_Ok);
+  }
+
+  QScopedPointer<CMedIOData> written(CMedIODataFactory::create(target));
+  QVERIFY(written.isNull() == false && written->open(QIODevice::ReadOnly));
+  QCOMPARE(written->fileNames().size(), 3);
+  foreach(const QString& name, written->fileNames())
+  {
+    CDicomInstance instance;
+    QVERIFY(instance.read(name));
+    QCOMPARE(instance.transferSyntax().uid, QByteArray(CDicomTransferSyntax::ExplicitVRLittleEndian));
+    QCOMPARE(instance.pixelLength(), qint64(v.dimension(0) * v.dimension(1) * 2));
+    QCOMPARE(instance.fragments(), 0);
+  }
+
+  CMedIOVolume w;
+  QVERIFY(written->readVolume(w, 1));
+  QVERIFY(w.hasSameGeometry(v));
+  QCOMPARE(w.dataType(), v.dataType());
+  QCOMPARE(w.voxelCount(), v.voxelCount());
+  for(int k = 0; k < v.dimension(2); k++)
+    QCOMPARE(w.scaleFactor(k), v.scaleFactor(k));
+  for(qint64 i = 0; i < v.voxelCount(); i++)
+  {
+    QCOMPARE(w.storedValue(i), v.storedValue(i));
+    QCOMPARE(w.value(i), v.value(i));
+  }
+}
+
 void TestDicomWriter::multiFrameSource_data()
 {
   QTest::addColumn<QString>("name");

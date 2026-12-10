@@ -63,13 +63,15 @@ class CDicomFilePrivate;
 //!
 //! Read are grey scale images with 8, 16 or 32 bit integers or floating point values in
 //! the transfer syntaxes without compression (implicit VR little endian, explicit VR
-//! little and big endian, deflated explicit VR little endian), of any modality with
+//! little and big endian, deflated explicit VR little endian) and with pixel data
+//! compressed with RLE Lossless or JPEG Lossless (Process 14), of any modality with
 //! Image Position (Patient). The frames of multi-frame images are read like the images
 //! of files with one image, if they are slices: images with functional groups (Enhanced
 //! PET, MR and CT, legacy converted images), reconstructed tomographic NM images and RT
-//! Dose (see CDicomSeries and docs/dicom.md). Compressed pixel data and multi-frame
-//! images whose frames have no positions are not supported; openError() tells why a
-//! series cannot be opened.
+//! Dose (see CDicomSeries and docs/dicom.md). Pixel data compressed with other methods
+//! (the other JPEG processes, JPEG-LS, JPEG 2000, ...) and multi-frame images whose
+//! frames have no positions are not supported; openError() tells why a series cannot be
+//! opened.
 //!
 //! A new series is written like the files of the other formats: open() it with
 //! QIODevice::WriteOnly, write the main header and then the frames with writeMatrix(),

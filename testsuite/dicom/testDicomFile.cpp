@@ -132,6 +132,20 @@ QString copyOf(const QTemporaryDir& tmp, const QString& name, const QString& sou
   return target;
 }
 
+// replace the first occurrence of some bytes of a file; false if it has none
+bool patchFile(const QString& name, const QByteArray& before, const QByteArray& after)
+{
+  QFile file(name);
+  if(file.open(QIODevice::ReadWrite) == false)
+    return false;
+  QByteArray bytes = file.readAll();
+  const int at = bytes.indexOf(before);
+  if(at < 0)
+    return false;
+  bytes.replace(at, before.size(), after);
+  return file.seek(0) && file.write(bytes) == bytes.size() && file.resize(bytes.size());
+}
+
 } // namespace
 
 class TestDicomFile : public QObject
@@ -156,6 +170,7 @@ class TestDicomFile : public QObject
     void obliqueAxes();
     void twoSeries();
     void multiFrameImages();
+    void compressedPixelData();
     void fileNames();
     void notReadable_data();
     void notReadable();
@@ -177,7 +192,7 @@ void TestDicomFile::initTestCase()
   QString error;
   m_series = medioReadJson(fixture("series.json"), &error).value("directories").toObject();
   QVERIFY2(error.isEmpty(), qPrintable(error));
-  QVERIFY(m_series.size() >= 15);
+  QVERIFY(m_series.size() >= 20);
 }
 
 // files and directories that are DICOM, and those that are not
@@ -992,6 +1007,57 @@ void TestDicomFile::multiFrameImages()
   QVERIFY2(directory.openError().contains("holds 4 series"), qPrintable(directory.openError()));
 }
 
+// Compressed pixel data (RLE Lossless, JPEG Lossless): the volumes of these series are
+// those of series.json (series()). A frame that cannot be decoded is found when it is read.
+void TestDicomFile::compressedPixelData()
+{
+  const QString rle = fixture("series/rle");
+  CDicomFile file(QDir(rle).filePath("pet2.dcm"));
+  QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+  QCOMPARE(file.seriesFileNames().size(), 3);
+  CMedIOVolume volume;
+  QVERIFY(file.readVolume(volume, 1));
+  QCOMPARE(volume.dimension(0), 10);
+  QCOMPARE(volume.dimension(1), 6);
+  QCOMPARE(volume.dimension(2), 3);
+
+  // a multi-frame image, the slices in one compressed frame each
+  CDicomFile dose(fixture("series/rle-frames"));
+  QVERIFY2(dose.open(QIODevice::ReadOnly), qPrintable(dose.openError()));
+  QCOMPARE(dose.seriesFileNames().size(), 1);
+  QVERIFY(dose.readVolume(volume, 1));
+  QCOMPARE(volume.dimension(2), 3);
+
+  // an RLE frame with three segments instead of the two bytes of its values
+  QString copy = copyOf(m_tmp, "rle-damaged", rle);
+  QVERIFY(patchFile(QDir(copy).filePath("pet2.dcm"), QByteArray::fromHex("0200000040000000"), QByteArray::fromHex("0300000040000000")));
+  CDicomFile damaged(copy);
+  QVERIFY2(damaged.open(QIODevice::ReadOnly), qPrintable(damaged.openError()));
+  QVERIFY(damaged.readVolume(volume, 1) == false);
+  QByteArray* matrix = NULL;
+  CDicomFrameHeader* frameHeader = NULL;
+  QVERIFY(damaged.readMatrix(matrix, frameHeader, 1) == false && matrix == NULL && frameHeader == NULL);
+
+  // a JPEG image whose scan ends after a few bytes
+  const QString jpeg = fixture("series/jpeg-lossless");
+  CDicomFile images(jpeg);
+  QVERIFY2(images.open(QIODevice::ReadOnly), qPrintable(images.openError()));
+  QVERIFY(images.readVolume(volume, 1));
+  copy = copyOf(m_tmp, "jpeg-damaged", jpeg);
+  QFile image(QDir(copy).filePath("mr3.dcm"));
+  QVERIFY(image.open(QIODevice::ReadWrite));
+  QByteArray bytes = image.readAll();
+  const int scan = bytes.indexOf(QByteArray::fromHex("ffda0008"));
+  QVERIFY(scan > 0 && scan + 20 < bytes.size());
+  bytes.replace(scan + 14, 2, QByteArray::fromHex("ffd9"));
+  QVERIFY(image.seek(0) && image.write(bytes) == bytes.size());
+  image.close();
+  CDicomFile second(copy);
+  QVERIFY2(second.open(QIODevice::ReadOnly), qPrintable(second.openError()));
+  QVERIFY(second.readVolume(volume, 1) == false);
+  QVERIFY(second.readMatrix(matrix, frameHeader, 1) == false && matrix == NULL && frameHeader == NULL);
+}
+
 void TestDicomFile::fileNames()
 {
   const QString directory = fixture("series/two-series");
@@ -1035,10 +1101,34 @@ void TestDicomFile::notReadable_data()
   QFile::copy(fixture("series/single-slice/image.dcm"), QDir(twice).filePath("copy.dcm"));
   QTest::newRow("volume twice") << twice << "cannot be put in order";
 
-  // compressed pixel data
+  // compressed pixel data of a transfer syntax that is not decoded
   QString compressed = copyOf(m_tmp, "compressed", fixture("series/single-slice"), QStringList() << "image.dcm");
-  QFile::copy(fixture("rle.dcm"), QDir(compressed).filePath("rle.dcm"));
-  QTest::newRow("compressed") << compressed << "compressed";
+  QFile::copy(fixture("jpeg2000.dcm"), QDir(compressed).filePath("jpeg2000.dcm"));
+  QTest::newRow("compressed") << compressed
+                              << "the pixel data of jpeg2000.dcm is compressed (JPEG 2000 Image Compression (Lossless Only)), "
+                                 "which is not supported";
+
+  // compressed pixel data that ends within a fragment
+  compressed = copyOf(m_tmp, "fragment-truncated", fixture("series/rle"));
+  QFile fragment(QDir(compressed).filePath("pet2.dcm"));
+  if(fragment.open(QIODevice::ReadWrite))
+    fragment.resize(fragment.size() - 10);
+  fragment.close();
+  QTest::newRow("truncated fragment") << compressed << "pet2.dcm ends within its pixel data";
+
+  // fewer fragments than frames (the image has 3 frames in 3 fragments: Number of Frames 5)
+  compressed = copyOf(m_tmp, "fragments-missing", fixture("series/rle-frames"));
+  if(patchFile(QDir(compressed).filePath("dose.dcm"), QByteArray::fromHex("280008004953020033"), QByteArray::fromHex("280008004953020035")) == false)
+    compressed.clear();
+  QTest::newRow("fragments missing") << compressed << "dose.dcm has compressed pixel data of 3 fragments, too few for its 5 frames";
+
+  // two frames in four fragments without offset table: the end of the first JPEG image is
+  // not found (its marker EOI is replaced)
+  compressed = copyOf(m_tmp, "frames-not-found", fixture("series/jpeg-lossless-frames"), QStringList() << "a.dcm" << "b.dcm");
+  if(patchFile(QDir(compressed).filePath("c.dcm"), QByteArray::fromHex("ffd9"), QByteArray::fromHex("ffd8")) == false)
+    compressed.clear();
+  QTest::newRow("frames not found") << compressed
+                                    << "c.dcm has compressed pixel data of 4 fragments that cannot be assigned to its 2 frames";
 
   // images of different sizes in one series (the files of the data set tests)
   QString mixed = copyOf(m_tmp, "mixed", fixture("series/single-slice"), QStringList() << "image.dcm");

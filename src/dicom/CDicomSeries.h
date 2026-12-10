@@ -111,6 +111,10 @@ const char* const DicomSection = "DICOM";
 //! files of the series are those of the same directory with the same Series Instance
 //! UID. Sub directories are not searched.
 //!
+//! Compressed pixel data: the frames of images in the transfer syntaxes RLE Lossless and
+//! JPEG Lossless (Process 14) are decoded when their volume is read (CDicomCodec.h);
+//! series in the other transfer syntaxes with compressed pixel data are not read.
+//!
 //! Multi-frame images: every frame of a multi-frame image is an image of the series,
 //! like the image of a file with one image. Read are
 //! - images with functional groups (Enhanced PET, MR and CT, the legacy converted
@@ -271,9 +275,11 @@ class CDicomSeries
       QString description;
       int seriesNumber;
       QString transferSyntax;    // its name
-      bool encapsulated;
+      bool encapsulated;         // the pixel data is compressed
+      bool decodable;            // the compression is decoded
       qint64 pixelLength;        // bytes of the pixel data, -1 if it is encapsulated
       bool complete;             // the file holds all of its pixel data
+      QString pixelProblem;      // why the frames of compressed pixel data cannot be read, empty if they can
 
       quint32 pixelTag;
       int rows;

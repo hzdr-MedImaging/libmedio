@@ -41,6 +41,7 @@ namespace DicomTag {
   const quint32 CodingSchemeVersion = 0x00080103;      // (0008,0103) SH
   const quint32 CodeMeaning = 0x00080104;              // (0008,0104) LO
   const quint32 PixelRepresentation = 0x00280103;      // (0028,0103) US
+  const quint32 ExtendedOffsetTable = 0x7FE00001;      // (7FE0,0001) OV
   const quint32 FloatPixelData = 0x7FE00008;           // (7FE0,0008) OF
   const quint32 DoubleFloatPixelData = 0x7FE00009;     // (7FE0,0009) OD
   const quint32 PixelData = 0x7FE00010;                // (7FE0,0010) OB or OW
