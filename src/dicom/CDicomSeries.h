@@ -38,6 +38,9 @@ class CDicomInstance;
 
 //! DICOM tags of the images of a series
 namespace DicomTag {
+  const quint32 DirectoryRecordSequence = 0x00041220;            // (0004,1220) SQ
+  const quint32 RecordInUseFlag = 0x00041410;                    // (0004,1410) US
+  const quint32 ReferencedFileID = 0x00041500;                   // (0004,1500) CS
   const quint32 ImageType = 0x00080008;                          // (0008,0008) CS
   const quint32 SOPClassUID = 0x00080016;                        // (0008,0016) UI
   const quint32 SOPInstanceUID = 0x00080018;                     // (0008,0018) UI
@@ -111,6 +114,14 @@ const char* const DicomSection = "DICOM";
 //! files of the series are those of the same directory with the same Series Instance
 //! UID. Sub directories are not searched.
 //!
+//! Media: a series is also given by the DICOMDIR of a medium (PS3.10), or by the
+//! directory that holds a DICOMDIR and no images itself, and its Series Instance UID.
+//! Its files are then among those the records of the DICOMDIR refer to with their
+//! Referenced File ID, below the directory of the DICOMDIR (also if the case of the
+//! letters of their names differs); records that are not in use are left out. The
+//! series of a file is told by the file itself. A series is not read if a file the
+//! DICOMDIR refers to does not exist.
+//!
 //! Compressed pixel data: the frames of images in the transfer syntaxes RLE Lossless and
 //! JPEG Lossless (Process 14) are decoded when their volume is read (CDicomCodec.h);
 //! series in the other transfer syntaxes with compressed pixel data are not read.
@@ -160,6 +171,11 @@ const char* const DicomSection = "DICOM";
 //! image, which are the scale factor of the plane and the intercept of the volume. The
 //! volumes of a series whose images have different intercepts are given with their
 //! physical values (float32, or float64 for stored values of 32 bits).
+//! PET images of Philips with their values in counts (Units CNTS) are given in the unit
+//! of the factor of their private elements (creator "Philips PET Private Group"):
+//! (7053,xx09), Activity Concentration Scale Factor, to Bq/ml (Units BQML), or without
+//! it (7053,xx00), SUV Scale Factor, to the SUV of the body weight (Units GML). Slope
+//! and intercept are multiplied with the factor, the attribute Units is the new unit.
 //!
 //! Attributes: the main attributes (CMedIOHeaderDictionary) are those of the first slice
 //! of the first volume, the frame attributes those of the first slice of every volume.
@@ -303,6 +319,7 @@ class CDicomSeries
 
       double slope;
       double intercept;
+      QByteArray units;          // the unit a private scale factor gives the values (Units), empty without one
 
       // values that tell the volumes apart, in the order they are tried
       enum Key { PetIndex = 0, ReferenceTime, AcquisitionTime, TemporalPosition, Trigger, AcquisitionNumber,

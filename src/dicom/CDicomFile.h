@@ -51,6 +51,9 @@ class CDicomFilePrivate;
 //! in the same directory by their Series Instance UID (sub directories are not
 //! searched). A directory with several series cannot be opened as such: give a file of
 //! the series, or choose it with setSeriesInstanceUID(); seriesOf() lists the series.
+//! A medium is opened with its DICOMDIR, or with the directory that holds the DICOMDIR
+//! and no images itself: its series are those of the files the DICOMDIR refers to (see
+//! docs/dicom.md).
 //!
 //! The format independent interface of CMedIOData (frameNumbers(), readVolume(),
 //! readMatrix(), readAttributes()) and the methods of this class give the volumes of
@@ -94,7 +97,7 @@ class CDicomFilePrivate;
 class CDicomFile : public CMedIOData
 {
   public:
-    //! @param fileName the directory of the series or one of its files
+    //! @param fileName the directory of the series, one of its files, or the DICOMDIR of a medium
     CDicomFile(const QString& fileName = QString());
     virtual ~CDicomFile();
 
@@ -118,7 +121,8 @@ class CDicomFile : public CMedIOData
       int number;              //!< Series Number (0020,0011)
       int images;              //!< number of images: files with an image, the frames of multi-frame images
     };
-    //! @brief the series with images in a directory (for a file: its series)
+    //! @brief the series with images in a directory (for a file: its series; for the
+    //!        DICOMDIR of a medium: the series of the files it refers to)
     static QList<Series> seriesOf(const QString& fileName);
 
     //! @brief the series to open, for a directory with several series (to be set before

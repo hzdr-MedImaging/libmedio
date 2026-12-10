@@ -132,6 +132,60 @@ QString copyOf(const QTemporaryDir& tmp, const QString& name, const QString& sou
   return target;
 }
 
+// copy a directory with its directories into a new directory of the temporary directory,
+// the names in lower case letters if asked for
+QString copyTree(const QTemporaryDir& tmp, const QString& name, const QString& source, bool lowerCase = false)
+{
+  const QString target = tmp.filePath(name);
+  if(QDir().mkpath(target) == false)
+    return QString();
+  foreach(const QFileInfo& entry, QDir(source).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot)) {
+    const QString entryName = lowerCase ? entry.fileName().toLower() : entry.fileName();
+    if(entry.isDir()) {
+      if(copyTree(tmp, name + "/" + entryName, entry.filePath(), lowerCase).isEmpty())
+        return QString();
+    } else if(QFile::copy(entry.filePath(), QDir(target).filePath(entryName)) == false) {
+      return QString();
+    }
+  }
+  return target;
+}
+
+// replace all occurrences of some bytes of a file by as many other ones; false if it has none
+bool patchAll(const QString& name, const QByteArray& before, const QByteArray& after)
+{
+  QFile file(name);
+  if(before.size() != after.size() || file.open(QIODevice::ReadWrite) == false)
+    return false;
+  QByteArray bytes = file.readAll();
+  if(bytes.contains(before) == false)
+    return false;
+  bytes.replace(before, after);
+  return file.seek(0) && file.write(bytes) == bytes.size();
+}
+
+// the records of a DICOMDIR (explicit VR little endian) whose Referenced File ID holds a
+// text are not in use any more: their Record In-use Flag (0004,1410), which is in front
+// of the Referenced File ID of a record. The number of records changed
+int disableRecords(const QString& name, const QByteArray& text)
+{
+  const QByteArray inUse = QByteArray::fromHex("0400101455530200ffff");
+  QFile file(name);
+  if(file.open(QIODevice::ReadWrite) == false)
+    return 0;
+  QByteArray bytes = file.readAll();
+  int count = 0;
+  for(int at = bytes.indexOf(text); at >= 0; at = bytes.indexOf(text, at + text.size())) {
+    const int flag = bytes.lastIndexOf(inUse, at);
+    if(flag < 0)
+      return 0;
+    bytes[flag + 8] = '\0';
+    bytes[flag + 9] = '\0';
+    count++;
+  }
+  return (file.seek(0) && file.write(bytes) == bytes.size()) ? count : 0;
+}
+
 // replace the first occurrence of some bytes of a file; false if it has none
 bool patchFile(const QString& name, const QByteArray& before, const QByteArray& after)
 {
@@ -171,6 +225,8 @@ class TestDicomFile : public QObject
     void twoSeries();
     void multiFrameImages();
     void compressedPixelData();
+    void privateScaleFactors();
+    void mediaDirectory();
     void fileNames();
     void notReadable_data();
     void notReadable();
@@ -192,7 +248,7 @@ void TestDicomFile::initTestCase()
   QString error;
   m_series = medioReadJson(fixture("series.json"), &error).value("directories").toObject();
   QVERIFY2(error.isEmpty(), qPrintable(error));
-  QVERIFY(m_series.size() >= 20);
+  QVERIFY(m_series.size() >= 25);
 }
 
 // files and directories that are DICOM, and those that are not
@@ -449,9 +505,10 @@ void TestDicomFile::compareSeries(CMedIOData& file, const QJsonObject& expected,
         names << QDir(directory).filePath(name.toString());
     }
   }
+  // (the files of a medium are in directories of the one given)
   QStringList actualNames;
   foreach(const QString& name, dicom->seriesFileNames())
-    actualNames << QDir(directory).filePath(QFileInfo(name).fileName());
+    actualNames << QDir(directory).filePath(QDir(directory).relativeFilePath(name));
   QCOMPARE(actualNames, names);
 
   CDicomMainHeader* mainHeader = NULL;
@@ -939,6 +996,183 @@ void TestDicomFile::twoSeries()
   file.setSeriesInstanceUID(QString());
   QVERIFY(file.open(QIODevice::ReadOnly) == false);
   QVERIFY(file.openError().contains("2 series"));
+}
+
+// PET images of Philips with their values in counts: given in the unit of the private
+// factor (the values and the unit are compared with pydicom for the series pet-philips
+// and pet-philips-suv, see series())
+void TestDicomFile::privateScaleFactors()
+{
+  const QString source = fixture("series/pet-philips");
+  const QByteArray creator("Philips PET Private Group");
+
+  // the factors are those of the private creator: without it the values are counts,
+  // scaled with the Rescale Slope the images were made with (see generate_fixtures.py)
+  QString copy = copyOf(m_tmp, "philips-other-creator", source);
+  foreach(const QString& name, QDir(copy).entryList(QDir::Files))
+    QVERIFY(patchFile(QDir(copy).filePath(name), creator, QByteArray("Philips XYZ Private Group")));
+  CDicomFile counts(copy);
+  QVERIFY2(counts.open(QIODevice::ReadOnly), qPrintable(counts.openError()));
+  QJsonObject attributes;
+  QVERIFY(counts.readAttributes(attributes));
+  QCOMPARE(attributes.value("Units").toString(), QString("CNTS"));
+  CMedIOVolume volume;
+  QVERIFY(counts.readVolume(volume, 1));
+  for(int k=0; k < 3; k++)
+    QCOMPARE(volume.scaleFactor(k), 0.75 + 0.5 * k);
+
+  // images in another unit are not scaled
+  copy = copyOf(m_tmp, "philips-bqml", source);
+  foreach(const QString& name, QDir(copy).entryList(QDir::Files))
+    QVERIFY(patchFile(QDir(copy).filePath(name), QByteArray("CNTS"), QByteArray("BQML")));
+  CDicomFile activity(copy);
+  QVERIFY2(activity.open(QIODevice::ReadOnly), qPrintable(activity.openError()));
+  QVERIFY(activity.readAttributes(attributes));
+  QCOMPARE(attributes.value("Units").toString(), QString("BQML"));
+  QVERIFY(activity.readVolume(volume, 1));
+  for(int k=0; k < 3; k++)
+    QCOMPARE(volume.scaleFactor(k), 0.75 + 0.5 * k);
+
+  // a series with the factor in some of its images only has values in two units
+  copy = copyOf(m_tmp, "philips-mixed", source);
+  QVERIFY(patchFile(QDir(copy).filePath("pet2.dcm"), creator, QByteArray("Philips XYZ Private Group")));
+  CDicomFile mixed(copy);
+  QVERIFY(mixed.open(QIODevice::ReadOnly) == false);
+  QVERIFY2(mixed.openError().contains("differ in the private scale factors of their values (pet1.dcm and pet2.dcm)"),
+           qPrintable(mixed.openError()));
+}
+
+// A medium: the series of the files its DICOMDIR refers to, opened with the DICOMDIR or
+// with the directory that holds it (the volumes of the series are compared with pydicom,
+// which also wrote the DICOMDIR)
+void TestDicomFile::mediaDirectory()
+{
+  const QString directory = fixture("series/media");
+  const QString dicomdir = QDir(directory).filePath("DICOMDIR");
+  const QJsonArray expected = m_series.value("media").toArray();
+  QCOMPARE(expected.size(), 2);
+
+  foreach(const QString& path, QStringList() << dicomdir << directory) {
+    QCOMPARE(CMedIODataFactory::identify(path), CMedIOData::DICOM);
+    QVERIFY(CDicomFile::isOfType(path) && CDicomFile::hasDicomPrefix(path));
+
+    const QList<CDicomFile::Series> found = CDicomFile::seriesOf(path);
+    QCOMPARE(found.size(), 2);
+    for(int s=0; s < 2; s++) {
+      const QJsonObject e = expected.at(s).toObject();
+      QCOMPARE(found[s].instanceUID, e.value("series_instance_uid").toString());
+      QCOMPARE(found[s].modality, e.value("modality").toString());
+      QCOMPARE(found[s].description, e.value("description").toString());
+      QCOMPARE(found[s].images, e.value("images").toInt());
+    }
+
+    CDicomFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly) == false);
+    QVERIFY2(file.openError().contains("2 series") && file.openError().contains(found[0].instanceUID) &&
+             file.openError().contains(found[1].instanceUID), qPrintable(file.openError()));
+    for(int s=0; s < 2; s++) {
+      file.setSeriesInstanceUID(found[s].instanceUID);
+      QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+      compareSeries(file, expected.at(s).toObject(), directory);
+      if(QTest::currentTestFailed())
+        return;
+      file.close();
+    }
+    file.setSeriesInstanceUID("1.2.3");
+    QVERIFY(file.open(QIODevice::ReadOnly) == false);
+    QVERIFY2(file.openError().contains("holds no images of the series 1.2.3"), qPrintable(file.openError()));
+  }
+
+  // records that are not in use any more are left out: the only series that is left is
+  // opened without choosing it, whatever files the directories still hold
+  QString copy = copyTree(m_tmp, "media-one-series", directory);
+  QCOMPARE(disableRecords(QDir(copy).filePath("DICOMDIR"), QByteArray("SE000001")), 4);
+  foreach(const QString& path, QStringList() << QDir(copy).filePath("DICOMDIR") << copy) {
+    QCOMPARE(CDicomFile::seriesOf(path).size(), 1);
+    CDicomFile file(path);
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+    compareSeries(file, expected.at(0).toObject(), copy);
+    if(QTest::currentTestFailed())
+      return;
+  }
+
+  // a copy of the medium whose names are not in upper case letters any more
+  copy = copyTree(m_tmp, "media-lower-case", directory, true);
+  QVERIFY(QFileInfo(QDir(copy).filePath("pt000000/st000000/se000001/im000003")).isFile());
+  {
+    CDicomFile file(copy);
+    file.setSeriesInstanceUID(expected.at(1).toObject().value("series_instance_uid").toString());
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+    QCOMPARE(file.numFrames(), 2);
+    QCOMPARE(file.seriesFileNames().size(), 4);
+    foreach(const QString& name, file.seriesFileNames())
+      QVERIFY2(QFileInfo(name).isFile(), qPrintable(name));
+    CMedIOVolume volume;
+    QVERIFY(file.readVolume(volume, 2));
+    const QJsonArray values = expected.at(1).toObject().value("volumes").toArray().at(1).toObject().value("values").toArray();
+    QCOMPARE(static_cast<qint64>(values.size()), volume.voxelCount());
+    for(int i=0; i < values.size(); i++)
+      QCOMPARE(volume.value(i), values.at(i).toDouble());
+  }
+
+  // a file of the medium is missing: none of its series is read, as it can be an image
+  // of it; the series are still listed
+  copy = copyTree(m_tmp, "media-file-missing", directory);
+  QVERIFY(QFile::remove(QDir(copy).filePath("PT000000/ST000000/SE000001/IM000002")));
+  foreach(const QString& path, QStringList() << QDir(copy).filePath("DICOMDIR") << copy) {
+    CDicomFile file(path);
+    file.setSeriesInstanceUID(expected.at(0).toObject().value("series_instance_uid").toString());
+    QVERIFY(file.open(QIODevice::ReadOnly) == false);
+    QVERIFY2(file.openError().contains("DICOMDIR refers to 1 files that do not exist (PT000000/ST000000/SE000001/IM000002)"),
+             qPrintable(file.openError()));
+    const QList<CDicomFile::Series> found = CDicomFile::seriesOf(path);
+    QCOMPARE(found.size(), 2);
+    QCOMPARE(found[0].images, 4);
+    QCOMPARE(found[1].images, 3);
+  }
+  // (the directory of the other series is still read as such)
+  {
+    CDicomFile file(QDir(copy).filePath("PT000000/ST000000/SE000000"));
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+    QCOMPARE(file.numFrames(), 2);
+  }
+
+  // the name of a file must not lead out of the directory of the medium
+  copy = copyTree(m_tmp, "media-outside/medium", directory);
+  QVERIFY(copyTree(m_tmp, "media-outside/ST000000", QDir(directory).filePath("PT000000/ST000000")).isEmpty() == false);
+  QVERIFY(patchAll(QDir(copy).filePath("DICOMDIR"), QByteArray("PT000000\\ST000000\\SE000000"),
+                   QByteArray("..      \\ST000000\\SE000000")));
+  {
+    CDicomFile file(QDir(copy).filePath("DICOMDIR"));
+    QVERIFY(file.open(QIODevice::ReadOnly) == false);
+    QVERIFY2(file.openError().contains("refers to 4 files that do not exist (../ST000000/SE000000/IM000000, ...)"),
+             qPrintable(file.openError()));
+  }
+
+  // a directory with images is the one of their series, also if it holds a DICOMDIR
+  copy = copyOf(m_tmp, "media-with-images", fixture("series/single-slice"));
+  QVERIFY(QFile::copy(dicomdir, QDir(copy).filePath("DICOMDIR")));
+  {
+    CDicomFile file(copy);
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+    QCOMPARE(file.seriesInstanceUID(), m_series.value("single-slice").toArray().first().toObject()
+                                       .value("series_instance_uid").toString());
+    // (the DICOMDIR alone refers to files that are not there)
+    CDicomFile media(QDir(copy).filePath("DICOMDIR"));
+    QVERIFY(media.open(QIODevice::ReadOnly) == false);
+    QVERIFY2(media.openError().contains("refers to 8 files that do not exist"), qPrintable(media.openError()));
+  }
+
+  // a DICOMDIR without records of files holds no images (the records of the files of
+  // the two series and the one that is not in use already)
+  copy = copyTree(m_tmp, "media-empty", directory);
+  QCOMPARE(disableRecords(QDir(copy).filePath("DICOMDIR"), QByteArray("\\IM00000")), 9);
+  {
+    CDicomFile file(QDir(copy).filePath("DICOMDIR"));
+    QVERIFY(file.open(QIODevice::ReadOnly) == false);
+    QVERIFY2(file.openError().contains("holds no DICOM images"), qPrintable(file.openError()));
+    QVERIFY(CDicomFile::seriesOf(copy).isEmpty());
+  }
 }
 
 // the files of a series: those of the open series, the name given otherwise

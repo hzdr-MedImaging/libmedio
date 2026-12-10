@@ -30,10 +30,12 @@
 # conda package test); the directories can be set with MEDIO_TEST_DATA_DIR and
 # MEDIO_DICOM_FIXTURE_DIR.
 
+import gc
 import json
 import os
 import pathlib
 import shutil
+import warnings
 
 import numpy as np
 import pytest
@@ -58,6 +60,9 @@ MULTI_FRAME = ["enhanced-pet", "enhanced-mr", "enhanced-mr-echoes", "legacy-pet"
                "rt-dose-z"]
 # series with compressed pixel data: RLE Lossless and JPEG Lossless, images and multi-frame images
 COMPRESSED = ["rle", "rle-frames", "jpeg-lossless", "jpeg-lossless-frames", "jpeg-lossless-8bit"]
+# PET in counts with the private scale factors of Philips, a gated PET series and the phases
+# of an MR series
+SCALED_AND_GATED = ["pet-philips", "pet-philips-suv", "pet-gated", "mr-cine"]
 
 
 def series_json():
@@ -164,7 +169,7 @@ def test_load_dataset():
 # the synthetic series
 
 @needs_fixtures
-@pytest.mark.parametrize("name", SERIES + MULTI_FRAME + COMPRESSED)
+@pytest.mark.parametrize("name", SERIES + MULTI_FRAME + COMPRESSED + SCALED_AND_GATED)
 def test_read_series(name):
     (series,) = series_json()[name]
     directory = FIXTURE_DIR / "series" / name
@@ -238,6 +243,54 @@ def test_two_series_in_a_directory():
                 v = f.read_volume(1)
                 assert v.values() == pytest.approx(volume_values(series, series["volumes"][0]), rel=1e-6)
                 assert f.attributes()["SeriesInstanceUID"] == series["series_instance_uid"]
+
+
+@needs_fixtures
+def test_medium_with_dicomdir(tmp_path):
+    """A medium is opened with its DICOMDIR or with the directory that holds it: the series
+    of the files the DICOMDIR refers to."""
+    directory = FIXTURE_DIR / "series" / "media"
+    expected = series_json()["media"]
+    assert len(expected) == 2
+
+    for path in (directory, directory / "DICOMDIR"):
+        with pytest.raises(ValueError, match="holds 2 series"):
+            pmedio.open(path)
+    # a file of a series selects it
+    for series in expected:
+        with pmedio.open(directory / series["volumes"][0]["files"][0]) as f:
+            assert f.attributes()["SeriesInstanceUID"] == series["series_instance_uid"]
+            for k, volume in enumerate(series["volumes"]):
+                assert f.read_volume(k + 1).values() == pytest.approx(volume_values(series, volume), rel=1e-6)
+
+    # a medium with one series, as pydicom writes it of the images of a series
+    pydicom = pytest.importorskip("pydicom")
+    from pydicom.fileset import FileSet
+    (series,) = series_json()["rle"]
+    file_set = FileSet()
+    for path in sorted((FIXTURE_DIR / "series" / "rle").iterdir()):
+        image = pydicom.dcmread(path)
+        image.StudyID = "1"
+        file_set.add(image)
+    file_set.write(tmp_path / "medium")
+    with warnings.catch_warnings():
+        # (pydicom leaves the temporary directory of a file set to the garbage collector)
+        warnings.simplefilter("ignore", ResourceWarning)
+        del file_set
+        gc.collect()
+    assert sorted(p.name for p in (tmp_path / "medium").iterdir()) == ["DICOMDIR", "PT000000"]
+    for path in (tmp_path / "medium", tmp_path / "medium" / "DICOMDIR"):
+        with pmedio.open(path) as f:
+            assert f.attributes()["SeriesInstanceUID"] == series["series_instance_uid"]
+            v = f.read_volume(1)
+            assert np.asarray(v.affine) == pytest.approx(np.array(series["volumes"][0]["affine"]), abs=1e-9)
+            assert v.values() == pytest.approx(volume_values(series, series["volumes"][0]), rel=1e-6)
+        assert pmedio.load(path).data[..., 0] == pytest.approx(volume_values(series, series["volumes"][0]), rel=1e-6)
+
+    # a file the DICOMDIR refers to is missing
+    (tmp_path / "medium" / "PT000000" / "ST000000" / "SE000000" / "IM000001").unlink()
+    with pytest.raises(ValueError, match="refers to 1 files that do not exist"):
+        pmedio.open(tmp_path / "medium" / "DICOMDIR")
 
 
 @needs_fixtures
@@ -353,7 +406,7 @@ def test_other_elements_in_other_formats(tmp_path, extension):
 # series written into NIfTI files, read with nibabel
 
 @needs_fixtures
-@pytest.mark.parametrize("name", SERIES + MULTI_FRAME + COMPRESSED)
+@pytest.mark.parametrize("name", SERIES + MULTI_FRAME + COMPRESSED + SCALED_AND_GATED)
 def test_series_to_nifti(tmp_path, name):
     nib = pytest.importorskip("nibabel")
     (series,) = series_json()[name]

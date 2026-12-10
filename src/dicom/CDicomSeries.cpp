@@ -286,6 +286,120 @@ QByteArray unitsOfMapping(const CDicomDataSet& d)
   return QByteArray();
 }
 
+// the first number of a private element: element xx of the block that the private creator
+// reserves in the group. A number given as text (DS) has no value representation in
+// implicit VR little endian (UN) and is read from its bytes.
+bool privateNumber(const CDicomDataSet& d, quint32 group, const char* creator, quint32 element, double& number)
+{
+  for(quint32 block=0x10; block <= 0xFF; block++) {
+    const quint32 reservation = (group << 16) | block;
+    if(d.contains(reservation) == false || d.text(reservation) != QLatin1String(creator))
+      continue;
+
+    const CDicomDataSet::Element* e = d.find((group << 16) | (block << 8) | element);
+    if(e == NULL)
+      return false;
+    if(e->vr == "UN" || e->vr == "OB") {
+      QByteArray text = e->value;
+      while(text.endsWith('\0') || text.endsWith(' '))
+        text.chop(1);
+      bool ok = false;
+      number = text.split('\\').first().trimmed().toDouble(&ok);
+      return ok && std::isfinite(number);
+    }
+    QList<double> values;
+    if(d.numbers(e->tag, values) == false)
+      return false;
+    number = values.first();
+    return true;
+  }
+  return false;
+}
+
+// PET images of Philips with their values in counts (Units CNTS) give the factors to
+// other units with the private elements of the creator "Philips PET Private Group" in
+// the group 7053: (7053,xx09), Activity Concentration Scale Factor, to Bq/ml, and
+// (7053,xx00), SUV Scale Factor, to the SUV of the body weight (g/ml). The unit the
+// values get with the factor, as Units (0054,1001); empty if the image has none.
+QByteArray privateUnits(const CDicomDataSet& d, double& factor)
+{
+  static const char* const creator = "Philips PET Private Group";
+
+  if(d.text(DicomTag::Units) != "CNTS")
+    return QByteArray();
+  if(privateNumber(d, 0x7053, creator, 0x09, factor) && factor > 0.0)
+    return QByteArray("BQML");
+  if(privateNumber(d, 0x7053, creator, 0x00, factor) && factor > 0.0)
+    return QByteArray("GML");
+  factor = 1.0;
+  return QByteArray();
+}
+
+// DICOMDIR, the directory of a medium (PS3.10, PS3.3 annex F): a DICOM file with the
+// records of the patients, studies, series and files of the medium
+bool isMediaDirectory(const CDicomInstance& instance)
+{
+  const CDicomDataSet::Element* records = instance.dataSet().find(DicomTag::DirectoryRecordSequence);
+  return (records != NULL && records->vr == "SQ") ||
+         instance.metaInformation().text(DicomTag::MediaStorageSOPClassUID) == "1.2.840.10008.1.3.10";
+}
+
+// the entry of a directory with a name, whatever the case of its letters is: the names of
+// a medium are upper case letters, which a copy of it does not always keep
+QString entryOf(const QDir& directory, const QString& name)
+{
+  if(directory.exists(name))
+    return name;
+  foreach(const QString& entry, directory.entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)) {
+    if(entry.compare(name, Qt::CaseInsensitive) == 0)
+      return entry;
+  }
+  return QString();
+}
+
+// the files the records of a DICOMDIR refer to with their Referenced File ID, whose
+// values are the directories and the name of a file below the directory of the DICOMDIR.
+// Records that are not in use are left out. missing: the files that do not exist
+void mediaFiles(const CDicomInstance& instance, QList<QFileInfo>& files, QStringList& missing)
+{
+  const QDir root = QFileInfo(instance.fileName()).absoluteDir();
+  const CDicomDataSet::Element* records = instance.dataSet().find(DicomTag::DirectoryRecordSequence);
+  if(records == NULL)
+    return;
+
+  QSet<QString> known;
+  foreach(const CDicomDataSet& record, records->items) {
+    const QStringList components = record.texts(DicomTag::ReferencedFileID);
+    if(components.isEmpty() || (record.hasNumbers(DicomTag::RecordInUseFlag) && record.number(DicomTag::RecordInUseFlag) == 0.0))
+      continue;
+
+    // (a name must not lead out of the directory of the medium)
+    QDir directory = root;
+    QString path;
+    for(int i=0; i < components.size(); i++) {
+      const QString& component = components[i];
+      const bool valid = (component.isEmpty() == false && component != "." && component != ".." &&
+                          component.contains(QChar('/')) == false && component.contains(QChar(':')) == false);
+      const QString entry = valid ? entryOf(directory, component) : QString();
+      if(entry.isEmpty()) {
+        path.clear();
+        break;
+      }
+      path = directory.filePath(entry);
+      if(i + 1 < components.size())
+        directory = QDir(path);
+    }
+
+    const QFileInfo file(path);
+    if(path.isEmpty() || file.isFile() == false) {
+      missing << components.join("/");
+    } else if(known.contains(file.absoluteFilePath()) == false) {
+      known.insert(file.absoluteFilePath());
+      files << file;
+    }
+  }
+}
+
 struct LexicographicLess
 {
   bool operator()(const QVector<double>& a, const QVector<double>& b) const
@@ -542,6 +656,13 @@ void CDicomSeries::describeImage(const CDicomDataSet& d, Image& image)
   // the dose of RT Dose
   if(d.hasNumbers(DicomTag::RescaleSlope) == false && d.number(DicomTag::DoseGridScaling, 0.0) > 0.0)
     image.slope = d.number(DicomTag::DoseGridScaling);
+  // counts of Philips in the unit of their private factor
+  double factor = 1.0;
+  image.units = privateUnits(d, factor);
+  if(image.units.isEmpty() == false) {
+    image.slope *= factor;
+    image.intercept *= factor;
+  }
 
   // the values that tell the volumes of a series apart
   const double index = d.number(DicomTag::ImageIndex, 0.0);
@@ -843,8 +964,9 @@ void CDicomSeries::append(QList<Image>& found, CDicomDataSet* common, QList<Imag
   }
 }
 
-// the images of a series: of the files of a directory, or of the directory of a file. With
-// series: all series found, without choosing one
+// the images of a series: of the files of a directory, of the directory of a file, or of the
+// files a DICOMDIR refers to (the DICOMDIR given, or the one of a directory that holds no
+// images itself). With series: all series found, without choosing one
 bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QList<Image>& images, QList<Info>* series,
                            CDicomDataSet* common, QString& error)
 {
@@ -857,6 +979,10 @@ bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QLis
   const QFileInfo info(path);
   QDir directory;
   bool single = false;   // only the file given
+  bool all = false;      // the images of every series are looked at, not only those of the series of the file given
+  QString media;         // the DICOMDIR whose files are looked at
+  QFileInfoList candidates;
+  QStringList missing;
   QMap<QString, CDicomDataSet> commons;   // of every series
   QMap<QString, QList<Image> > found;
   QList<Image> described;
@@ -864,25 +990,35 @@ bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QLis
 
   if(info.isDir()) {
     directory = QDir(path);
+    all = true;
+    candidates = directory.entryInfoList(QDir::Files, QDir::Name);
   } else if(info.isFile()) {
     CDicomInstance instance;
     if(instance.read(path) == false) {
       error = QString("%1: %2").arg(path, instance.error());
       return false;
     }
-    if(describe(instance, described, dataSets, series == NULL) == false) {
-      error = QString("%1 holds no image").arg(path);
-      return false;
+    if(isMediaDirectory(instance)) {
+      all = true;
+      media = path;
+      mediaFiles(instance, candidates, missing);
+    } else {
+      if(describe(instance, described, dataSets, series == NULL) == false) {
+        error = QString("%1 holds no image").arg(path);
+        return false;
+      }
+      if(seriesInstanceUID.isEmpty() == false && seriesInstanceUID != described.first().seriesInstanceUID) {
+        error = QString("%1 does not belong to the series %2").arg(path, seriesInstanceUID);
+        return false;
+      }
+      seriesInstanceUID = described.first().seriesInstanceUID;
+      // (a file without Series Instance UID is a series of its own)
+      single = seriesInstanceUID.isEmpty();
+      if(single)
+        append(found[QString()], &commons[QString()], described, dataSets);
+      else
+        candidates = info.dir().entryInfoList(QDir::Files, QDir::Name);
     }
-    if(seriesInstanceUID.isEmpty() == false && seriesInstanceUID != described.first().seriesInstanceUID) {
-      error = QString("%1 does not belong to the series %2").arg(path, seriesInstanceUID);
-      return false;
-    }
-    seriesInstanceUID = described.first().seriesInstanceUID;
-    // (a file without Series Instance UID is a series of its own)
-    single = seriesInstanceUID.isEmpty();
-    if(single)
-      append(found[QString()], &commons[QString()], described, dataSets);
     directory = info.dir();
   } else {
     error = QString("%1: no such file or directory").arg(path);
@@ -890,8 +1026,27 @@ bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QLis
   }
 
   QStringList unreadable;
-  if(single == false) {
-    foreach(const QFileInfo& file, directory.entryInfoList(QDir::Files, QDir::Name)) {
+  for(int pass=0; pass < 2; pass++) {
+    if(pass == 1) {
+      // a directory without images: those of its DICOMDIR
+      const QFileInfoList names = directory.entryInfoList(QStringList() << "DICOMDIR", QDir::Files, QDir::Name);
+      CDicomInstance instance;
+      if(found.isEmpty() == false || info.isDir() == false || names.isEmpty() ||
+         instance.read(names.first().filePath()) == false || isMediaDirectory(instance) == false)
+        break;
+      media = names.first().filePath();
+      candidates.clear();
+      mediaFiles(instance, candidates, missing);
+    }
+
+    // a series must not be read without files of the medium, which can be images of it
+    if(missing.isEmpty() == false && series == NULL) {
+      error = QString("%1 refers to %2 files that do not exist (%3%4)").arg(media).arg(missing.size())
+              .arg(missing.first(), missing.size() > 1 ? ", ..." : "");
+      return false;
+    }
+
+    foreach(const QFileInfo& file, candidates) {
       bool prefix = false;
       if(CDicomInstance::isDicomFile(file.filePath(), &prefix) == false)
         continue;
@@ -907,16 +1062,19 @@ bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QLis
         continue;
       }
       if(describe(instance, described, dataSets, series == NULL) &&
-         (info.isDir() || described.first().seriesInstanceUID == seriesInstanceUID)) {
+         (all || described.first().seriesInstanceUID == seriesInstanceUID)) {
         const QString uid = described.first().seriesInstanceUID;
         const bool wanted = (common != NULL && (seriesInstanceUID.isEmpty() || uid == seriesInstanceUID));
         append(found[uid], wanted ? &commons[uid] : NULL, described, dataSets);
       }
     }
   }
+  if(missing.isEmpty() == false)
+    W("%s refers to %d files that do not exist (%s, ...)", media.toLocal8Bit().constData(), missing.size(),
+      missing.first().toLocal8Bit().constData());
   if(unreadable.isEmpty() == false)
     W("%d DICOM files of %s cannot be read and are left out (%s, ...)", unreadable.size(),
-      directory.path().toLocal8Bit().constData(), unreadable.first().toLocal8Bit().constData());
+      (media.isEmpty() ? directory.path() : media).toLocal8Bit().constData(), unreadable.first().toLocal8Bit().constData());
 
   if(found.isEmpty()) {
     error = QString("%1 holds no DICOM images").arg(path);
@@ -1035,6 +1193,9 @@ bool CDicomSeries::check(QString& error) const
             image.highBit != first.highBit || image.isSigned != first.isSigned)
       error = QString("the images of the series differ in their matrix size or number format (%1 and %2)")
               .arg(baseName(first.fileName), name);
+    else if(image.units != first.units)
+      error = QString("the images of the series differ in the private scale factors of their values (%1 and %2)")
+              .arg(nameOf(first), nameOf(image));
     else if(std::fabs(image.spacing[0] - first.spacing[0]) > 1e-6 * first.spacing[0] ||
             std::fabs(image.spacing[1] - first.spacing[1]) > 1e-6 * first.spacing[1])
       error = QString("the images of the series differ in their Pixel Spacing (%1 and %2)").arg(nameOf(first), nameOf(image));
@@ -1391,6 +1552,10 @@ bool CDicomSeries::setAttributes(QString& error)
       if(units.isEmpty() == false)
         d.insert(CDicomDataSet::Element(DicomTag::Units, "CS", units));
     }
+
+    // the unit of values scaled with a private factor
+    if(image.units.isEmpty() == false)
+      d.insert(CDicomDataSet::Element(DicomTag::Units, "CS", image.units));
 
     // the start of the administration given as time: on the day of the series, whose
     // time it refers to (PS3.3 C.8.9.2), or on the day before if it is later than the series

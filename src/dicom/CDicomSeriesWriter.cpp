@@ -57,6 +57,8 @@ namespace Tag {
   const quint32 PatientID = 0x00100020;                               // LO
   const quint32 PatientBirthDate = 0x00100030;                        // DA
   const quint32 PatientSex = 0x00100040;                              // CS
+  const quint32 FrameTime = 0x00181063;                               // DS
+  const quint32 BeatRejectionFlag = 0x00181080;                       // CS
   const quint32 CollimatorType = 0x00181181;                          // CS
   const quint32 StudyInstanceUID = 0x0020000D;                        // UI
   const quint32 StudyID = 0x00200010;                                 // SH
@@ -66,6 +68,8 @@ namespace Tag {
   const quint32 CorrectedImage = 0x00280051;                          // CS
   const quint32 PixelPaddingValue = 0x00280120;                       // US or SS
   const quint32 PixelPaddingRangeLimit = 0x00280121;                  // US or SS
+  const quint32 NumberOfRRIntervals = 0x00540061;                     // US
+  const quint32 NumberOfTimeSlots = 0x00540071;                       // US
   const quint32 NumberOfTimeSlices = 0x00540101;                      // US
   const quint32 RadionuclideCodeSequence = 0x00540300;                // SQ
   const quint32 PatientOrientationCodeSequence = 0x00540410;          // SQ
@@ -571,11 +575,12 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
     d.insert(radiopharmaceutical);
   }
 
-  // the kind of the series
+  // the kind of the series: several frames are the time slices of a dynamic series, or,
+  // if the source is a gated series, the time slots of its R-R intervals
   QStringList type = d.texts(Tag::SeriesType);
   while(type.size() < 2)
     type << QString();
-  if(numFrames > 1)
+  if(numFrames > 1 && type[0] != "GATED")
     type[0] = "DYNAMIC";
   else if(type[0] != "STATIC" && type[0] != "DYNAMIC" && type[0] != "GATED" && type[0] != "WHOLE BODY")
     type[0] = "STATIC";
@@ -584,6 +589,20 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
   d.insert(CDicomDataSet::Element(Tag::SeriesType, "CS", (type[0] + "\\" + type[1]).toLatin1()));
   if(type[0] == "DYNAMIC")
     d.setUnsigned(Tag::NumberOfTimeSlices, static_cast<quint16>(numFrames));
+  if(type[0] == "GATED") {
+    // the numbers of the source, if its frames are all of them; otherwise the frames are
+    // the time slots of one R-R interval
+    double intervals = d.number(Tag::NumberOfRRIntervals, 0.0);
+    double timeSlots = d.number(Tag::NumberOfTimeSlots, 0.0);
+    if(intervals < 1.0 || timeSlots < 1.0 || intervals != std::floor(intervals) || timeSlots != std::floor(timeSlots) ||
+       intervals * timeSlots != numFrames) {
+      intervals = 1.0;
+      timeSlots = numFrames;
+    }
+    d.setUnsigned(Tag::NumberOfRRIntervals, static_cast<quint16>(intervals));
+    d.setUnsigned(Tag::NumberOfTimeSlots, static_cast<quint16>(timeSlots));
+    require(d, Tag::BeatRejectionFlag, "CS");
+  }
   if(type[1] == "REPROJECTION")
     require(d, Tag::ReprojectionMethod, "CS");
 
@@ -677,6 +696,12 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
     d.insert(e);
   d.setAttributes(attributes, CMedIOHeaderDictionary::FrameHeader);
   const bool nonAscii = d.hasNonAscii() || own.hasNonAscii();
+
+  // the images of a gated series tell their time slot with these elements, which only
+  // the source can give
+  if(m_series.texts(Tag::SeriesType).value(0) == "GATED" &&
+     (d.hasNumbers(DicomTag::TriggerTime) == false || d.hasNumbers(Tag::FrameTime) == false))
+    W("frame %d of the gated series has no Trigger Time or no Frame Time: its images are written without", frame);
 
   // the times of a frame of a multi-frame image, which the images of a PET series give
   // with other elements: the start of its acquisition is their Acquisition Date and Time

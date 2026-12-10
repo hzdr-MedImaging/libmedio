@@ -147,6 +147,11 @@ compressed with RLE Lossless or JPEG Lossless is read like pixel data without
 compression. The frames of multi-frame images (Enhanced PET,
 MR and CT, tomographic NM images, RT Dose) are slices like the images of
 single files.
+A medium is opened with its `DICOMDIR` or with the directory that holds it
+(`pmedio.open("/media/cdrom/DICOMDIR")`), if it has one series; a series of a
+medium with several series with one of its files. PET images of Philips in
+counts are read in Bq/ml (or as SUV) with their private scale factors, the
+time slots of a gated series are the frames of the file.
 
 A series is written with `format=pmedio.Format.DICOM` (or `format="dicom"`)
 into the directory of the given name, which tells no format by itself:

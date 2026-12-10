@@ -38,7 +38,8 @@ src/                       # the library
   hdf5/                    # HDF5 (optional, CMake option MEDIO_WITH_HDF5; reading and writing the layout of docs/hdf5.md)
   dicom/                   # DICOM: image series (CDicomFile, see docs/dicom.md); private: data dictionary, data sets and
                            # Part 10 files, the decoders of compressed pixel data (CDicomCodec: RLE, JPEG lossless), the
-                           # series reader (CDicomSeries) and writer (CDicomSeriesWriter, PET images);
+                           # series reader (CDicomSeries, also of the files of a DICOMDIR) and writer
+                           # (CDicomSeriesWriter, PET images);
                            # also used by the DICOM extension of NIfTI
   philips/                 # Philips PET formats
   micropet/                # Siemens Concorde microPET

@@ -75,8 +75,9 @@ def read_series(directory):
     return images
 
 
-def assert_series(images, frames):
-    """What every image of a series of PET images has."""
+def assert_series(images, frames, gated=False):
+    """What every image of a series of PET images has. gated: the frames are the time slots
+    of a gated series."""
     slices = len(images) // frames
     assert len(images) == slices * frames
     first = images[0]
@@ -90,10 +91,18 @@ def assert_series(images, frames):
         assert d.StudyInstanceUID == first.StudyInstanceUID
         assert d.FrameOfReferenceUID == first.FrameOfReferenceUID
         assert int(d.NumberOfSlices) == slices
-        assert d.SeriesType[0] == ("DYNAMIC" if frames > 1 else "STATIC") or (frames == 1 and d.SeriesType[0] in ("WHOLE BODY", "GATED"))
+        if gated:
+            assert d.SeriesType[0] == "GATED"
+        else:
+            assert d.SeriesType[0] == ("DYNAMIC" if frames > 1 else "STATIC") or (frames == 1 and d.SeriesType[0] in ("WHOLE BODY", "GATED"))
         assert d.SeriesType[1] == "IMAGE"
         if d.SeriesType[0] == "DYNAMIC":
             assert int(d.NumberOfTimeSlices) == frames
+        else:
+            assert "NumberOfTimeSlices" not in d
+        if d.SeriesType[0] == "GATED":
+            assert int(d.NumberOfTimeSlots) * int(d.NumberOfRRIntervals) == frames
+            assert "BeatRejectionFlag" in d
         assert (d.SamplesPerPixel, d.PhotometricInterpretation) == (1, "MONOCHROME2")
         assert (d.BitsAllocated, d.BitsStored, d.HighBit, d.PixelRepresentation) == (16, 16, 15, 1)
         assert float(d.RescaleIntercept) == 0.0 and float(d.RescaleSlope) > 0.0
@@ -600,6 +609,63 @@ def test_compressed_series_as_series(tmp_path):
         assert float(d.RescaleSlope) == pytest.approx(float(original.RescaleSlope), rel=1e-9)
         assert d.Units == "BQML"
         assert d.SeriesInstanceUID != original.SeriesInstanceUID
+
+
+@needs_fixtures
+def test_gated_series_as_series(tmp_path):
+    """A gated PET series is written as a gated series: pydicom reads the images of the time
+    slots of the source, with their Trigger Time, from the new series."""
+    source = FIXTURE_DIR / "series" / "pet-gated"
+    originals = {(float(d.TriggerTime), float(d.ImagePositionPatient[2])): d
+                 for d in (pydicom.dcmread(p) for p in source.iterdir())}
+    assert len(originals) == 9
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        assert f.frame_numbers() == [1, 2, 3]
+        for n in f.frame_numbers():
+            out.write_volume(f.read_volume(n), n)
+
+    images = read_series(tmp_path / "series")
+    assert_series(images, 3, gated=True)
+    assert len(images) == 9
+    for n, d in enumerate(images):
+        # (the images of a time slot follow each other)
+        assert float(d.TriggerTime) == 250.5 * (n // 3)
+        original = originals[(float(d.TriggerTime), float(d.ImagePositionPatient[2]))]
+        assert (int(d.NumberOfTimeSlots), int(d.NumberOfRRIntervals)) == (3, 1)
+        assert float(d.FrameTime) == float(original.FrameTime)
+        for keyword in ("BeatRejectionFlag", "LowRRValue", "HighRRValue", "IntervalsAcquired", "IntervalsRejected",
+                        "FrameReferenceTime", "ActualFrameDuration", "Units"):
+            assert d[keyword].value == original[keyword].value, keyword
+        assert [float(x) for x in d.ImagePositionPatient] == [float(x) for x in original.ImagePositionPatient]
+        assert np.array_equal(d.pixel_array, original.pixel_array)
+        assert float(d.RescaleSlope) == pytest.approx(float(original.RescaleSlope), rel=1e-9)
+
+    # read again: the time slots, all of them acquired during the same time
+    with pmedio.open(tmp_path / "series") as f:
+        assert f.frame_numbers() == [1, 2, 3]
+        assert f.attributes()["SeriesType"] == ["GATED", "IMAGE"]
+        assert [(f.read_volume(n).frame_start, f.read_volume(n).frame_duration) for n in (1, 2, 3)] == [(0.0, 300.0)] * 3
+
+
+@needs_fixtures
+def test_scaled_counts_as_series(tmp_path):
+    """PET images of Philips in counts are written with the values they are read with: in
+    Bq/ml, the Rescale Slope of the source times its private factor (pydicom)."""
+    source = FIXTURE_DIR / "series" / "pet-philips"
+    originals = {float(d.ImagePositionPatient[2]): d for d in (pydicom.dcmread(p) for p in source.iterdir())}
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        out.write_volume(f.read_volume(1), 1)
+
+    images = read_series(tmp_path / "series")
+    assert_series(images, 1)
+    assert len(images) == 3
+    for d in images:
+        original = originals[float(d.ImagePositionPatient[2])]
+        assert original.Units == "CNTS" and d.Units == "BQML"
+        factor = float(original[0x70531009].value)
+        assert factor == 1234.5
+        assert np.array_equal(d.pixel_array, original.pixel_array)
+        assert float(d.RescaleSlope) == pytest.approx(float(original.RescaleSlope) * factor, rel=1e-9)
 
 
 @needs_fixtures

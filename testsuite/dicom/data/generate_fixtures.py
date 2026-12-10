@@ -108,6 +108,19 @@ Compressed pixel data (encapsulated: the frames in fragments):
   series/jpeg-lossless-8bit/
                           one image of unsigned 8 bit values in JPEG Lossless
 
+Values in other units, gated series and a medium:
+  series/pet-philips/     PET with its values in counts (Units CNTS) and the private elements
+                          of Philips with the factors to Bq/ml and to the SUV
+  series/pet-philips-suv/ the same in implicit VR little endian, where the private elements
+                          have no value representation, with the factor to the SUV only
+  series/pet-gated/       PET, a gated series (Series Type GATED): three time slots of three
+                          slices with their Trigger Time; the files are not in this order
+  series/mr-cine/         MR, three phases of two slices that only their Trigger Time tells
+                          apart
+  series/media/           a medium: the file set pydicom writes of a PET and an MR series,
+                          with its DICOMDIR. The record of a third series is not in use, its
+                          file is not there.
+
 Multi-frame images that are no volumes:
   series/no-volumes/      multi-frame images of four series that cannot be read as volumes
                           (not in series.json): planar NM images (nm-planar.dcm), an Enhanced
@@ -128,6 +141,7 @@ import pydicom
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dicom_section  # noqa: E402
 from pydicom.dataset import Dataset, FileMetaDataset
+from pydicom.fileset import FileSet
 from pydicom.sequence import Sequence
 from pydicom.uid import (DeflatedExplicitVRLittleEndian, ExplicitVRBigEndian, ExplicitVRLittleEndian,
                          ImplicitVRLittleEndian, JPEG2000Lossless, JPEGLossless, JPEGLosslessSV1, RLELossless)
@@ -569,6 +583,8 @@ def make_series(out):
 
     make_multiframe_series(out, made)
     make_compressed_series(out, made)
+    make_scaled_and_gated_series(out, made)
+    make_media(out, made)
     return made
 
 
@@ -1117,6 +1133,177 @@ def make_compressed_series(out, made):
     made['jpeg-lossless-8bit'] = dict(nothing, slice_thickness_mm=5.0)
 
 
+# ---------------------------------------------------------------------------------------
+# private scale factors, gated series, a medium with a DICOMDIR
+
+PHILIPS_CREATOR = 'Philips PET Private Group'
+
+
+def private_factor(ds):
+    """The factor of the private elements of Philips for PET images with their values in
+    counts: (7053,xx09) to Bq/ml if the image has it, otherwise (7053,xx00) to the SUV, as
+    the QIBA describes the calculation of the SUV. 1 for other images."""
+    if ds.get('Units') != 'CNTS':
+        return 1.0
+    try:
+        block = ds.private_block(0x7053, PHILIPS_CREATOR)
+    except KeyError:
+        return 1.0
+    for element in (0x09, 0x00):
+        if element in block:
+            value = block[element].value
+            if isinstance(value, bytes):        # no value representation in implicit VR
+                value = value.decode('ascii').strip('\0 ')
+            if float(value) > 0:
+                return float(value)
+    return 1.0
+
+
+def pet_image(series, number, position, pixels, slope, description):
+    """A PET image with axial slices: the elements the images of these series share."""
+    ds = series_image(series, number, '1.2.840.10008.5.1.4.1.1.128', 'PT', position, (1, 0, 0, 0, 1, 0),
+                      (2.0, 2.0), pixels, description=description)
+    ds.SliceThickness = '3'
+    ds.RescaleIntercept = '0'
+    ds.RescaleSlope = ds_number(slope)
+    ds.DecayCorrection = 'START'
+    item = Dataset()
+    item.RadionuclideHalfLife = '6586.2'
+    ds.RadiopharmaceuticalInformationSequence = Sequence([item])
+    return ds
+
+
+def gated_pet_images(series, slots, slices, description):
+    """A gated PET series: the images of the time slots of one R-R interval. All of them
+    were acquired during the same time."""
+    images = []
+    for slot in range(slots):
+        for k in range(slices):
+            index = slot * slices + k + 1
+            pixels = series_values(500 + 10 * series + index, 0, 30000).astype('<i2')
+            ds = pet_image(series, index, (-8.0, -6.0, 50.0 + 3.0 * k), pixels, 0.5 + 0.125 * index, description)
+            ds.Units = 'BQML'
+            ds.SeriesType = ['GATED', 'IMAGE']
+            ds.NumberOfSlices = slices
+            ds.NumberOfRRIntervals = 1
+            ds.NumberOfTimeSlots = slots
+            ds.ImageIndex = index
+            ds.FrameReferenceTime = '150000'
+            ds.ActualFrameDuration = '300000'
+            ds.TriggerTime = ds_number(250.5 * slot)
+            ds.FrameTime = '250.5'
+            ds.BeatRejectionFlag = 'Y'
+            ds.LowRRValue = '700'
+            ds.HighRRValue = '1100'
+            ds.IntervalsAcquired = str(400 - slot)
+            ds.IntervalsRejected = str(10 + slot)
+            images.append(ds)
+    return images
+
+
+def cine_images(series, phases, slices, description):
+    """MR images of the phases of the heart cycle: only the Trigger Time tells them apart."""
+    images = []
+    for phase in range(phases):
+        for k in range(slices):
+            number = phase * slices + k + 1
+            pixels = series_values(600 + 10 * series + number, 0, 4095).astype('<u2')
+            ds = series_image(series, number, '1.2.840.10008.5.1.4.1.1.4', 'MR', (-8.0, -6.0, 5.0 * k),
+                              (1, 0, 0, 0, 1, 0), (1.5, 1.5), pixels, bits_stored=12, description=description)
+            ds.SliceThickness = '5'
+            ds.AcquisitionDate = '20260603'
+            ds.AcquisitionTime = '170500'
+            ds.TriggerTime = ds_number(40.25 * phase)
+            ds.NominalInterval = '850'
+            ds.CardiacNumberOfImages = phases
+            images.append(ds)
+    return images
+
+
+def make_scaled_and_gated_series(out, made):
+    directory = lambda name: os.path.join(out, 'series', name)
+
+    # PET of Philips: counts, with the factors to Bq/ml and to the SUV; and with the
+    # factor to the SUV only, in implicit VR
+    for name, series, syntax, factors, units in (
+            ('pet-philips', 31, ExplicitVRLittleEndian, {0x00: '0.000345', 0x09: '1234.5'}, 'BQML'),
+            ('pet-philips-suv', 32, ImplicitVRLittleEndian, {0x00: '0.00025', 0x09: '0'}, 'GML')):
+        for k in range(3):
+            pixels = series_values(480 + 10 * series + k, 0, 32767).astype('<i2')
+            ds = pet_image(series, k + 1, (-8.0, -6.0, 20.0 + 3.0 * k), pixels, 0.75 + 0.5 * k,
+                           'PET in counts, private factors')
+            ds.Manufacturer = 'Philips Medical Systems'
+            ds.Units = 'CNTS'
+            ds.SeriesType = ['STATIC', 'IMAGE']
+            ds.NumberOfSlices = 3
+            ds.ImageIndex = k + 1
+            ds.FrameReferenceTime = '60000'
+            ds.ActualFrameDuration = '120000'
+            block = ds.private_block(0x7053, PHILIPS_CREATOR, create=True)
+            for element in sorted(factors):
+                block.add_new(element, 'DS', factors[element])
+            save_series_image(ds, directory(name), 'pet%d.dcm' % (k + 1), syntax)
+        made[name] = {'frame_start_s': [0], 'frame_duration_s': [120], 'attributes': {'Units': units},
+                      'frame_attributes': [{'ActualFrameDuration': 120000, 'FrameReferenceTime': 60000}]}
+
+    # a gated PET series: three time slots, whose images are not stored in this order
+    images = gated_pet_images(33, 3, 3, 'Gated PET')
+    for ds in images:
+        save_series_image(ds, directory('pet-gated'), 'IM%04d.dcm' % ((int(ds.ImageIndex) * 4) % 9 + 1))
+    made['pet-gated'] = {'frame_start_s': [0, 0, 0], 'frame_duration_s': [300, 300, 300],
+                         'attributes': {'Units': 'BQML', 'SeriesType': ['GATED', 'IMAGE']},
+                         'frame_attributes': [{'ActualFrameDuration': 300000, 'FrameReferenceTime': 150000}] * 3}
+
+    # the phases of an MR series
+    for ds in cine_images(34, 3, 2, 'MR cine'):
+        save_series_image(ds, directory('mr-cine'), 'mr%d.dcm' % (7 - int(ds.InstanceNumber)))
+    made['mr-cine'] = {'frame_start_s': [0, 0, 0], 'frame_duration_s': [0, 0, 0], 'attributes': {},
+                       'frame_attributes': [{}, {}, {}]}
+
+
+def make_media(out, made):
+    """A medium: the file set pydicom writes of two series, with its DICOMDIR. A third
+    series was deleted from it: its record is not in use, its file is gone."""
+    directory = os.path.join(out, 'series', 'media')
+    file_set = FileSet()
+    file_set.ID = 'LIBMEDIO'
+    file_set.UID = STUDY_UID + '.200'
+    pet = gated_pet_images(35, 2, 2, 'Gated PET of a medium')
+    cine = cine_images(36, 2, 2, 'MR cine of a medium')
+    deleted = cine_images(37, 1, 1, 'Deleted from the medium')
+    for ds in pet + cine + deleted:
+        ds.StudyID = '1'
+        file_meta(ds, ExplicitVRLittleEndian)
+        file_set.add(ds)
+    file_set.write(directory)
+
+    # the files pydicom finds with the DICOMDIR are those of the directories of the medium
+    written = FileSet(os.path.join(directory, 'DICOMDIR'))
+    paths = sorted(os.path.relpath(str(instance.path), directory).replace(os.sep, '/') for instance in written)
+    found = sorted(os.path.relpath(os.path.join(root, name), directory).replace(os.sep, '/')
+                   for root, _, names in os.walk(directory) for name in names if name != 'DICOMDIR')
+    assert paths == found and len(paths) == len(pet + cine + deleted)
+
+    gone = [instance for instance in written if instance.SeriesInstanceUID == deleted[0].SeriesInstanceUID]
+    assert len(gone) == 1
+    dicomdir = pydicom.dcmread(os.path.join(directory, 'DICOMDIR'))
+    records = [record for record in dicomdir.DirectoryRecordSequence
+               if record.get('ReferencedSOPInstanceUIDInFile') == deleted[0].SOPInstanceUID]
+    assert len(records) == 1
+    records[0].RecordInUseFlag = 0
+    dicomdir.save_as(os.path.join(directory, 'DICOMDIR'))
+    os.remove(str(gone[0].path))
+    os.rmdir(os.path.dirname(str(gone[0].path)))
+
+    made['media'] = {'series': {
+        str(pet[0].SeriesInstanceUID): {
+            'frame_start_s': [0, 0], 'frame_duration_s': [300, 300],
+            'attributes': {'Units': 'BQML', 'SeriesType': ['GATED', 'IMAGE']},
+            'frame_attributes': [{'ActualFrameDuration': 300000, 'FrameReferenceTime': 150000}] * 2},
+        str(cine[0].SeriesInstanceUID): {
+            'frame_start_s': [0, 0], 'frame_duration_s': [0, 0], 'attributes': {}, 'frame_attributes': [{}, {}]}}}
+
+
 def functional_group(ds, frame, sequence, keyword, default=None):
     """The value of an element of a functional group of a frame of a multi-frame image: of
     the groups of the frame, or of those all frames share."""
@@ -1149,11 +1336,16 @@ def slices_of(name, ds, made):
             time = (int(ds.ImageIndex) - 1) // int(ds.NumberOfSlices)
         elif 'TemporalPositionIdentifier' in ds:
             time = int(ds.TemporalPositionIdentifier)
+        elif 'TriggerTime' in ds:
+            time = float(ds.TriggerTime)
         else:
             time = float(str(ds.get('AcquisitionDateTime', '0')))
+        # (counts of Philips are given in the unit of their private factor)
+        factor = private_factor(ds)
         return [{'name': name, 'frame': None, 'position': numbers(ds.ImagePositionPatient),
                  'orientation': numbers(ds.ImageOrientationPatient), 'spacing': numbers(ds.PixelSpacing),
-                 'slope': float(ds.get('RescaleSlope', 1)), 'intercept': float(ds.get('RescaleIntercept', 0)),
+                 'slope': float(ds.get('RescaleSlope', 1)) * factor,
+                 'intercept': float(ds.get('RescaleIntercept', 0)) * factor,
                  'time': time, 'values': values[0]}]
 
     slices = []
@@ -1206,17 +1398,23 @@ def slices_of(name, ds, made):
 
 
 def series_expected(directory, made):
-    """The series of a directory as numpy makes their volumes of the files pydicom reads:
+    """The series of a directory (of a medium: of its directories) as numpy makes their
+    volumes of the files pydicom reads:
     slices ordered along the normal of the images, the volumes of a series in the order
     of the files given by the image index of PET, the temporal position or the time. The
     frames of multi-frame images are slices like the images of the other files."""
     by_series = {}
-    for name in sorted(os.listdir(directory)):
+    names = sorted(os.path.relpath(os.path.join(root, name), directory).replace(os.sep, '/')
+                   for root, _, files in os.walk(directory) for name in files if name != 'DICOMDIR')
+    for name in names:
         ds = pydicom.dcmread(os.path.join(directory, name))
         by_series.setdefault(str(ds.SeriesInstanceUID), []).append((name, ds))
 
     result = []
+    all_made = made
     for uid in sorted(by_series):
+        # (the series of a medium were made differently)
+        made = all_made.get('series', {}).get(uid, all_made)
         first = by_series[uid][0][1]
         images = [image for name, ds in by_series[uid] for image in slices_of(name, ds, made)]
         row, column = images[0]['orientation'][:3], images[0]['orientation'][3:]

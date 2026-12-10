@@ -167,6 +167,15 @@ for (s in dicom[["two-series"]])
 # Lossless whose frames have several fragments
 for (name in c("rle", "jpeg-lossless-frames"))
   check_series(readMedio(extdata(file.path("dicom", name))), dicom[[name]][[1]])
+# counts of Philips PET images in Bq/ml, the time slots of a gated series
+for (name in c("pet-philips", "pet-gated"))
+  check_series(readMedio(extdata(file.path("dicom", name))), dicom[[name]][[1]])
+# a medium: the series of the files its DICOMDIR refers to, read with a file of the series
+# wanted if it holds several ones
+fails(readMedio(extdata("dicom/media/DICOMDIR")), "holds 2 series")
+fails(readMedio(extdata("dicom/media")), "holds 2 series")
+for (s in dicom[["media"]])
+  check_series(readMedio(file.path(extdata("dicom/media"), s$volumes[[1]]$files[[1]])), s)
 # written into another format: a NIfTI file keeps the oblique axes. Its voxels can have
 # another order, the largest value is at the same position of the patient.
 nii <- file.path(tempdir(), "series.nii")

@@ -103,7 +103,7 @@ done
 # (testsuite/dicom/data/generate_fixtures.py)
 mkdir -p "${extdata}/dicom"
 cp "${topdir}/testsuite/dicom/data/series.json" "${extdata}/dicom/"
-for s in pet-oblique two-series rle jpeg-lossless-frames; do
+for s in pet-oblique two-series rle jpeg-lossless-frames pet-philips pet-gated media; do
   cp -R "${topdir}/testsuite/dicom/data/series/${s}" "${extdata}/dicom/"
 done
 

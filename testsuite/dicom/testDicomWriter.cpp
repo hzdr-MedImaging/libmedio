@@ -233,6 +233,7 @@ class TestDicomWriter : public QObject
     void multiFrameSource_data();
     void multiFrameSource();
     void compressedSource();
+    void gatedSource();
     void nativeInterface();
     void modalities();
     void directory();
@@ -1013,6 +1014,127 @@ void TestDicomWriter::compressedSource()
   {
     QCOMPARE(w.storedValue(i), v.storedValue(i));
     QCOMPARE(w.value(i), v.value(i));
+  }
+}
+
+// A gated series stays one: its frames are the time slots of its R-R intervals, which the
+// images tell with the elements of the source (Trigger Time, Frame Time). A series of
+// several frames from another source is a dynamic one.
+void TestDicomWriter::gatedSource()
+{
+  const quint32 NumberOfRRIntervals = 0x00540061, NumberOfTimeSlots = 0x00540071, NumberOfTimeSlices = 0x00540101;
+  const quint32 FrameTime = 0x00181063, BeatRejectionFlag = 0x00181080;
+
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(fixture("series/pet-gated")));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  QCOMPARE(in->frameNumbers().size(), 3);
+  CMedIOHeader* header = NULL;
+  QVERIFY(in->readMainHeader(header, CMedIOData::DICOM) && header != NULL);
+  QScopedPointer<CMedIOHeader> mainHeader(header);
+  CDicomMainHeader* dicomHeader = dynamic_cast<CDicomMainHeader*>(header);
+  QVERIFY(dicomHeader != NULL);
+  QList<CMedIOVolume> volumes;
+  foreach(short frame, in->frameNumbers())
+  {
+    CMedIOVolume v;
+    QVERIFY(in->readVolume(v, frame));
+    volumes << v;
+  }
+  // (Trigger Time of the time slots as the fixture was made with, see generate_fixtures.py)
+  const QStringList triggerTimes = QStringList() << "0" << "250.5" << "501";
+
+  // all time slots; two of them; without the elements of the frames of the source
+  for(int variant = 0; variant < 3; variant++)
+  {
+    const int frames = (variant == 1) ? 2 : 3;
+    const QString target = m_tmp.filePath(QString("gated-%1").arg(variant));
+    {
+      CDicomMainHeader written(*dicomHeader);
+      written.setNumFrames(frames);
+      CDicomFile out(target);
+      QVERIFY2(out.open(QIODevice::WriteOnly) && out.writeMainHeader(written), qPrintable(out.openError()));
+      for(int f = 0; f < frames; f++)
+      {
+        CMedIOVolume v = volumes[f];
+        if(variant == 2)
+        {
+          QJsonObject attributes = v.attributes();
+          attributes.remove("DICOM");
+          v.setAttributes(attributes);
+        }
+        QVERIFY2(out.writeVolume(v, static_cast<short>(f + 1)), qPrintable(out.openError()));
+      }
+      QVERIFY2(out.finish(), qPrintable(out.openError()));
+    }
+
+    QList<Image> images;
+    QString error;
+    QVERIFY2(readImages(target, images, &error), qPrintable(error));
+    QCOMPARE(images.size(), frames * 3);
+    for(int i = 0; i < images.size(); i++)
+    {
+      const CDicomDataSet& d = images[i].d;
+      const int slot = i / 3;
+      QCOMPARE(d.texts(Tag::SeriesType), QStringList() << "GATED" << "IMAGE");
+      QCOMPARE(d.number(NumberOfRRIntervals), 1.0);
+      QCOMPARE(d.number(NumberOfTimeSlots), double(frames));
+      QVERIFY(d.contains(NumberOfTimeSlices) == false);
+      QCOMPARE(d.number(DicomTag::ImageIndex), double(i + 1));
+      QCOMPARE(d.number(DicomTag::NumberOfSlices), 3.0);
+      QCOMPARE(d.text(BeatRejectionFlag), QString("Y"));
+      // (the same in all images of the source: an element of the series)
+      QCOMPARE(d.text(FrameTime), QString("250.5"));
+      if(variant == 2)
+        QVERIFY(d.contains(DicomTag::TriggerTime) == false);
+      else
+        QCOMPARE(d.text(DicomTag::TriggerTime), triggerTimes[slot]);
+      QCOMPARE(d.text(DicomTag::FrameReferenceTime), QString("150000"));
+      QCOMPARE(d.text(DicomTag::ActualFrameDuration), QString("300000"));
+    }
+
+    // read again: the time slots in their order, all of them acquired during the same time
+    CDicomFile written(target);
+    QVERIFY2(written.open(QIODevice::ReadOnly), qPrintable(written.openError()));
+    QCOMPARE(written.numFrames(), frames);
+    for(int f = 0; f < frames; f++)
+    {
+      CMedIOVolume w;
+      QVERIFY(written.readVolume(w, static_cast<short>(f + 1)));
+      const CMedIOVolume& v = volumes[f];
+      QVERIFY(w.hasSameGeometry(v));
+      QCOMPARE(w.voxelCount(), v.voxelCount());
+      for(qint64 i = 0; i < v.voxelCount(); i++)
+      {
+        QCOMPARE(w.storedValue(i), v.storedValue(i));
+        QCOMPARE(w.value(i), v.value(i));
+      }
+      QCOMPARE(w.frameStart(), 0.0);
+      QCOMPARE(w.frameDuration(), 300.0);
+    }
+    QJsonObject attributes;
+    QVERIFY(written.readAttributes(attributes));
+    QCOMPARE(attributes.value("SeriesType").toArray(), QJsonArray() << "GATED" << "IMAGE");
+  }
+
+  // the frames of a series that is not gated are time slices
+  const QString dynamic = m_tmp.filePath("gated-as-dynamic");
+  {
+    CDicomMainHeader written(*dicomHeader);
+    QVERIFY(written.setAttribute("SeriesType", QJsonArray() << "DYNAMIC" << "IMAGE"));
+    CDicomFile out(dynamic);
+    QVERIFY2(out.open(QIODevice::WriteOnly) && out.writeMainHeader(written), qPrintable(out.openError()));
+    for(int f = 0; f < 3; f++)
+      QVERIFY2(out.writeVolume(volumes[f], static_cast<short>(f + 1)), qPrintable(out.openError()));
+    QVERIFY2(out.finish(), qPrintable(out.openError()));
+  }
+  QList<Image> images;
+  QString error;
+  QVERIFY2(readImages(dynamic, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), 9);
+  foreach(const Image& image, images)
+  {
+    QCOMPARE(image.d.texts(Tag::SeriesType), QStringList() << "DYNAMIC" << "IMAGE");
+    QCOMPARE(image.d.number(NumberOfTimeSlices), 3.0);
   }
 }
 

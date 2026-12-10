@@ -19,8 +19,9 @@ holds many or all slices of a series in one file (see
 `CDicomFile` (and of `CMedIODataFactory::create()`, `pmedio.open()`,
 `readMedio()`, `medioConvert`) is
 
-- the directory of the series, or
-- any file of the series.
+- the directory of the series,
+- any file of the series, or
+- the `DICOMDIR` of a medium or its directory, see [Media](#media).
 
 The images of the series are the files of that directory with the same Series
 Instance UID (0020,000E). Sub directories are not searched, the names of the
@@ -47,6 +48,42 @@ foreach(short frame, file->frameNumbers()) {                         // the volu
 Files are identified as DICOM by the preamble and the prefix `DICM`; files
 without them, which start with the data set, are identified after all other
 formats. A directory is a DICOM series if it holds at least one DICOM file.
+
+### Media
+
+A medium (a CD, an export of a PACS) holds its files in directories of its own,
+with a `DICOMDIR` that lists them (PS3.10, PS3.3 annex F). It is opened with
+
+- the `DICOMDIR`, or
+- the directory that holds the `DICOMDIR`, if that directory has no images
+  itself (a directory with images is the directory of their series, as above).
+
+The images are then those of the files the records of the `DICOMDIR` refer to
+with their Referenced File ID (0004,1500), whatever the directories of the
+medium hold besides. Records that are not in use any more (Record In-use Flag
+(0004,1410) 0) are left out. The names of the records are upper case, which a
+copy of a medium does not always keep: files are also found if the case of
+their names differs. A medium usually holds several series:
+`CDicomFile::seriesOf()` lists them, `setSeriesInstanceUID()` chooses one, and
+a file or the directory of a series opens it as before, without the
+`DICOMDIR`.
+
+```cpp
+foreach(const CDicomFile::Series& series, CDicomFile::seriesOf("/media/cdrom/DICOMDIR")) {
+  CDicomFile file("/media/cdrom/DICOMDIR");
+  file.setSeriesInstanceUID(series.instanceUID);
+  if(file.open(QIODevice::ReadOnly))
+    ...
+}
+```
+
+The series of the files are told by the files themselves (their Series
+Instance UID), not by the records of the series, so that all files of a
+`DICOMDIR` are looked at to list or open its series. A series is only opened if
+all files the `DICOMDIR` refers to exist, as a missing one can be an image of
+it (`openError()`: "... refers to 2 files that do not exist"); the name of a
+file must not lead out of the directory of the medium. A `DICOMDIR` is not
+written.
 
 ## What is read
 
@@ -185,8 +222,16 @@ The images of a series are put into volumes, the frames `1..n` of the file:
   A damaged DICOM file in the directory fails the series as well, as it can be
   one of its images.
 
-Gated series are read as volumes as well, in the order of the values above;
-they are not told apart from frames yet.
+Gated series are read as volumes as well, in the order of the values above:
+the time slots of a gated PET series (Series Type `GATED`) by their Image
+Index, the phases of an MR series by their Trigger Time. The volumes of the
+time slots are the frames `1..n` like the frames of a dynamic series; what
+tells them apart is in the attributes: the Series Type of the main attributes,
+and Trigger Time (0018,1060) in the section `DICOM` of every frame (Frame
+Time, the numbers of time slots and R-R intervals and the other elements of
+the gating are the same in all images and in the section of the main
+attributes). The time slots of a gated PET series were acquired during the
+same time: their frames have the same start and duration.
 
 ### Geometry
 
@@ -214,6 +259,28 @@ Intercept of the series as intercept (`CMedIOVolume::scaleFactor(plane)`,
 factor per image, are kept. If the images of a volume have different
 intercepts, it holds their physical values as float32 (float64 for 32 bit
 integers).
+
+#### Counts of Philips PET images
+
+PET images of Philips can have their values in counts (Units `CNTS`), with the
+factors to other units in private elements of the creator `Philips PET Private
+Group` (group 7053). Such a series is read in the unit of its factor, so that
+its values are those of the other formats:
+
+| Private element | | Read as |
+| --- | --- | --- |
+| (7053,xx09) | Activity Concentration Scale Factor | Bq/ml: `Units` is `BQML` |
+| (7053,xx00) | SUV Scale Factor | the SUV of the body weight (g/ml): `Units` is `GML`; used if the image has no factor to Bq/ml (none, or 0) |
+
+The scale factors of the slices and the intercept of the volume are the Rescale
+Slope and Rescale Intercept times the factor; the stored values are those of
+the images. The attribute `Units` tells the unit the values have, the private
+elements stay in the section `DICOM`. Images in counts without these elements,
+and images in other units, are read as they are. A series is not read if only
+some of its images have the factor. The images of other manufacturers (e.g.
+GE) give their values in the unit of Units; their private elements, which some
+programs use for the times of the SUV, are in the section `DICOM` like all
+other elements.
 
 ### Frame times
 
@@ -418,9 +485,20 @@ slice:
   elements, also the private ones, without those that describe the layout of
   an image (see above), which are made anew. Text is written in UTF-8
   (Specific Character Set `ISO_IR 192`, if it has characters beyond ASCII).
+- **Gated series**: a series whose attributes say Series Type `GATED` stays a
+  gated series: its frames are written as the time slots of its R-R intervals
+  (Number of Time Slots and Number of R-R Intervals of the source if their
+  product is the number of frames, otherwise all frames as the time slots of
+  one R-R interval), with the Image Index of DICOM for them. Trigger Time and
+  Frame Time, which the images of a gated series have to have, are those of
+  the section `DICOM` of the frames and of the main attributes, as a gated
+  series read from DICOM has them; frames without them are written without
+  (a warning is logged). A gated series read and written again has its time
+  slots with their times.
 - **What a PET image has to have**: elements the attributes do not give get a
-  default (Series Type `DYNAMIC\IMAGE` with several frames and
-  `STATIC\IMAGE` with one, Units `NONE`, Counts Source `EMISSION`, Decay
+  default (Series Type `DYNAMIC\IMAGE` with several frames, if the series is
+  not gated, and `STATIC\IMAGE` with one, Units `NONE`, Counts Source
+  `EMISSION`, Decay
   Correction `START` if Corrected Image has `DECY`, otherwise `NONE`, Image
   Type `DERIVED\PRIMARY`) or are written without a value where DICOM allows
   that (patient, study, the radiopharmaceutical). Decay Factor is written for
@@ -473,6 +551,11 @@ image encoded with DCMTK cover the decoders themselves
 (`testsuite/dicom/testDicomDataSet.cpp`). The section `DICOM` of the attributes is compared with the
 elements as `testsuite/dicom/data/dicom_section.py` makes them with pydicom,
 for the synthetic series and for those of the test data.
+
+A PET series in counts with the private factors of Philips, a gated PET
+series, the phases of an MR series and a medium, the file set pydicom writes
+with its `DICOMDIR`, are synthetic series as well, compared with the volumes
+numpy makes of the files pydicom reads.
 
 Written series are compared with what was written by reading their files
 element by element (`testsuite/dicom/testDicomWriter.cpp`), and with pydicom
