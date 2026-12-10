@@ -38,6 +38,7 @@ class CDicomInstance;
 
 //! DICOM tags of the images of a series
 namespace DicomTag {
+  const quint32 ImageType = 0x00080008;                          // (0008,0008) CS
   const quint32 SOPClassUID = 0x00080016;                        // (0008,0016) UI
   const quint32 SOPInstanceUID = 0x00080018;                     // (0008,0018) UI
   const quint32 StudyDate = 0x00080020;                          // (0008,0020) DA
@@ -57,6 +58,9 @@ namespace DicomTag {
   const quint32 RadionuclideHalfLife = 0x00181075;               // (0018,1075) DS
   const quint32 RadiopharmaceuticalStartDateTime = 0x00181078;   // (0018,1078) DT
   const quint32 ActualFrameDuration = 0x00181242;                // (0018,1242) IS
+  const quint32 FrameAcquisitionDateTime = 0x00189074;           // (0018,9074) DT
+  const quint32 FrameReferenceDateTime = 0x00189151;             // (0018,9151) DT
+  const quint32 FrameAcquisitionDuration = 0x00189220;           // (0018,9220) FD
   const quint32 SeriesInstanceUID = 0x0020000E;                  // (0020,000E) UI
   const quint32 SeriesNumber = 0x00200011;                       // (0020,0011) IS
   const quint32 AcquisitionNumber = 0x00200012;                  // (0020,0012) IS
@@ -64,6 +68,11 @@ namespace DicomTag {
   const quint32 ImagePositionPatient = 0x00200032;               // (0020,0032) DS
   const quint32 ImageOrientationPatient = 0x00200037;            // (0020,0037) DS
   const quint32 TemporalPositionIdentifier = 0x00200100;         // (0020,0100) IS
+  const quint32 InStackPositionNumber = 0x00209057;              // (0020,9057) UL
+  const quint32 TemporalPositionIndex = 0x00209128;              // (0020,9128) UL
+  const quint32 DimensionIndexValues = 0x00209157;               // (0020,9157) UL
+  const quint32 DimensionIndexPointer = 0x00209165;              // (0020,9165) AT
+  const quint32 DimensionIndexSequence = 0x00209222;             // (0020,9222) SQ
   const quint32 SamplesPerPixel = 0x00280002;                    // (0028,0002) US
   const quint32 PhotometricInterpretation = 0x00280004;          // (0028,0004) CS
   const quint32 NumberOfFrames = 0x00280008;                     // (0028,0008) IS
@@ -75,10 +84,21 @@ namespace DicomTag {
   const quint32 HighBit = 0x00280102;                            // (0028,0102) US
   const quint32 RescaleIntercept = 0x00281052;                   // (0028,1052) DS
   const quint32 RescaleSlope = 0x00281053;                       // (0028,1053) DS
+  const quint32 MeasurementUnitsCodeSequence = 0x004008EA;       // (0040,08EA) SQ
+  const quint32 RealWorldValueMappingSequence = 0x00409096;      // (0040,9096) SQ
+  const quint32 RealWorldValueIntercept = 0x00409224;            // (0040,9224) FD
+  const quint32 RealWorldValueSlope = 0x00409225;                // (0040,9225) FD
   const quint32 RadiopharmaceuticalInformationSequence = 0x00540016;   // (0054,0016) SQ
+  const quint32 DetectorInformationSequence = 0x00540022;        // (0054,0022) SQ
+  const quint32 SliceVector = 0x00540080;                        // (0054,0080) US
   const quint32 NumberOfSlices = 0x00540081;                     // (0054,0081) US
+  const quint32 Units = 0x00541001;                              // (0054,1001) CS
   const quint32 FrameReferenceTime = 0x00541300;                 // (0054,1300) DS
   const quint32 ImageIndex = 0x00541330;                         // (0054,1330) US
+  const quint32 GridFrameOffsetVector = 0x3004000C;              // (3004,000C) DS
+  const quint32 DoseGridScaling = 0x3004000E;                    // (3004,000E) DS
+  const quint32 SharedFunctionalGroupsSequence = 0x52009229;     // (5200,9229) SQ
+  const quint32 PerFrameFunctionalGroupsSequence = 0x52009230;   // (5200,9230) SQ
 }
 
 //! key of the section of the header attributes with the other elements of a series
@@ -91,13 +111,38 @@ const char* const DicomSection = "DICOM";
 //! files of the series are those of the same directory with the same Series Instance
 //! UID. Sub directories are not searched.
 //!
+//! Multi-frame images: every frame of a multi-frame image is an image of the series,
+//! like the image of a file with one image. Read are
+//! - images with functional groups (Enhanced PET, MR and CT, the legacy converted
+//!   images and others): the elements of a frame are those of the file without the
+//!   functional groups, the functional groups all frames share and the ones of the
+//!   frame. The functional groups that hold the position, the orientation and the
+//!   spacing of a frame, its scaling, its times and the attributes of a frame are given
+//!   by the elements of their item (Pixel Measures, Frame Content, Plane Position,
+//!   Plane Orientation, Pixel Value Transformation, PET Frame Correction Factors and
+//!   the unassigned converted attributes of legacy converted images), the other ones
+//!   stay the sequences they are. Without a Pixel Value Transformation the values are
+//!   scaled with the slope and the intercept of the first Real World Value Mapping.
+//! - reconstructed tomographic NM images (Image Type RECON TOMO and RECON GATED TOMO):
+//!   the first slice has the position and orientation of the Detector Information
+//!   Sequence, the slices of the Slice Vector follow at the Spacing Between Slices
+//!   along its normal (against it if the spacing is negative).
+//! - RT Dose: the planes at the offsets of the Grid Frame Offset Vector, scaled with
+//!   Dose Grid Scaling.
+//! Other multi-frame images, whose frames have no positions (planar NM images,
+//! ultrasound, secondary captures, ...), are not read.
+//!
 //! Volumes: the images of a series lie at the positions of the slices of a volume,
 //! which are told by their Image Position (Patient) along the normal of the slices. A
 //! series with several images per position (the frames of a dynamic study, gates) has
 //! as many volumes: the images of a position are put in order by the first of these
 //! values that differs between all of them: the index of PET images (Image Index and
-//! Number of Slices), Frame Reference Time, the acquisition date and time, Temporal
-//! Position Identifier, Trigger Time, Acquisition Number, Instance Number.
+//! Number of Slices), Frame Reference Time, the acquisition date and time (of a frame:
+//! Frame Acquisition DateTime or Frame Reference DateTime), Temporal Position
+//! Identifier (of a frame: Temporal Position Index), Trigger Time, Acquisition Number,
+//! Instance Number, the Dimension Index Values of a frame without its position in the
+//! stack, and for NM images the number of the frame, as their frames are ordered by
+//! the vectors of the Frame Increment Pointer.
 //!
 //! Geometry: the voxels of a volume are those of its images, the columns of an image
 //! running fastest, the slices in the direction of the normal of the images (the cross
@@ -114,6 +159,8 @@ const char* const DicomSection = "DICOM";
 //!
 //! Attributes: the main attributes (CMedIOHeaderDictionary) are those of the first slice
 //! of the first volume, the frame attributes those of the first slice of every volume.
+//! An image with functional groups that has no Units gives the unit of its first Real
+//! World Value Mapping (a UCUM code of the PET units, e.g. "Bq/ml" as BQML).
 //! The other elements are given in the section "DICOM" of the attributes, as JSON (see
 //! CDicomDataSet::toJson() and docs/dicom.md): in the main attributes the elements that
 //! are the same in all images of the series, in the attributes of a volume those that
@@ -121,10 +168,13 @@ const char* const DicomSection = "DICOM";
 //! the images of a volume are not given. Left out are the elements of the attributes
 //! (a code sequence with more than the code of its attribute is kept), the elements
 //! describing the matrix, the stored values, their scaling and the position of an image,
-//! which the volumes give, group lengths, overlays and curves, and values longer than
-//! 1 MiB (of a volume: 4096 bytes).
+//! which the volumes give, those describing the frames of a multi-frame image (the
+//! vectors of an NM image, the dimensions and stacks of an image with functional
+//! groups, the offsets and the scaling of RT Dose), group lengths, overlays and curves,
+//! and values longer than 1 MiB (of a volume: 4096 bytes).
 //!
-//! Timing: the duration of a volume is its Actual Frame Duration. Its start relative to
+//! Timing: the duration of a volume is its Actual Frame Duration (of a frame without:
+//! Frame Acquisition Duration). Its start relative to
 //! the start of the series is taken from the Frame Reference Time, which is the mean
 //! time of the frame, with or without the weights of the decay: whichever makes the
 //! frames follow each other without gaps, as a series usually has them. Without Frame
@@ -141,7 +191,7 @@ class CDicomSeries
       QString modality;        //!< e.g. "PT"
       QString description;     //!< Series Description
       int number;              //!< Series Number
-      int images;              //!< number of files with an image
+      int images;              //!< number of images: files with an image, the frames of multi-frame images
     };
 
     //! a volume of the series
@@ -178,7 +228,9 @@ class CDicomSeries
     QString seriesInstanceUID() const;
     QString modality() const;
     QString sopClassUID() const;
-    //! @brief the files of the series, volume by volume in the order of the slices
+    //! @brief the files of the series, volume by volume in the order of the slices; a
+    //!        file with several slices (a multi-frame image) is given once, where its
+    //!        first slice is
     QStringList fileNames() const;
 
     //! @brief matrix size: columns, rows, slices
@@ -194,8 +246,8 @@ class CDicomSeries
 
     //! @brief true for the elements that are no part of the section "DICOM": group
     //!        lengths, the pixels with their overlays and curves, the character set, and
-    //!        what the volumes give (the matrix, the stored values, their scaling and
-    //!        the position of an image)
+    //!        what the volumes give (the matrix, the stored values, their scaling, the
+    //!        position of an image and what describes the frames of a multi-frame image)
     static bool isLayoutElement(quint32 tag);
 
     //! @brief the time within a frame that its Frame Reference Time gives if it is
@@ -206,11 +258,13 @@ class CDicomSeries
     static double meanTime(double duration, double halfLife);
 
   private:
-    // an image: a file of the series
+    // an image: a file of the series, or a frame of a multi-frame image
     struct Image {
       Image();
 
       QString fileName;
+      int frame;                 // of a multi-frame image, from 0
+      QString problem;           // why the image is no slice of a volume, empty if it can be one
       QString seriesInstanceUID;
       QString sopClassUID;
       QString modality;
@@ -246,9 +300,10 @@ class CDicomSeries
 
       // values that tell the volumes apart, in the order they are tried
       enum Key { PetIndex = 0, ReferenceTime, AcquisitionTime, TemporalPosition, Trigger, AcquisitionNumber,
-                 InstanceNumber, KeyCount };
+                 InstanceNumber, DimensionIndex, FrameNumber, KeyCount };
       bool hasKey[KeyCount];
       double key[KeyCount];
+      QVector<double> dimensionIndex;   // Dimension Index Values without the position in the stack
 
       bool hasDuration;
       double duration;           // Actual Frame Duration (ms)
@@ -259,8 +314,12 @@ class CDicomSeries
       CDicomDataSet varying;     // its elements that are not the same in all images of the series
     };
 
-    static bool describe(const CDicomInstance& instance, Image& image);
+    static bool describe(const CDicomInstance& instance, QList<Image>& images, QList<CDicomDataSet>& dataSets, bool all);
+    static void describeImage(const CDicomDataSet& d, Image& image);
+    static CDicomDataSet imageDataSet(const CDicomInstance& instance, int frame);
+    static QString nameOf(const Image& image);
     static void merge(CDicomDataSet& common, QList<Image>& images, Image& image, const CDicomDataSet& dataSet);
+    static void append(QList<Image>& found, CDicomDataSet* common, QList<Image>& images, const QList<CDicomDataSet>& dataSets);
     static bool collect(const QString& path, QString& seriesInstanceUID, QList<Image>& images, QList<Info>* series,
                         CDicomDataSet* common, QString& error);
     bool check(QString& error) const;

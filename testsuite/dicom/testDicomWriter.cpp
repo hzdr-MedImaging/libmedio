@@ -230,6 +230,8 @@ class TestDicomWriter : public QObject
     void attributes();
     void seriesWithoutFrameTimes();
     void rewrittenSeries();
+    void multiFrameSource_data();
+    void multiFrameSource();
     void nativeInterface();
     void modalities();
     void directory();
@@ -952,6 +954,122 @@ void TestDicomWriter::rewrittenSeries()
   QScopedPointer<CMedIOData> again(CMedIODataFactory::create(source));
   QVERIFY(again.isNull() == false && again->open(QIODevice::ReadOnly));
   QCOMPARE(again->fileNames(), in->fileNames());
+}
+
+// A series read from a multi-frame image is written as PET images, one file per slice:
+// the frames of the source with their positions, scaling and times, without what
+// describes them in a multi-frame image.
+void TestDicomWriter::multiFrameSource_data()
+{
+  QTest::addColumn<QString>("name");
+  QTest::addColumn<bool>("decayCorrection");   // the attributes tell the decay correction
+
+  // (an Enhanced PET image tells its decay correction with elements of its own, which are
+  // kept in the section "DICOM"; they are not the DecayCorrection of the attributes)
+  QTest::newRow("Enhanced PET") << "enhanced-pet" << false;
+  QTest::newRow("Legacy Converted Enhanced PET") << "legacy-pet" << true;
+}
+
+void TestDicomWriter::multiFrameSource()
+{
+  QFETCH(QString, name);
+  QFETCH(bool, decayCorrection);
+
+  const QString source = fixture("series/" + name);
+  const QString target = m_tmp.filePath("from-" + name);
+
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(source));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  QCOMPARE(in->fileNames().size(), 1);
+  int slices = 0;
+  {
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(target, CMedIOData::DICOM));
+    QVERIFY(out.isNull() == false);
+    CMedIOHeader* header = NULL;
+    QVERIFY(in->readMainHeader(header, CMedIOData::DICOM) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
+    foreach(short frame, in->frameNumbers())
+    {
+      CMedIOVolume v;
+      QVERIFY(in->readVolume(v, frame) && out->writeVolume(v, frame));
+      slices = v.dimension(2);
+    }
+    out->close();
+    QCOMPARE(out->errorStatus(), CMedIOData::MERR_Ok);
+  }
+
+  QScopedPointer<CMedIOData> written(CMedIODataFactory::create(target));
+  QVERIFY(written.isNull() == false && written->open(QIODevice::ReadOnly));
+  QCOMPARE(written->frameNumbers(), in->frameNumbers());
+  QVERIFY(in->frameNumbers().size() == 2 && slices > 1);
+  QCOMPARE(written->fileNames().size(), 2 * slices);
+
+  foreach(short frame, in->frameNumbers())
+  {
+    CMedIOVolume v, w;
+    QVERIFY(in->readVolume(v, frame) && written->readVolume(w, frame));
+    QVERIFY(w.hasSameGeometry(v));
+    QCOMPARE(w.dataType(), v.dataType());
+    QCOMPARE(w.voxelCount(), v.voxelCount());
+    for(int k = 0; k < slices; k++)
+      QCOMPARE(w.scaleFactor(k), v.scaleFactor(k));
+    for(qint64 i = 0; i < v.voxelCount(); i++)
+    {
+      QCOMPARE(w.storedValue(i), v.storedValue(i));
+      QCOMPARE(w.value(i), v.value(i));
+    }
+    QCOMPARE(w.frameStart(), v.frameStart());
+    QCOMPARE(w.frameDuration(), v.frameDuration());
+  }
+
+  // the attributes of the source, also the unit an Enhanced PET image gives with its real
+  // world values and the start of its acquisition
+  QJsonObject a, b;
+  QVERIFY(in->readAttributes(a) && written->readAttributes(b));
+  QCOMPARE(a.value("Units").toString(), QString("BQML"));
+  QCOMPARE(a.value("AcquisitionDateTime").toString(), QString("2026-06-03T17:04:56.25"));
+  QVERIFY(isNewUID(b.value("SeriesInstanceUID").toString()));
+  foreach(const QString& key, a.keys())
+  {
+    if(key != "SeriesInstanceUID" && key != "Frames" && key != "DICOM")
+      QVERIFY2(b.value(key) == a.value(key), qPrintable(key));
+  }
+  QCOMPARE(b.value("DecayCorrection").toString(), decayCorrection ? QString("START") : QString("NONE"));
+
+  const QJsonArray framesA = a.value("Frames").toArray(), framesB = b.value("Frames").toArray();
+  QCOMPARE(framesB.size(), framesA.size());
+  for(int f = 0; f < framesA.size(); f++)
+  {
+    const QJsonObject frameA = framesA.at(f).toObject(), frameB = framesB.at(f).toObject();
+    QCOMPARE(frameB.value("ActualFrameDuration"), frameA.value("ActualFrameDuration"));
+    QVERIFY(frameA.contains("DecayFactor"));
+    // (images without decay correction have no decay factor)
+    QCOMPARE(frameB.value("DecayFactor"), decayCorrection ? frameA.value("DecayFactor") : QJsonValue(QJsonValue::Undefined));
+    if(frameA.contains("DeadTimeFactor"))
+      QCOMPARE(frameB.value("DeadTimeFactor"), frameA.value("DeadTimeFactor"));
+    if(frameA.contains("FrameReferenceTime"))
+      QCOMPARE(frameB.value("FrameReferenceTime"), frameA.value("FrameReferenceTime"));
+    // the times of the frames are those of the images now
+    const QJsonObject sectionA = frameA.value("DICOM").toObject(), sectionB = frameB.value("DICOM").toObject();
+    QVERIFY(sectionB.contains("FrameAcquisitionDateTime") == false && sectionB.contains("FrameReferenceDateTime") == false &&
+            sectionB.contains("FrameAcquisitionDuration") == false);
+    // (the date is the same in all images of the series)
+    if(sectionA.contains("FrameAcquisitionDateTime"))
+      QCOMPARE(b.value("DICOM").toObject().value("AcquisitionDate").toString() + sectionB.value("AcquisitionTime").toString(),
+               sectionA.value("FrameAcquisitionDateTime").toString());
+  }
+
+  // PET images without the functional groups; the functional groups that are no part of
+  // the layout of a frame are kept as they are
+  const QJsonObject sectionA = a.value("DICOM").toObject(), sectionB = b.value("DICOM").toObject();
+  QCOMPARE(sectionB.value("SOPClassUID").toString(), QString("1.2.840.10008.5.1.4.1.1.128"));
+  QVERIFY(sectionA.value("SOPClassUID").toString() != sectionB.value("SOPClassUID").toString());
+  foreach(const QString& key, QStringList() << "SharedFunctionalGroupsSequence" << "PerFrameFunctionalGroupsSequence"
+                                              << "DimensionIndexSequence" << "DimensionOrganizationSequence" << "NumberOfFrames")
+    QVERIFY2(sectionB.contains(key) == false, qPrintable(key));
+  if(sectionA.contains("PETFrameTypeSequence"))
+    QCOMPARE(sectionB.value("PETFrameTypeSequence"), sectionA.value("PETFrameTypeSequence"));
 }
 
 // The methods of CDicomFile itself: the main header and the matrices of a series, read

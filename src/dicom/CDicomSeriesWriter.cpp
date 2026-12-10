@@ -678,6 +678,18 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
   d.setAttributes(attributes, CMedIOHeaderDictionary::FrameHeader);
   const bool nonAscii = d.hasNonAscii() || own.hasNonAscii();
 
+  // the times of a frame of a multi-frame image, which the images of a PET series give
+  // with other elements: the start of its acquisition is their Acquisition Date and Time
+  QRegExp frameAcquisition("^(\\d{8})(\\d{6}(\\.\\d{1,6})?)([+-]\\d{4})?$");
+  if((d.text(DicomTag::AcquisitionDate).isEmpty() || d.text(DicomTag::AcquisitionTime).isEmpty()) &&
+     frameAcquisition.exactMatch(d.text(DicomTag::FrameAcquisitionDateTime))) {
+    d.insert(CDicomDataSet::Element(DicomTag::AcquisitionDate, "DA", frameAcquisition.cap(1).toLatin1()));
+    d.insert(CDicomDataSet::Element(DicomTag::AcquisitionTime, "TM", frameAcquisition.cap(2).toLatin1()));
+  }
+  d.remove(DicomTag::FrameAcquisitionDateTime);
+  d.remove(DicomTag::FrameReferenceDateTime);
+  d.remove(DicomTag::FrameAcquisitionDuration);
+
   // the frame times: the duration, and the time the activity has its mean of the frame
   // at. The Frame Reference Time of the attributes is kept if it is that time or the
   // middle of the frame, which is what images give as well: the start of a frame is

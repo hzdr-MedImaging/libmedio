@@ -29,6 +29,7 @@
 # tests need pydicom; those of the test data and of the fixtures are skipped if
 # the data is not available.
 
+import json
 import os
 import pathlib
 
@@ -521,7 +522,65 @@ def test_series_as_new_series(tmp_path, name):
 
 
 @needs_fixtures
-@pytest.mark.parametrize("name, modality", [("ct-tilted", "CT"), ("mr-temporal", "MR"), ("single-slice", "OT")])
+@pytest.mark.parametrize("name", ["enhanced-pet", "legacy-pet"])
+def test_multi_frame_image_as_series(tmp_path, name):
+    """A PET series read from a multi-frame image is written as PET images, one per slice:
+    the frames of the source as pydicom and numpy give them (series.json), each at its
+    position and with its scaling and times."""
+    with open(FIXTURE_DIR / "series.json", encoding="utf-8") as f:
+        (series,) = json.load(f)["directories"][name]
+    source = FIXTURE_DIR / "series" / name
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        for n in f.frame_numbers():
+            out.write_volume(f.read_volume(n), n)
+
+    (original,) = [pydicom.dcmread(p) for p in source.iterdir()]
+    volumes = series["volumes"]
+    slices, rows, columns = series["slices"], series["rows"], series["columns"]
+    images = read_series(tmp_path / "series")
+    assert_series(images, len(volumes))
+    assert len(images) == len(volumes) * slices == int(original.NumberOfFrames)
+
+    for k, volume in enumerate(volumes):
+        affine = np.array(volume["affine"])
+        values = np.array(volume["values"]).reshape(slices, rows, columns)
+        stored = np.array(volume["stored"]).reshape(slices, rows, columns)
+        for z in range(slices):
+            # the image of the slice among those of the frame (their order is the one of the writer)
+            (d,) = [image for image in images[k * slices:(k + 1) * slices]
+                    if np.abs(np.array([float(v) for v in image.ImagePositionPatient]) - affine[:, 3] - z * affine[:, 2]).max() < 1e-3]
+            # no multi-frame image, and nothing of its functional groups and dimensions
+            for keyword in ("NumberOfFrames", "SharedFunctionalGroupsSequence", "PerFrameFunctionalGroupsSequence",
+                            "DimensionIndexSequence", "DimensionOrganizationSequence", "FrameAcquisitionDateTime"):
+                assert keyword not in d, keyword
+            assert (d.Rows, d.Columns) == (rows, columns)
+            # the pixels at the positions the affine of the reference gives
+            column, row = np.meshgrid(np.arange(columns), np.arange(rows), indexing="xy")
+            index = np.stack([column, row, np.full((rows, columns), z), np.ones((rows, columns))], axis=-1)
+            assert pixel_positions(d) == pytest.approx(index @ affine.T, abs=1e-4)
+            # 16 bit integers without intercept are written as they are, with their scale factor
+            assert np.array_equal(d.pixel_array, stored[z])
+            assert float(d.RescaleSlope) == pytest.approx(volume["scale_factors"][z], rel=1e-9)
+            assert d.pixel_array * float(d.RescaleSlope) == pytest.approx(values[z], rel=1e-9)
+            assert int(d.ActualFrameDuration) == round(series["frame_duration_s"][k] * 1000)
+            assert d.Units == "BQML"
+            assert d.SeriesInstanceUID != original.SeriesInstanceUID
+            assert d.StudyInstanceUID == original.StudyInstanceUID
+            assert d.PatientID == original.PatientID
+    # the acquisition of the frames of the Enhanced PET image, which gives their date and time
+    if name == "enhanced-pet":
+        assert [str(images[k * slices].AcquisitionTime) for k in range(2)] == ["170456.25", "170506.25"]
+    # the times of the frames: the Frame Reference Time is the time of the mean activity
+    # of a frame, or its middle if the source says so
+    for k in range(len(volumes)):
+        start, duration = series["frame_start_s"][k], series["frame_duration_s"][k]
+        reference = float(images[k * slices].FrameReferenceTime) / 1000.0
+        assert start < reference <= start + duration / 2 + 1e-6
+
+
+@needs_fixtures
+@pytest.mark.parametrize("name, modality", [("ct-tilted", "CT"), ("mr-temporal", "MR"), ("single-slice", "OT"),
+                                            ("enhanced-mr", "MR"), ("nm-tomo", "NM"), ("rt-dose", "RTDOSE")])
 def test_series_of_other_modalities(tmp_path, name, modality):
     with pmedio.open(FIXTURE_DIR / "series" / name) as source:
         with pytest.raises(ValueError, match="images of the modality %s cannot be written yet" % modality):

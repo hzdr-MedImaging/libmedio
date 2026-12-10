@@ -51,7 +51,7 @@ pipelines and conversions do not have to know the formats they work with.
 | Siemens Concorde microPET | `.img` + `.img.hdr` | read | images, sinograms |
 | HDF5 (layout of libmedio, [docs/hdf5.md](docs/hdf5.md); optional) | `.h5`, `.hdf5`, `.hdf` | read, write | images with frames, gates and bed positions |
 | HDF5 files of ITK and MINC 2 (optional, with HDF5 support) | `.h5`/`.hdf5` (ITK), `.mnc` (MINC 2) | read, write | images with frames |
-| DICOM ([docs/dicom.md](docs/dicom.md)) | the directory of a series or one of its files | read, write (PET images) | image series of any modality, one image per file, without compression; written: PET series (modality PT), MR and CT are to follow |
+| DICOM ([docs/dicom.md](docs/dicom.md)) | the directory of a series or one of its files | read, write (PET images) | image series of any modality, one image per file or multi-frame images (Enhanced PET/MR/CT, tomographic NM, RT Dose), without compression; written: PET series (modality PT), MR and CT are to follow |
 
 "All languages" is the format independent interface of C++, Python and R;
 the C++ format classes (`CECATFile`, `CNIFTIFile`, `CPhilipsFile`,

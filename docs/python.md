@@ -142,7 +142,9 @@ with pmedio.open("study/pet/IM0001.dcm") as f:       # the series of the file
 ```
 A directory with several series is opened with a file of the series to read;
 a series that cannot be read (missing slices, compressed pixel data) raises a
-`ValueError` with the reason.
+`ValueError` with the reason. The frames of multi-frame images (Enhanced PET,
+MR and CT, tomographic NM images, RT Dose) are slices like the images of
+single files.
 
 A series is written with `format=pmedio.Format.DICOM` (or `format="dicom"`)
 into the directory of the given name, which tells no format by itself:

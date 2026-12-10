@@ -52,6 +52,10 @@ needs_fixtures = pytest.mark.skipif(not (FIXTURE_DIR / "series.json").is_file(),
 DATASETS = ["pet-static", "pet-dynamic", "pet-bladder-static", "pet-bladder-dynamic"]
 # the synthetic series that are alone in their directory
 SERIES = ["pet-oblique", "ct-tilted", "mr-temporal", "float-timed", "intercepts", "single-slice"]
+# series of multi-frame images, whose frames are the slices: images with functional groups
+# (Enhanced PET and MR, a legacy converted image), tomographic NM images and RT Dose
+MULTI_FRAME = ["enhanced-pet", "enhanced-mr", "enhanced-mr-echoes", "legacy-pet", "nm-tomo", "nm-gated", "rt-dose",
+               "rt-dose-z"]
 
 
 def series_json():
@@ -158,7 +162,7 @@ def test_load_dataset():
 # the synthetic series
 
 @needs_fixtures
-@pytest.mark.parametrize("name", SERIES)
+@pytest.mark.parametrize("name", SERIES + MULTI_FRAME)
 def test_read_series(name):
     (series,) = series_json()[name]
     directory = FIXTURE_DIR / "series" / name
@@ -259,6 +263,33 @@ def test_series_that_cannot_be_read(tmp_path):
 
 
 @needs_fixtures
+@pytest.mark.parametrize("name, reason", [
+    ("nm-planar.dcm", "is an NM image of the type STATIC, whose frames are no slices of a volume"),
+    ("groups-missing.dcm", "has the functional groups of 1 of its 2 frames"),
+    ("secondary-capture.dcm", r"is a multi-frame image \(2 frames\) whose frames have no positions"),
+    ("rt-dose-oblique.dcm", "it gives the z coordinates of axial planes"),
+])
+def test_multi_frame_images_that_are_no_volumes(name, reason):
+    with pytest.raises(ValueError, match=reason):
+        pmedio.open(FIXTURE_DIR / "series" / "no-volumes" / name)
+
+
+@needs_fixtures
+def test_multi_frame_image():
+    """One file holds all slices of the volumes; the unit of an Enhanced PET image is the
+    one of its real world values."""
+    directory = FIXTURE_DIR / "series" / "enhanced-pet"
+    (series,) = series_json()["enhanced-pet"]
+    assert series["images"] == 6 and len(list(directory.iterdir())) == 1
+    image = pmedio.load(directory)
+    assert image.data.shape == (series["columns"], series["rows"], series["slices"], 2)
+    assert image.attributes["Units"] == "BQML"
+    assert "PerFrameFunctionalGroupsSequence" not in image.attributes["DICOM"]
+    assert image.frame_start == pytest.approx(series["frame_start_s"])
+    assert image.frame_duration == pytest.approx(series["frame_duration_s"])
+
+
+@needs_fixtures
 @pytest.mark.parametrize("extension", ["nii", "h5", "v"])
 def test_other_elements_in_other_formats(tmp_path, extension):
     """NIfTI and HDF5 files store the section "DICOM" of the attributes, an ECAT7 file
@@ -286,7 +317,7 @@ def test_other_elements_in_other_formats(tmp_path, extension):
 # series written into NIfTI files, read with nibabel
 
 @needs_fixtures
-@pytest.mark.parametrize("name", SERIES)
+@pytest.mark.parametrize("name", SERIES + MULTI_FRAME)
 def test_series_to_nifti(tmp_path, name):
     nib = pytest.importorskip("nibabel")
     (series,) = series_json()[name]

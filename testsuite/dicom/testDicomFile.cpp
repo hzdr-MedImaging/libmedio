@@ -155,6 +155,7 @@ class TestDicomFile : public QObject
     void matrixRepresentations();
     void obliqueAxes();
     void twoSeries();
+    void multiFrameImages();
     void fileNames();
     void notReadable_data();
     void notReadable();
@@ -176,7 +177,7 @@ void TestDicomFile::initTestCase()
   QString error;
   m_series = medioReadJson(fixture("series.json"), &error).value("directories").toObject();
   QVERIFY2(error.isEmpty(), qPrintable(error));
-  QVERIFY(m_series.size() >= 7);
+  QVERIFY(m_series.size() >= 15);
 }
 
 // files and directories that are DICOM, and those that are not
@@ -424,11 +425,14 @@ void TestDicomFile::compareSeries(CMedIOData& file, const QJsonObject& expected,
   QCOMPARE(dicom->numFrames(), volumes.size());
   QCOMPARE(file.frameNumbers().size(), volumes.size());
 
-  // the files in the order of the volumes and slices
+  // the files in the order of the volumes and slices; a multi-frame image, which holds
+  // several slices, where its first slice is
   QStringList names;
   foreach(const QJsonValue& volume, volumes) {
-    foreach(const QJsonValue& name, volume.toObject().value("files").toArray())
-      names << QDir(directory).filePath(name.toString());
+    foreach(const QJsonValue& name, volume.toObject().value("files").toArray()) {
+      if(names.contains(QDir(directory).filePath(name.toString())) == false)
+        names << QDir(directory).filePath(name.toString());
+    }
   }
   QStringList actualNames;
   foreach(const QString& name, dicom->seriesFileNames())
@@ -549,6 +553,15 @@ void TestDicomFile::series()
   if(QTest::currentTestFailed())
     return;
 
+  // what the directory is listed with: the frames of a multi-frame image are images
+  const QList<CDicomFile::Series> found = CDicomFile::seriesOf(directory);
+  QCOMPARE(found.size(), 1);
+  QCOMPARE(found.first().instanceUID, expected.value("series_instance_uid").toString());
+  QCOMPARE(found.first().modality, expected.value("modality").toString());
+  QCOMPARE(found.first().description, expected.value("description").toString());
+  QCOMPARE(found.first().number, expected.value("number").toInt());
+  QCOMPARE(found.first().images, expected.value("images").toInt());
+
   // closed and opened again
   file->close();
   QVERIFY(file->isOpen() == false);
@@ -567,10 +580,15 @@ void TestDicomFile::seriesOfFile_data()
   foreach(const QString& name, m_series.keys()) {
     const QJsonArray all = m_series.value(name).toArray();
     for(int s=0; s < all.size(); s++) {
+      QStringList files;   // (a multi-frame image is the file of several slices)
       foreach(const QJsonValue& volume, all.at(s).toObject().value("volumes").toArray()) {
-        foreach(const QJsonValue& fileName, volume.toObject().value("files").toArray())
-          QTest::newRow(qPrintable(name + "/" + fileName.toString())) << name << s << fileName.toString();
+        foreach(const QJsonValue& fileName, volume.toObject().value("files").toArray()) {
+          if(files.contains(fileName.toString()) == false)
+            files << fileName.toString();
+        }
       }
+      foreach(const QString& fileName, files)
+        QTest::newRow(qPrintable(name + "/" + fileName)) << name << s << fileName;
     }
   }
 }
@@ -909,6 +927,71 @@ void TestDicomFile::twoSeries()
 }
 
 // the files of a series: those of the open series, the name given otherwise
+// Multi-frame images: the frames are the slices of the volumes, whichever file holds
+// them. (The volumes, their values, positions, times and attributes are compared with
+// pydicom for every series of series.json, see series().)
+void TestDicomFile::multiFrameImages()
+{
+  // one file with all slices of two volumes; its frames are not stored in their order
+  const QString pet = fixture("series/enhanced-pet");
+  CDicomFile file(pet);
+  QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+  QCOMPARE(file.numFrames(), 2);
+  QCOMPARE(file.seriesFileNames(), QStringList() << QDir(pet).filePath("enhanced-pet.dcm"));
+  QCOMPARE(file.fileNames(), file.seriesFileNames());
+  QCOMPARE(m_series.value("enhanced-pet").toArray().first().toObject().value("volumes").toArray().first().toObject()
+           .value("frames").toArray(), QJsonArray() << 4 << 6 << 2);
+
+  // the functional groups are no elements of the section "DICOM", and neither is what
+  // they tell of a frame that the volumes give; the other functional groups are
+  QJsonObject attributes;
+  QVERIFY(file.readAttributes(attributes));
+  QCOMPARE(attributes.value("Units").toString(), QString("BQML"));
+  const QJsonObject section = attributes.value("DICOM").toObject();
+  const QStringList layout = QStringList() << "SharedFunctionalGroupsSequence" << "PerFrameFunctionalGroupsSequence"
+                                            << "PlanePositionSequence" << "PixelMeasuresSequence" << "FrameContentSequence"
+                                            << "DimensionIndexSequence" << "DimensionIndexValues" << "InStackPositionNumber"
+                                            << "StackID" << "NumberOfFrames" << "RescaleSlope" << "ImagePositionPatient"
+                                            << "RealWorldValueMappingSequence";
+  foreach(const QString& key, layout)
+    QVERIFY2(section.contains(key) == false, qPrintable(key));
+  QVERIFY(section.contains("PETFrameTypeSequence"));
+  QCOMPARE(section.value("RescaleType").toString(), QString("US"));
+  const QJsonArray frames = attributes.value("Frames").toArray();
+  QCOMPARE(frames.size(), 2);
+  QCOMPARE(frames.at(1).toObject().value("DICOM").toObject().value("TemporalPositionIndex").toInt(), 2);
+
+  // a volume in two files, each with two of its slices; any of them opens the series
+  const QString mr = fixture("series/enhanced-mr");
+  CDicomFile second(QDir(mr).filePath("mr2.dcm"));
+  QVERIFY2(second.open(QIODevice::ReadOnly), qPrintable(second.openError()));
+  QCOMPARE(second.numFrames(), 1);
+  QCOMPARE(second.seriesFileNames(), QStringList() << QDir(mr).filePath("mr1.dcm") << QDir(mr).filePath("mr2.dcm"));
+  CMedIOVolume volume;
+  QVERIFY(second.readVolume(volume, 1));
+  QCOMPARE(volume.dimension(2), 4);
+
+  // a file that is gone when its frames are read
+  const QString copy = copyOf(m_tmp, "enhanced-mr-copy", mr);
+  CDicomFile third(copy);
+  QVERIFY2(third.open(QIODevice::ReadOnly), qPrintable(third.openError()));
+  QVERIFY(QFile::remove(QDir(copy).filePath("mr2.dcm")));
+  QVERIFY(third.readVolume(volume, 1) == false);
+  QByteArray* matrix = NULL;
+  CDicomFrameHeader* frameHeader = NULL;
+  QVERIFY(third.readMatrix(matrix, frameHeader, 1) == false && matrix == NULL && frameHeader == NULL);
+
+  // the multi-frame images that are no volumes are listed with their frames, but not read
+  const QString other = fixture("series/no-volumes");
+  const QList<CDicomFile::Series> found = CDicomFile::seriesOf(other);
+  QCOMPARE(found.size(), 4);
+  foreach(const CDicomFile::Series& series, found)
+    QCOMPARE(series.images, 2);
+  CDicomFile directory(other);
+  QVERIFY(directory.open(QIODevice::ReadOnly) == false);
+  QVERIFY2(directory.openError().contains("holds 4 series"), qPrintable(directory.openError()));
+}
+
 void TestDicomFile::fileNames()
 {
   const QString directory = fixture("series/two-series");
@@ -976,6 +1059,41 @@ void TestDicomFile::notReadable_data()
     second.resize(second.readAll().indexOf("Single slice") + 6);    // within its Series Description
   second.close();
   QTest::newRow("truncated data set") << truncated << "image.dcm";
+
+  // multi-frame images whose frames are no slices of a volume, or cannot be told to be
+  const QString other = fixture("series/no-volumes");
+  QTest::newRow("planar NM image") << QDir(other).filePath("nm-planar.dcm")
+                                   << "is an NM image of the type STATIC, whose frames are no slices of a volume";
+  QTest::newRow("functional groups missing") << QDir(other).filePath("groups-missing.dcm")
+                                             << "has the functional groups of 1 of its 2 frames";
+  QTest::newRow("secondary capture") << QDir(other).filePath("secondary-capture.dcm")
+                                     << "is a multi-frame image (2 frames) whose frames have no positions";
+  QTest::newRow("oblique dose at z coordinates") << QDir(other).filePath("rt-dose-oblique.dcm")
+                                                 << "it gives the z coordinates of axial planes";
+
+  // a multi-frame image without the pixels of its last frame, and one that ends within them
+  const QString petFile = fixture("series/enhanced-pet/enhanced-pet.dcm");
+  QString frames = copyOf(m_tmp, "frames-truncated", fixture("series/enhanced-pet"));
+  QFile fourth(QDir(frames).filePath("enhanced-pet.dcm"));
+  if(fourth.open(QIODevice::ReadWrite))
+    fourth.resize(fourth.size() - 10);
+  fourth.close();
+  QTest::newRow("truncated frames") << frames << "ends within its pixel data";
+  frames = copyOf(m_tmp, "frames-missing", fixture("series/enhanced-pet"), QStringList() << "enhanced-pet.dcm");
+  QFile fifth(petFile);
+  QFile shorter(QDir(frames).filePath("short.dcm"));
+  if(fifth.open(QIODevice::ReadOnly) && shorter.open(QIODevice::WriteOnly)) {
+    // (the pixel data is the last element: 6 frames of 5 x 6 values of 16 bits; one frame less)
+    QByteArray data = fifth.readAll();
+    const int length = 6 * 5 * 6 * 2;
+    data.chop(5 * 6 * 2);
+    const quint32 less = length - 5 * 6 * 2;
+    const char bytes[4] = { char(less & 0xFF), char((less >> 8) & 0xFF), 0, 0 };
+    data.replace(data.size() - int(less) - 4, 4, QByteArray(bytes, 4));
+    shorter.write(data);
+  }
+  shorter.close();
+  QTest::newRow("frames missing") << frames << "has pixel data of 300 bytes instead of 360";
 
   // a damaged file among the images of a series: the series is not read without it
   QString damaged = copyOf(m_tmp, "damaged", tilted);

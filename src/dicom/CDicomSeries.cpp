@@ -33,6 +33,7 @@
 #include <QFileInfo>
 #include <QMap>
 #include <QRegExp>
+#include <QSet>
 #include <QTime>
 
 #include <algorithm>
@@ -195,6 +196,104 @@ QString baseName(const QString& fileName)
   return QFileInfo(fileName).fileName();
 }
 
+// the first item of a sequence of a data set, NULL if it has none
+const CDicomDataSet* firstItem(const CDicomDataSet& d, quint32 tag)
+{
+  const CDicomDataSet::Element* e = d.find(tag);
+  return (e != NULL && e->items.isEmpty() == false) ? &e->items.first() : NULL;
+}
+
+//---------------------------------------------------------------------------------------------
+// multi-frame images with functional groups
+
+const char* const NuclearMedicineImageStorage = "1.2.840.10008.5.1.4.1.1.20";
+
+bool hasFunctionalGroups(const CDicomDataSet& d)
+{
+  return d.contains(DicomTag::SharedFunctionalGroupsSequence) || d.contains(DicomTag::PerFrameFunctionalGroupsSequence);
+}
+
+// the functional groups that are given by the elements of their item (see CDicomSeries.h)
+bool isHoistedGroup(quint32 tag)
+{
+  switch(tag) {
+    case 0x00189736:   // PET Frame Correction Factors Sequence
+    case 0x00209111:   // Frame Content Sequence
+    case 0x00209113:   // Plane Position Sequence
+    case 0x00209116:   // Plane Orientation Sequence
+    case 0x00209170:   // Unassigned Shared Converted Attributes Sequence
+    case 0x00209171:   // Unassigned Per-Frame Converted Attributes Sequence
+    case 0x00289110:   // Pixel Measures Sequence
+    case 0x00289145:   // Pixel Value Transformation Sequence
+      return true;
+    default:
+      break;
+  }
+  return false;
+}
+
+// add functional groups to the elements of a frame; elements that are there are replaced
+void addFunctionalGroups(CDicomDataSet& d, const CDicomDataSet& groups)
+{
+  foreach(const CDicomDataSet::Element& e, groups.elements()) {
+    if(isHoistedGroup(e.tag) && e.items.isEmpty() == false) {
+      foreach(const CDicomDataSet::Element& nested, e.items.first().elements()) {
+        // (the text of the frame is the one of the image)
+        if(nested.tag != DicomTag::SpecificCharacterSet)
+          d.insert(nested);
+      }
+    } else {
+      d.insert(e);
+    }
+  }
+}
+
+// the elements all frames of an image with functional groups have: those of the image
+// without its functional groups, and the functional groups the frames share
+CDicomDataSet sharedDataSet(const CDicomDataSet& d)
+{
+  CDicomDataSet result = d;
+  result.remove(DicomTag::SharedFunctionalGroupsSequence);
+  result.remove(DicomTag::PerFrameFunctionalGroupsSequence);
+  const CDicomDataSet* shared = firstItem(d, DicomTag::SharedFunctionalGroupsSequence);
+  if(shared != NULL)
+    addFunctionalGroups(result, *shared);
+  return result;
+}
+
+// the unit of the values of a frame as Units (0054,1001) of PET: the UCUM code of the
+// first Real World Value Mapping, if it is one of the PET units (PS3.16 CID 84); empty otherwise
+QByteArray unitsOfMapping(const CDicomDataSet& d)
+{
+  static const struct { const char* ucum; const char* units; } codes[] = {
+    { "bq/ml", "BQML" }, { "{counts}", "CNTS" }, { "{counts}/s", "CPS" }, { "{propcounts}", "PROPCNTS" },
+    { "{propcounts}/s", "PROPCPS" }, { "cm2", "CM2" }, { "cm2/ml", "CM2ML" }, { "%", "PCNT" },
+    { "mg/min/ml", "MGMINML" }, { "umol/min/ml", "UMOLMINML" }, { "ml/min/g", "MLMING" }, { "ml/g", "MLG" },
+    { "/cm", "1CM" }, { "umol/ml", "UMOLML" }, { "ml/min/ml", "MLMINML" }, { "ml/ml", "MLML" }, { "g/ml", "GML" },
+  };
+
+  const CDicomDataSet* mapping = firstItem(d, DicomTag::RealWorldValueMappingSequence);
+  const CDicomDataSet* unit = (mapping != NULL) ? firstItem(*mapping, DicomTag::MeasurementUnitsCodeSequence) : NULL;
+  if(unit == NULL || unit->text(DicomTag::CodingSchemeDesignator) != "UCUM")
+    return QByteArray();
+
+  // (litres are written "l" and "L")
+  const QString code = unit->text(DicomTag::CodeValue).toLower();
+  for(unsigned i=0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+    if(code == QLatin1String(codes[i].ucum))
+      return QByteArray(codes[i].units);
+  }
+  return QByteArray();
+}
+
+struct LexicographicLess
+{
+  bool operator()(const QVector<double>& a, const QVector<double>& b) const
+  {
+    return std::lexicographical_compare(a.constBegin(), a.constEnd(), b.constBegin(), b.constEnd());
+  }
+};
+
 //---------------------------------------------------------------------------------------------
 // the section "DICOM" of the attributes
 
@@ -279,7 +378,8 @@ QJsonObject sectionOf(CDicomDataSet elements, bool main)
 
 // elements that are no part of the section: group lengths, the pixels with their overlays
 // and curves, the character set the text is decoded with, and what the volumes give: the
-// matrix, the stored values, their scaling and the position of an image
+// matrix, the stored values, their scaling, the position of an image and the place of a
+// frame in a multi-frame image
 bool CDicomSeries::isLayoutElement(quint32 tag)
 {
   const quint32 group = tag >> 16;
@@ -315,6 +415,24 @@ bool CDicomSeries::isLayoutElement(quint32 tag)
     case 0x00540101:   // Number of Time Slices
     case DicomTag::ImageIndex:
     case DicomTag::DataSetTrailingPadding:
+    // the frames of a multi-frame image: their order, their positions and their scaling
+    case 0x00540010:   // Energy Window Vector
+    case 0x00540020:   // Detector Vector
+    case 0x00540030:   // Phase Vector
+    case 0x00540050:   // Rotation Vector
+    case 0x00540060:   // R-R Interval Vector
+    case 0x00540070:   // Time Slot Vector
+    case DicomTag::SliceVector:
+    case 0x00540090:   // Angular View Vector
+    case 0x00540100:   // Time Slice Vector
+    case 0x00209056:   // Stack ID
+    case DicomTag::InStackPositionNumber:
+    case DicomTag::DimensionIndexValues:
+    case 0x00209221:   // Dimension Organization Sequence
+    case DicomTag::DimensionIndexSequence:
+    case 0x00209311:   // Dimension Organization Type
+    case DicomTag::GridFrameOffsetVector:
+    case DicomTag::DoseGridScaling:
       return true;
     default:
       break;
@@ -333,7 +451,7 @@ double CDicomSeries::meanTime(double duration, double halfLife)
 }
 
 CDicomSeries::Image::Image()
-  : seriesNumber(0), encapsulated(false), pixelLength(0), complete(true), pixelTag(0), rows(0), columns(0), samples(1),
+  : frame(0), seriesNumber(0), encapsulated(false), pixelLength(0), complete(true), pixelTag(0), rows(0), columns(0), samples(1),
     numberOfFrames(1),
     bitsAllocated(0), bitsStored(0), highBit(0), isSigned(false), hasPosition(false), hasOrientation(false),
     hasSpacing(false), thickness(0.0), location(0.0), slope(1.0), intercept(0.0), hasDuration(false),
@@ -370,39 +488,33 @@ bool CDicomSeries::isEmpty() const
   return m_volumes.isEmpty();
 }
 
-// what the data set of a file tells about its image; false if it has none
-bool CDicomSeries::describe(const CDicomInstance& instance, Image& image)
+QString CDicomSeries::nameOf(const Image& image)
+{
+  QString name = baseName(image.fileName);
+  if(image.numberOfFrames > 1)
+    name += QString(" (frame %1)").arg(image.frame + 1);
+  return name;
+}
+
+// the elements of an image of a file: those of the data set, or of a frame of a
+// multi-frame image with functional groups (see CDicomSeries.h)
+CDicomDataSet CDicomSeries::imageDataSet(const CDicomInstance& instance, int frame)
 {
   const CDicomDataSet& d = instance.dataSet();
+  if(hasFunctionalGroups(d) == false)
+    return d;
 
-  image = Image();
-  if(instance.pixelTag() == 0)
-    return false;
+  CDicomDataSet result = sharedDataSet(d);
+  const CDicomDataSet::Element* perFrame = d.find(DicomTag::PerFrameFunctionalGroupsSequence);
+  if(perFrame != NULL && frame >= 0 && frame < perFrame->items.size())
+    addFunctionalGroups(result, perFrame->items[frame]);
+  return result;
+}
 
-  image.fileName = instance.fileName();
-  image.seriesInstanceUID = d.text(DicomTag::SeriesInstanceUID);
-  image.sopClassUID = d.text(DicomTag::SOPClassUID);
-  image.modality = d.text(DicomTag::Modality);
-  image.description = d.text(DicomTag::SeriesDescription);
-  image.seriesNumber = static_cast<int>(d.number(DicomTag::SeriesNumber, 0.0));
-  image.transferSyntax = instance.transferSyntax().name;
-  image.encapsulated = (instance.pixelLength() < 0);
-  image.pixelLength = instance.pixelLength();
-  // (the size of a deflated data set is known when it is read)
-  image.complete = image.encapsulated || instance.transferSyntax().deflated ||
-                   QFileInfo(instance.fileName()).size() >= instance.pixelOffset() + instance.pixelLength();
-
-  image.pixelTag = instance.pixelTag();
-  image.rows = static_cast<int>(d.number(DicomTag::Rows, 0.0));
-  image.columns = static_cast<int>(d.number(DicomTag::Columns, 0.0));
-  image.samples = static_cast<int>(d.number(DicomTag::SamplesPerPixel, 1.0));
-  image.numberOfFrames = static_cast<int>(d.number(DicomTag::NumberOfFrames, 1.0));
-  image.photometric = d.text(DicomTag::PhotometricInterpretation);
-  image.bitsAllocated = static_cast<int>(d.number(DicomTag::BitsAllocated, 0.0));
-  image.bitsStored = static_cast<int>(d.number(DicomTag::BitsStored, image.bitsAllocated));
-  image.highBit = static_cast<int>(d.number(DicomTag::HighBit, image.bitsStored - 1));
-  image.isSigned = (d.number(DicomTag::PixelRepresentation, 0.0) == 1.0);
-
+// what the elements of an image tell about its position, its scaling, its times and what
+// tells the volumes apart
+void CDicomSeries::describeImage(const CDicomDataSet& d, Image& image)
+{
   QList<double> values;
   if(d.numbers(DicomTag::ImagePositionPatient, values) && values.size() >= 3) {
     image.hasPosition = true;
@@ -427,6 +539,9 @@ bool CDicomSeries::describe(const CDicomInstance& instance, Image& image)
   if(image.slope == 0.0)
     image.slope = 1.0;
   image.intercept = d.number(DicomTag::RescaleIntercept, 0.0);
+  // the dose of RT Dose
+  if(d.hasNumbers(DicomTag::RescaleSlope) == false && d.number(DicomTag::DoseGridScaling, 0.0) > 0.0)
+    image.slope = d.number(DicomTag::DoseGridScaling);
 
   // the values that tell the volumes of a series apart
   const double index = d.number(DicomTag::ImageIndex, 0.0);
@@ -458,15 +573,212 @@ bool CDicomSeries::describe(const CDicomInstance& instance, Image& image)
     image.hasDuration = true;
     image.duration = d.number(DicomTag::ActualFrameDuration);
   }
-  const CDicomDataSet::Element* radiopharmaceutical = d.find(DicomTag::RadiopharmaceuticalInformationSequence);
-  if(radiopharmaceutical != NULL && radiopharmaceutical->items.isEmpty() == false)
-    image.halfLife = radiopharmaceutical->items.first().number(DicomTag::RadionuclideHalfLife, 0.0);
+  const CDicomDataSet* radiopharmaceutical = firstItem(d, DicomTag::RadiopharmaceuticalInformationSequence);
+  if(radiopharmaceutical != NULL)
+    image.halfLife = radiopharmaceutical->number(DicomTag::RadionuclideHalfLife, 0.0);
+}
+
+// what a file tells about its images: its image, or the frames of a multi-frame image,
+// each with its elements (see CDicomSeries.h). all: every frame, otherwise only the
+// first one. An image that cannot be a slice of a volume is described once, with the reason.
+// false if the file holds no image
+bool CDicomSeries::describe(const CDicomInstance& instance, QList<Image>& images, QList<CDicomDataSet>& dataSets, bool all)
+{
+  const CDicomDataSet& d = instance.dataSet();
+
+  images.clear();
+  dataSets.clear();
+  if(instance.pixelTag() == 0)
+    return false;
+
+  // what all images of the file share
+  Image file;
+  file.fileName = instance.fileName();
+  file.seriesInstanceUID = d.text(DicomTag::SeriesInstanceUID);
+  file.sopClassUID = d.text(DicomTag::SOPClassUID);
+  file.modality = d.text(DicomTag::Modality);
+  file.description = d.text(DicomTag::SeriesDescription);
+  file.seriesNumber = static_cast<int>(d.number(DicomTag::SeriesNumber, 0.0));
+  file.transferSyntax = instance.transferSyntax().name;
+  file.encapsulated = (instance.pixelLength() < 0);
+  file.pixelLength = instance.pixelLength();
+  // (the size of a deflated data set is known when it is read)
+  file.complete = file.encapsulated || instance.transferSyntax().deflated ||
+                  QFileInfo(instance.fileName()).size() >= instance.pixelOffset() + instance.pixelLength();
+
+  file.pixelTag = instance.pixelTag();
+  file.rows = static_cast<int>(d.number(DicomTag::Rows, 0.0));
+  file.columns = static_cast<int>(d.number(DicomTag::Columns, 0.0));
+  file.samples = static_cast<int>(d.number(DicomTag::SamplesPerPixel, 1.0));
+  file.numberOfFrames = qMax(1, static_cast<int>(d.number(DicomTag::NumberOfFrames, 1.0)));
+  file.photometric = d.text(DicomTag::PhotometricInterpretation);
+  file.bitsAllocated = static_cast<int>(d.number(DicomTag::BitsAllocated, 0.0));
+  file.bitsStored = static_cast<int>(d.number(DicomTag::BitsStored, file.bitsAllocated));
+  file.highBit = static_cast<int>(d.number(DicomTag::HighBit, file.bitsStored - 1));
+  file.isSigned = (d.number(DicomTag::PixelRepresentation, 0.0) == 1.0);
+
+  const int frames = file.numberOfFrames;
+  const bool groups = hasFunctionalGroups(d);
+  const bool nm = groups == false && (file.sopClassUID == NuclearMedicineImageStorage || file.modality == "NM") &&
+                  (frames > 1 || d.hasNumbers(DicomTag::ImagePositionPatient, 3) == false);
+  const bool dose = groups == false && nm == false && frames > 1 && d.contains(DicomTag::GridFrameOffsetVector);
+
+  // the frames that are described: an image whose pixel data cannot hold its frames or
+  // cannot be read is not read anyway
+  const qint64 frameBytes = static_cast<qint64>(qMax(0, file.rows)) * qMax(0, file.columns) *
+                            CMedIOVolume::bytesPerVoxel(storedType(file.pixelTag, file.bitsAllocated, file.isSigned));
+  int count = all ? frames : 1;
+  if(count > 1 && (file.encapsulated || frameBytes <= 0 || file.pixelLength / frameBytes < count))
+    count = 1;
+
+  QString problem;
+  double direction[3] = { 0.0, 0.0, 0.0 };   // from slice to slice of an NM image, from offset to offset of RT Dose
+  QList<double> sliceVector, offsets;
+  QVector<bool> stackIndex;                  // the Dimension Index Values that are the position in the stack
+  const CDicomDataSet::Element* perFrame = d.find(DicomTag::PerFrameFunctionalGroupsSequence);
+  CDicomDataSet shared;
+  Image first = file;                        // without functional groups: what the frames share
+
+  if(groups) {
+    shared = sharedDataSet(d);
+    if(perFrame != NULL && perFrame->items.size() < frames)
+      problem = QString("has the functional groups of %1 of its %2 frames").arg(perFrame->items.size()).arg(frames);
+    else if(perFrame == NULL && frames > 1)
+      problem = QString("has no functional groups of its %1 frames, which give their positions").arg(frames);
+
+    const CDicomDataSet::Element* dimensions = d.find(DicomTag::DimensionIndexSequence);
+    if(dimensions != NULL) {
+      foreach(const CDicomDataSet& dimension, dimensions->items) {
+        const quint32 pointer = static_cast<quint32>(dimension.number(DicomTag::DimensionIndexPointer, 0.0));
+        stackIndex.append(pointer == DicomTag::InStackPositionNumber || pointer == DicomTag::ImagePositionPatient);
+      }
+    }
+  } else {
+    describeImage(d, first);
+  }
+
+  if(nm) {
+    // a tomographic NM image: the first slice is where the detector information says, the
+    // other ones follow along its normal
+    const QString type = d.texts(DicomTag::ImageType).value(2);
+    const CDicomDataSet* detector = firstItem(d, DicomTag::DetectorInformationSequence);
+    QList<double> position, orientation;
+    double spacing = d.number(DicomTag::SpacingBetweenSlices, 0.0);
+    if(spacing == 0.0)
+      spacing = std::fabs(d.number(DicomTag::SliceThickness, 0.0));
+    d.numbers(DicomTag::SliceVector, sliceVector);
+
+    first.hasPosition = first.hasOrientation = false;
+    if(type != "RECON TOMO" && type != "RECON GATED TOMO") {
+      problem = QString("is an NM image of the type %1, whose frames are no slices of a volume: of the NM images only "
+                        "reconstructed tomographic ones (RECON TOMO, RECON GATED TOMO) are read")
+                .arg(type.isEmpty() ? QString("unknown") : type);
+    } else if(detector == NULL || detector->numbers(DicomTag::ImagePositionPatient, position) == false || position.size() < 3 ||
+              detector->numbers(DicomTag::ImageOrientationPatient, orientation) == false || orientation.size() < 6) {
+      problem = "has no Image Position (Patient) and Image Orientation (Patient) in its Detector Information Sequence";
+    } else if(frames > 1 && sliceVector.size() < frames) {
+      problem = QString("has no Slice Vector with the slices of its %1 frames").arg(frames);
+    } else if(frames > 1 && spacing == 0.0) {
+      problem = "has no Spacing Between Slices";
+    } else {
+      first.hasPosition = first.hasOrientation = true;
+      for(int i=0; i < 3; i++)
+        first.position[i] = position[i];
+      for(int i=0; i < 6; i++)
+        first.orientation[i] = orientation[i];
+      const double* o = first.orientation;
+      direction[0] = spacing * (o[1] * o[5] - o[2] * o[4]);
+      direction[1] = spacing * (o[2] * o[3] - o[0] * o[5]);
+      direction[2] = spacing * (o[0] * o[4] - o[1] * o[3]);
+      first.thickness = std::fabs(spacing);
+    }
+  } else if(dose && first.hasPosition && first.hasOrientation) {
+    // RT Dose: the planes at their offsets (PS3.3 C.8.8.3.2), from the first one along the
+    // normal, or given as the z coordinates of axial planes
+    const double* o = first.orientation;
+    const double normal[3] = { o[1] * o[5] - o[2] * o[4], o[2] * o[3] - o[0] * o[5], o[0] * o[4] - o[1] * o[3] };
+    d.numbers(DicomTag::GridFrameOffsetVector, offsets);
+    if(offsets.size() < frames) {
+      problem = QString("has no Grid Frame Offset Vector with the offsets of its %1 frames").arg(frames);
+    } else if(offsets.first() == 0.0) {
+      for(int i=0; i < 3; i++)
+        direction[i] = normal[i];
+    } else if(std::fabs(std::fabs(normal[2]) - 1.0) <= SameDirection) {
+      direction[2] = 1.0;
+    } else {
+      problem = "has a Grid Frame Offset Vector that does not start with 0: it gives the z coordinates of axial planes, "
+                "which the planes of the image are not";
+    }
+  } else if(groups == false && nm == false && dose == false && frames > 1) {
+    problem = QString("is a multi-frame image (%1 frames) whose frames have no positions: of the multi-frame images those "
+                      "with functional groups (Enhanced PET, MR and CT, ...), reconstructed tomographic NM images and RT "
+                      "Dose are read").arg(frames);
+  }
+  if(problem.isEmpty() == false)
+    count = 1;
+
+  for(int f=0; f < count; f++) {
+    Image image = first;
+    CDicomDataSet elements = groups ? shared : d;
+    image.frame = f;
+    image.problem = problem;
+
+    if(groups) {
+      if(perFrame != NULL && f < perFrame->items.size())
+        addFunctionalGroups(elements, perFrame->items[f]);
+      describeImage(elements, image);
+
+      // the times of the frame
+      qint64 ms = 0;
+      if(dateTime(elements.text(DicomTag::FrameAcquisitionDateTime), ms) ||
+         dateTime(elements.text(DicomTag::FrameReferenceDateTime), ms)) {
+        image.hasKey[Image::AcquisitionTime] = true;
+        image.key[Image::AcquisitionTime] = static_cast<double>(ms);
+      }
+      if(image.hasKey[Image::TemporalPosition] == false && elements.hasNumbers(DicomTag::TemporalPositionIndex)) {
+        image.hasKey[Image::TemporalPosition] = true;
+        image.key[Image::TemporalPosition] = elements.number(DicomTag::TemporalPositionIndex);
+      }
+      if(image.hasDuration == false && elements.hasNumbers(DicomTag::FrameAcquisitionDuration) &&
+         elements.number(DicomTag::FrameAcquisitionDuration) >= 0.0) {
+        image.hasDuration = true;
+        image.duration = elements.number(DicomTag::FrameAcquisitionDuration);
+      }
+
+      // without a pixel value transformation: the real world values
+      const CDicomDataSet* mapping = firstItem(elements, DicomTag::RealWorldValueMappingSequence);
+      if(elements.hasNumbers(DicomTag::RescaleSlope) == false && elements.hasNumbers(DicomTag::RescaleIntercept) == false &&
+         mapping != NULL && mapping->number(DicomTag::RealWorldValueSlope, 0.0) != 0.0) {
+        image.slope = mapping->number(DicomTag::RealWorldValueSlope);
+        image.intercept = mapping->number(DicomTag::RealWorldValueIntercept, 0.0);
+      }
+
+      QList<double> indexValues;
+      if(elements.numbers(DicomTag::DimensionIndexValues, indexValues) && indexValues.size() == stackIndex.size()) {
+        for(int i=0; i < indexValues.size(); i++) {
+          if(stackIndex[i] == false)
+            image.dimensionIndex.append(indexValues[i]);
+        }
+      }
+    } else if(nm && problem.isEmpty()) {
+      const double slice = (f < sliceVector.size()) ? sliceVector[f] : 1.0;
+      for(int i=0; i < 3; i++)
+        image.position[i] = first.position[i] + (slice - 1.0) * direction[i];
+      // (the frames follow the vectors of the Frame Increment Pointer)
+      if(frames > 1)
+        image.hasKey[Image::FrameNumber] = true;
+    } else if(dose && problem.isEmpty() && f < offsets.size()) {
+      for(int i=0; i < 3; i++)
+        image.position[i] = first.position[i] + (offsets[f] - offsets.first()) * direction[i];
+    }
+
+    images.append(image);
+    dataSets.append(elements);
+  }
 
   return true;
 }
 
-// the images of a series: of the files of a directory, or of the directory of a file. With
-// series: all series found, without choosing one
 // take the elements of an image into account: common has the elements that are the same in
 // all images of the series so far, the images their other elements
 void CDicomSeries::merge(CDicomDataSet& common, QList<Image>& images, Image& image, const CDicomDataSet& dataSet)
@@ -503,6 +815,21 @@ void CDicomSeries::merge(CDicomDataSet& common, QList<Image>& images, Image& ima
   }
 }
 
+// add the images of a file to those of their series, whose common elements are kept with common
+void CDicomSeries::append(QList<Image>& found, CDicomDataSet* common, QList<Image>& images, const QList<CDicomDataSet>& dataSets)
+{
+  for(int i=0; i < images.size(); i++) {
+    // (the number of the frame in the series)
+    if(images[i].hasKey[Image::FrameNumber])
+      images[i].key[Image::FrameNumber] = found.size();
+    if(common != NULL)
+      merge(*common, found, images[i], dataSets[i]);
+    found.append(images[i]);
+  }
+}
+
+// the images of a series: of the files of a directory, or of the directory of a file. With
+// series: all series found, without choosing one
 bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QList<Image>& images, QList<Info>* series,
                            CDicomDataSet* common, QString& error)
 {
@@ -515,8 +842,10 @@ bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QLis
   const QFileInfo info(path);
   QDir directory;
   bool single = false;   // only the file given
-  Image given;
   QMap<QString, CDicomDataSet> commons;   // of every series
+  QMap<QString, QList<Image> > found;
+  QList<Image> described;
+  QList<CDicomDataSet> dataSets;
 
   if(info.isDir()) {
     directory = QDir(path);
@@ -526,38 +855,32 @@ bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QLis
       error = QString("%1: %2").arg(path, instance.error());
       return false;
     }
-    if(describe(instance, given) == false) {
+    if(describe(instance, described, dataSets, series == NULL) == false) {
       error = QString("%1 holds no image").arg(path);
       return false;
     }
-    if(seriesInstanceUID.isEmpty() == false && seriesInstanceUID != given.seriesInstanceUID) {
+    if(seriesInstanceUID.isEmpty() == false && seriesInstanceUID != described.first().seriesInstanceUID) {
       error = QString("%1 does not belong to the series %2").arg(path, seriesInstanceUID);
       return false;
     }
-    seriesInstanceUID = given.seriesInstanceUID;
+    seriesInstanceUID = described.first().seriesInstanceUID;
     // (a file without Series Instance UID is a series of its own)
     single = seriesInstanceUID.isEmpty();
-    if(single) {
-      QList<Image> none;
-      merge(commons[QString()], none, given, instance.dataSet());
-    }
+    if(single)
+      append(found[QString()], &commons[QString()], described, dataSets);
     directory = info.dir();
   } else {
     error = QString("%1: no such file or directory").arg(path);
     return false;
   }
 
-  QMap<QString, QList<Image> > found;
   QStringList unreadable;
-  if(single) {
-    found[QString()].append(given);
-  } else {
+  if(single == false) {
     foreach(const QFileInfo& file, directory.entryInfoList(QDir::Files, QDir::Name)) {
       bool prefix = false;
       if(CDicomInstance::isDicomFile(file.filePath(), &prefix) == false)
         continue;
       CDicomInstance instance;
-      Image image;
       if(instance.read(file.filePath()) == false) {
         // a damaged DICOM file can be an image of the series, which must not be read without
         // it; a file that only starts like a data set can be something else
@@ -568,10 +891,11 @@ bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QLis
         unreadable << file.fileName();
         continue;
       }
-      if(describe(instance, image) && (info.isDir() || image.seriesInstanceUID == seriesInstanceUID)) {
-        if(common != NULL && (seriesInstanceUID.isEmpty() || image.seriesInstanceUID == seriesInstanceUID))
-          merge(commons[image.seriesInstanceUID], found[image.seriesInstanceUID], image, instance.dataSet());
-        found[image.seriesInstanceUID].append(image);
+      if(describe(instance, described, dataSets, series == NULL) &&
+         (info.isDir() || described.first().seriesInstanceUID == seriesInstanceUID)) {
+        const QString uid = described.first().seriesInstanceUID;
+        const bool wanted = (common != NULL && (seriesInstanceUID.isEmpty() || uid == seriesInstanceUID));
+        append(found[uid], wanted ? &commons[uid] : NULL, described, dataSets);
       }
     }
   }
@@ -593,7 +917,10 @@ bool CDicomSeries::collect(const QString& path, QString& seriesInstanceUID, QLis
     i.modality = it.value().first().modality;
     i.description = it.value().first().description;
     i.number = it.value().first().seriesNumber;
-    i.images = it.value().size();
+    // (the frames of a multi-frame image are images)
+    i.images = 0;
+    foreach(const Image& image, it.value())
+      i.images += (image.frame == 0) ? image.numberOfFrames : 0;
     if(series != NULL)
       series->append(i);
     descriptions << QString("%1 with %2 images").arg(i.instanceUID.isEmpty() ? QString("without UID") : i.instanceUID)
@@ -660,10 +987,10 @@ bool CDicomSeries::check(QString& error) const
   foreach(const Image& image, m_images) {
     const QString name = baseName(image.fileName);
     const CMedIOVolume::DataType type = storedType(image.pixelTag, image.bitsAllocated, image.isSigned);
+    const qint64 pixelBytes = static_cast<qint64>(image.rows) * image.columns * CMedIOVolume::bytesPerVoxel(type) *
+                              image.numberOfFrames;
 
-    if(image.numberOfFrames > 1)
-      error = QString("%1 is a multi-frame image (%2 frames), which is not supported").arg(name).arg(image.numberOfFrames);
-    else if(image.samples != 1 || (image.photometric.isEmpty() == false && image.photometric.startsWith("MONOCHROME") == false))
+    if(image.samples != 1 || (image.photometric.isEmpty() == false && image.photometric.startsWith("MONOCHROME") == false))
       error = QString("%1 is no grey scale image (%2 samples per pixel, photometric interpretation %3)")
               .arg(name).arg(image.samples).arg(image.photometric);
     else if(image.rows < 1 || image.columns < 1)
@@ -676,15 +1003,16 @@ bool CDicomSeries::check(QString& error) const
               .arg(name).arg(image.bitsStored).arg(image.highBit).arg(image.bitsAllocated);
     else if(image.encapsulated)
       error = QString("the pixel data of %1 is compressed (%2), which is not supported").arg(name, image.transferSyntax);
-    else if(image.pixelLength < static_cast<qint64>(image.rows) * image.columns * CMedIOVolume::bytesPerVoxel(type))
-      error = QString("%1 has pixel data of %2 bytes instead of %3").arg(name).arg(image.pixelLength)
-              .arg(static_cast<qint64>(image.rows) * image.columns * CMedIOVolume::bytesPerVoxel(type));
+    else if(image.pixelLength < pixelBytes)
+      error = QString("%1 has pixel data of %2 bytes instead of %3").arg(name).arg(image.pixelLength).arg(pixelBytes);
     else if(image.complete == false)
       error = QString("%1 ends within its pixel data").arg(name);
+    else if(image.problem.isEmpty() == false)
+      error = QString("%1 %2").arg(name, image.problem);
     else if(image.hasPosition == false || image.hasOrientation == false)
-      error = QString("%1 has no Image Position (Patient) and Image Orientation (Patient)").arg(name);
+      error = QString("%1 has no Image Position (Patient) and Image Orientation (Patient)").arg(nameOf(image));
     else if(image.hasSpacing == false)
-      error = QString("%1 has no Pixel Spacing").arg(name);
+      error = QString("%1 has no Pixel Spacing").arg(nameOf(image));
     else if(image.rows != first.rows || image.columns != first.columns || image.pixelTag != first.pixelTag ||
             image.bitsAllocated != first.bitsAllocated || image.bitsStored != first.bitsStored ||
             image.highBit != first.highBit || image.isSigned != first.isSigned)
@@ -692,12 +1020,12 @@ bool CDicomSeries::check(QString& error) const
               .arg(baseName(first.fileName), name);
     else if(std::fabs(image.spacing[0] - first.spacing[0]) > 1e-6 * first.spacing[0] ||
             std::fabs(image.spacing[1] - first.spacing[1]) > 1e-6 * first.spacing[1])
-      error = QString("the images of the series differ in their Pixel Spacing (%1 and %2)").arg(baseName(first.fileName), name);
+      error = QString("the images of the series differ in their Pixel Spacing (%1 and %2)").arg(nameOf(first), nameOf(image));
     else {
       for(int i=0; i < 6; i++) {
         if(std::fabs(image.orientation[i] - first.orientation[i]) > SameDirection)
           error = QString("the images of the series differ in their Image Orientation (Patient) (%1 and %2)")
-                  .arg(baseName(first.fileName), name);
+                  .arg(nameOf(first), nameOf(image));
       }
     }
     if(error.isEmpty() == false)
@@ -766,6 +1094,22 @@ bool CDicomSeries::sortIntoVolumes(QString& error)
 
   // several volumes: the first value that puts the images of every position in order
   if(volumes > 1) {
+    // the Dimension Index Values of the frames as numbers in their order
+    bool indexed = (m_images.first().dimensionIndex.isEmpty() == false);
+    QList<QVector<double> > indices;
+    foreach(const Image& image, m_images) {
+      indexed = indexed && (image.dimensionIndex.size() == m_images.first().dimensionIndex.size());
+      indices.append(image.dimensionIndex);
+    }
+    if(indexed) {
+      std::sort(indices.begin(), indices.end(), LexicographicLess());
+      for(int i=0; i < m_images.size(); i++) {
+        m_images[i].hasKey[Image::DimensionIndex] = true;
+        m_images[i].key[Image::DimensionIndex] = static_cast<double>(
+          std::lower_bound(indices.begin(), indices.end(), m_images[i].dimensionIndex, LexicographicLess()) - indices.begin());
+      }
+    }
+
     int key = -1;
     for(int k=0; k < Image::KeyCount && key < 0; k++) {
       bool usable = true;
@@ -785,7 +1129,7 @@ bool CDicomSeries::sortIntoVolumes(QString& error)
     if(key < 0) {
       error = QString("the series has %1 images at every slice position, which cannot be put in order: they have no "
                       "Image Index, Frame Reference Time, acquisition time, Temporal Position Identifier, Trigger Time, "
-                      "Acquisition Number or Instance Number that differs between them").arg(volumes);
+                      "Acquisition Number, Instance Number or Dimension Index Values that differ between them").arg(volumes);
       return false;
     }
 
@@ -848,7 +1192,7 @@ bool CDicomSeries::setGeometry(QString& error)
       if(std::sqrt(d2) > tolerance) {
         error = QString("the slices of the series are not equidistant: %1, slice %2 of %3, is %4 mm off its position "
                         "(slice distance %5 mm). Slices are missing or their distance varies")
-                .arg(baseName(image.fileName)).arg(k + 1).arg(slices).arg(std::sqrt(d2)).arg(length);
+                .arg(nameOf(image)).arg(k + 1).arg(slices).arg(std::sqrt(d2)).arg(length);
         return false;
       }
     }
@@ -995,23 +1339,40 @@ QJsonObject attributesOf(const CDicomDataSet& dataSet, CMedIOHeaderDictionary::S
 // the attributes of the series and of its volumes: those of their first slices
 bool CDicomSeries::setAttributes(QString& error)
 {
+  CDicomInstance instance;   // of the file read last: a multi-frame image holds the first slices of several volumes
+  QString current;
   for(int v=0; v < m_volumes.size(); v++) {
     const Image& image = m_images[m_volumes[v].images.first()];
-    CDicomInstance instance;
-    if(instance.read(image.fileName) == false) {
-      error = QString("%1: %2").arg(image.fileName, instance.error());
-      return false;
+    if(image.fileName != current) {
+      current.clear();
+      if(instance.read(image.fileName) == false) {
+        error = QString("%1: %2").arg(image.fileName, instance.error());
+        return false;
+      }
+      current = image.fileName;
     }
-    CDicomDataSet d = instance.dataSet();
+    CDicomDataSet d = imageDataSet(instance, image.frame);
     m_volumes[v].attributes = attributesOf(d, CMedIOHeaderDictionary::FrameHeader);
     if(v > 0)
       continue;
 
-    // the date and time of the acquisition, which older images give as date and as time
+    // the date and time of the acquisition, which older images give as date and as time,
+    // and the frames of an image that has none with their own one
     if(d.contains(DicomTag::AcquisitionDateTime) == false) {
       const QByteArray value = dateTimeValue(d, d.text(DicomTag::AcquisitionDate), d.text(DicomTag::AcquisitionTime));
       if(value.isEmpty() == false)
         d.insert(CDicomDataSet::Element(DicomTag::AcquisitionDateTime, "DT", value));
+    }
+    const CDicomDataSet::Element* frameTime = d.find(DicomTag::FrameAcquisitionDateTime);
+    qint64 ms = 0;
+    if(d.contains(DicomTag::AcquisitionDateTime) == false && frameTime != NULL && dateTime(d.text(frameTime->tag), ms))
+      d.insert(CDicomDataSet::Element(DicomTag::AcquisitionDateTime, "DT", frameTime->value));
+
+    // the unit of an image that gives it with its real world values
+    if(hasFunctionalGroups(instance.dataSet()) && d.text(DicomTag::Units).isEmpty()) {
+      const QByteArray units = unitsOfMapping(d);
+      if(units.isEmpty() == false)
+        d.insert(CDicomDataSet::Element(DicomTag::Units, "CS", units));
     }
 
     // the start of the administration given as time: on the day of the series, whose
@@ -1097,9 +1458,14 @@ QString CDicomSeries::sopClassUID() const
 QStringList CDicomSeries::fileNames() const
 {
   QStringList names;
+  QSet<QString> known;
   foreach(const Volume& volume, m_volumes) {
-    foreach(int i, volume.images)
-      names << m_images[i].fileName;
+    foreach(int i, volume.images) {
+      if(known.contains(m_images[i].fileName) == false) {
+        known.insert(m_images[i].fileName);
+        names << m_images[i].fileName;
+      }
+    }
   }
   return names;
 }
@@ -1154,11 +1520,33 @@ bool CDicomSeries::readVolume(int index, QByteArray& data, QString& error) const
 
   // (the size was checked when the series was read)
   QByteArray values(static_cast<int>(voxels * bytes * slices), '\0');
+  CDicomInstance instance;   // of the file read last: a multi-frame image holds several slices
+  QString current;
+  QByteArray inflated;       // the frames of a deflated multi-frame image, which is inflated as a whole
+  bool hasInflated = false;
   for(int k=0; k < slices && result; k++) {
     const Image& image = m_images[volume.images[k]];
-    CDicomInstance instance;
+    const qint64 offset = image.frame * voxels * bytes;
     QByteArray pixels;
-    if(instance.read(image.fileName) == false || instance.readPixelData(pixels, bytes) == false) {
+    bool ok = true;
+    if(image.fileName != current) {
+      current.clear();
+      inflated.clear();
+      hasInflated = false;
+      ok = instance.read(image.fileName);
+      if(ok)
+        current = image.fileName;
+    }
+    if(ok && instance.transferSyntax().deflated && image.numberOfFrames > 1) {
+      if(hasInflated == false)
+        hasInflated = ok = instance.readPixelData(inflated, bytes);
+      if(ok)
+        pixels = inflated.mid(static_cast<int>(offset), static_cast<int>(voxels * bytes));
+    } else if(ok) {
+      ok = instance.readPixelData(pixels, bytes, offset, voxels * bytes);
+    }
+
+    if(ok == false) {
       error = QString("%1: %2").arg(image.fileName, instance.error());
       result = false;
     } else if(pixels.size() < voxels * bytes) {

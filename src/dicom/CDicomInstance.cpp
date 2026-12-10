@@ -367,18 +367,23 @@ bool CDicomInstance::read(const QString& fileName)
   return result;
 }
 
-bool CDicomInstance::readPixelData(QByteArray& data, int bytesPerValue)
+bool CDicomInstance::readPixelData(QByteArray& data, int bytesPerValue, qint64 offset, qint64 length)
 {
   ENTER();
   bool result = false;
   data.clear();
   m_error.clear();
 
+  if(length < 0)
+    length = m_pixelLength - offset;
+
   if(m_pixelTag == 0) {
     m_error = "the file has no pixel data";
   } else if(m_pixelLength < 0) {
     m_error = QString("the pixel data is compressed (%1), which is not supported").arg(m_syntax.name);
-  } else if(m_pixelLength > MedIOLimits::MaxByteArraySize) {
+  } else if(offset < 0 || length < 0 || offset > m_pixelLength - length) {
+    m_error = QString("the pixel data has %1 bytes: it has no %2 bytes at %3").arg(m_pixelLength).arg(length).arg(offset);
+  } else if(length > MedIOLimits::MaxByteArraySize) {
     m_error = "the pixel data is too large";
   } else {
     QFile file(m_fileName);
@@ -387,13 +392,13 @@ bool CDicomInstance::readPixelData(QByteArray& data, int bytesPerValue)
     } else if(m_syntax.deflated) {
       QByteArray inflated;
       if(file.seek(m_dataSetOffset) && inflateDataSet(file.readAll(), inflated) &&
-         m_pixelOffset + m_pixelLength <= inflated.size()) {
-        data = inflated.mid(static_cast<int>(m_pixelOffset), static_cast<int>(m_pixelLength));
+         m_pixelOffset + offset + length <= inflated.size()) {
+        data = inflated.mid(static_cast<int>(m_pixelOffset + offset), static_cast<int>(length));
         result = true;
       }
-    } else if(file.seek(m_pixelOffset)) {
-      data = file.read(m_pixelLength);
-      result = (data.size() == m_pixelLength);
+    } else if(file.seek(m_pixelOffset + offset)) {
+      data = file.read(length);
+      result = (data.size() == length);
     }
     if(result == false && m_error.isEmpty())
       m_error = "the pixel data cannot be read";

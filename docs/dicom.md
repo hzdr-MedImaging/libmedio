@@ -13,7 +13,9 @@ follow.
 ## Series and files
 
 DICOM stores an image as a series of files, one per slice and, for a dynamic
-study, per frame, which are usually held in one directory. The file name of a
+study, per frame, which are usually held in one directory; a multi-frame image
+holds many or all slices of a series in one file (see
+[Multi-frame images](#multi-frame-images)). The file name of a
 `CDicomFile` (and of `CMedIODataFactory::create()`, `pmedio.open()`,
 `readMedio()`, `medioConvert`) is
 
@@ -26,7 +28,8 @@ files do not matter, and files that are no DICOM images (a `DICOMDIR`, reports,
 other files) are left out. A directory that holds several series cannot be
 opened as such: give a file of the series, or choose it with
 `CDicomFile::setSeriesInstanceUID()`; `CDicomFile::seriesOf()` lists the series
-of a directory with their modality, description, number and number of images.
+of a directory with their modality, description, number and number of images
+(the frames of a multi-frame image are images).
 
 ```cpp
 QList<CDicomFile::Series> series = CDicomFile::seriesOf("study/");   // the series of a directory
@@ -56,10 +59,74 @@ formats. A directory is a DICOM series if it holds at least one DICOM file.
   little endian.
 - Bits Stored and High Bit: values that do not fill their Bits Allocated are
   taken from their bits, with their sign.
+- Multi-frame images whose frames are slices: images with functional groups
+  (Enhanced PET, MR and CT, the legacy converted images), reconstructed
+  tomographic NM images and RT Dose, see
+  [Multi-frame images](#multi-frame-images).
 
-Not read yet: compressed (encapsulated) pixel data, multi-frame images
-(Enhanced PET/MR/CT, NM), colour images. `openError()` says why a series
-cannot be read.
+Not read yet: compressed (encapsulated) pixel data, colour images, and
+multi-frame images whose frames have no positions (planar NM images,
+ultrasound, secondary captures). `openError()` says why a series cannot be
+read.
+
+### Multi-frame images
+
+Every frame of a multi-frame image is an image of the series, as if it was a
+file of its own: its frames are sorted into the volumes like the images of a
+series of single images, in whichever order the file stores them. A series can
+consist of one multi-frame image, of several ones (e.g. one per volume or per
+part of a volume), and `CDicomFile::seriesFileNames()` gives each of their
+files once. Only the frames that are needed are read from a file.
+
+- **Images with functional groups** (Enhanced PET, Enhanced MR, Enhanced CT,
+  Legacy Converted Enhanced PET/MR/CT and other objects with a Shared and a
+  Per-Frame Functional Groups Sequence): the elements of a frame are the
+  elements of the image without its functional groups, then the functional
+  groups all frames share, then those of the frame. The functional groups that
+  hold what libmedio reads of an image are taken apart into the elements of
+  their item, as an image of a series of single images has them: Pixel Measures
+  (Pixel Spacing, Slice Thickness), Plane Position and Plane Orientation (Image
+  Position and Orientation (Patient)), Pixel Value Transformation (Rescale Slope
+  and Intercept), Frame Content (the times and indices of the frame), PET Frame
+  Correction Factors (Decay Factor, Dead Time Factor, ...) and the unassigned
+  converted attributes of legacy converted images, which hold the elements of
+  the images they were made of (Frame Reference Time, Actual Frame Duration,
+  Image Index, Units, ...). All other functional groups stay the sequences they
+  are (`MREchoSequence`, `PETFrameTypeSequence`, ...).
+  - Without a Pixel Value Transformation the values are scaled with the slope
+    and intercept of the first Real World Value Mapping of the frame, if it has
+    one.
+  - The duration of a frame is its Actual Frame Duration or, without one, its
+    Frame Acquisition Duration; the acquisition time of a frame is its Frame
+    Acquisition DateTime (or Frame Reference DateTime).
+  - Frames at the same position are put in order like images (see
+    [Volumes](#volumes)), with the Temporal Position Index in place of the
+    Temporal Position Identifier, and last by their Dimension Index Values
+    without the index of the position in the stack (In-Stack Position Number
+    or Image Position (Patient)), e.g. the echoes of an MR image.
+  - The attribute `Units` of an image without Units is the unit of its first
+    Real World Value Mapping, if that is a UCUM code of the PET units
+    (`Bq/ml` is `BQML`, `{counts}` is `CNTS`, `g/ml` is `GML`, ...), and
+    `AcquisitionDateTime` of an image without one is the Frame Acquisition
+    DateTime of its first frame.
+  - The elements of the Enhanced objects are given as they are, in the section
+    `DICOM`; they are not translated into the elements and attributes of the
+    single images (e.g. Decay Corrected of an Enhanced PET image is not the
+    attribute `DecayCorrection`).
+- **NM images**: reconstructed tomographic images (Image Type `RECON TOMO` and
+  `RECON GATED TOMO`). The first slice has the Image Position and Orientation
+  (Patient) of the Detector Information Sequence, the slice of every frame is
+  the one of the Slice Vector, at the Spacing Between Slices (or Slice
+  Thickness) along the normal of the first slice, against the normal if the
+  spacing is negative. Frames of the same slice (time slots, R-R intervals,
+  energy windows, ...) are separate volumes in the order of the frames, which
+  is the one of the vectors of the Frame Increment Pointer. Planar images
+  (`STATIC`, `DYNAMIC`, `WHOLE BODY`, `GATED`) and projections (`TOMO`,
+  `GATED TOMO`) are no volumes and are not read.
+- **RT Dose**: the planes at the offsets of the Grid Frame Offset Vector from
+  the Image Position (Patient), along the normal of the planes if the first
+  offset is 0, otherwise as the z coordinates of axial planes. The values are
+  scaled with Dose Grid Scaling.
 
 ## Volumes
 
@@ -73,7 +140,8 @@ The images of a series are put into volumes, the frames `1..n` of the file:
   order by the first of these values that differs between all of them: the
   frame of Image Index and Number of Slices (PET), Frame Reference Time, the
   acquisition date and time, Temporal Position Identifier, Trigger Time,
-  Acquisition Number, Instance Number.
+  Acquisition Number, Instance Number (and for the frames of multi-frame
+  images their Dimension Index Values or, for NM images, their order).
 - A series is only read if its images are the slices of volumes: every
   position has the same number of images, and the slices are equidistant
   (within 5 % of their distance). A series with a missing slice is not read.
@@ -179,9 +247,16 @@ nothing a series tells about itself is lost when it is read or converted:
   Value), the position and the order of the images (Image Position and
   Orientation (Patient), Pixel Spacing, Slice Location, Spacing Between Slices,
   Instance Number, Image Index, Number of Slices, Number of Time Slices, Number
-  of Temporal Positions), SOP Instance UID and Specific Character Set. Group
-  lengths, overlays and curves are left out as well, and values of more than
-  1 MiB (in the section of a frame: of more than 4096 bytes).
+  of Temporal Positions), SOP Instance UID and Specific Character Set. Of a
+  multi-frame image also what describes its frames: Number of Frames, the
+  Shared and Per-Frame Functional Groups Sequences (their elements are those
+  of the frames, see [Multi-frame images](#multi-frame-images)), the
+  dimensions and stacks (Dimension Organization and Dimension Index Sequence,
+  Dimension Index Values, Stack ID, In-Stack Position Number), the vectors of
+  an NM image (Slice Vector, Time Slot Vector, ...), and the Grid Frame Offset
+  Vector and Dose Grid Scaling of RT Dose. Group lengths, overlays and curves
+  are left out as well, and values of more than 1 MiB (in the section of a
+  frame: of more than 4096 bytes).
 - The key of an element is its keyword (`SliceThickness`), or its tag
   `(gggg,eeee)` if it has none: private elements, elements that are not in the
   data dictionary and those of repeating groups. Private creators are elements
@@ -239,7 +314,12 @@ of its attributes, e.g. a CT or MR series that was read or converted) is
 refused with the reason in `openError()`, and nothing is written: its images
 would need the modules of their own information object. Writing MR and CT
 series is to follow; the Enhanced (multi-frame) objects are not written
-either.
+either. A PET series that was read from a multi-frame image (Enhanced PET, a
+legacy converted image) is written as a series of single PET images, one file
+per frame of the source: with the elements of its frames, but without its
+functional groups and dimensions, and with the times of its frames as
+Acquisition Date and Time, Frame Reference Time and Actual Frame Duration of
+the images.
 
 ### The directory
 

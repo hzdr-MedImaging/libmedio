@@ -72,7 +72,10 @@
 //!   those of the section "DICOM", otherwise the AcquisitionDateTime of the attributes
 //!   (with its time zone as Timezone Offset From UTC), otherwise the time the series is
 //!   written at. Acquisition Date and Time of the images of a frame are those of the
-//!   sections, otherwise the reference and the start of the frame. Actual Frame Duration
+//!   sections, otherwise the Frame Acquisition DateTime a frame of a multi-frame image
+//!   has there, otherwise the reference and the start of the frame. The times of such a
+//!   frame (Frame Acquisition DateTime, Frame Reference DateTime, Frame Acquisition
+//!   Duration) are not written, as the images give them otherwise. Actual Frame Duration
 //!   is the duration of the frame. Frame Reference Time is the one of the attributes if
 //!   it is the time the activity has its mean of the frame at or the middle of the
 //!   frame, the two values series have and CDicomSeries takes the start of a frame

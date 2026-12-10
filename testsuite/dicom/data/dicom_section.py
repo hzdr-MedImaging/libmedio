@@ -42,8 +42,15 @@ same in all images of the series, the section of a volume (frame) those that are
 the same in its images but not in the whole series. Left out are the elements the
 attributes of libmedio hold (a code sequence with more than the code of its
 attribute is kept), those that describe the matrix, the stored values, their
-scaling and the position of the images, group lengths, overlays and curves, and
-long values.
+scaling, the position of the images and the frames of a multi-frame image, group
+lengths, overlays and curves, and long values.
+
+Multi-frame images: every frame is an image of the series, whose elements are those
+of the multi-frame image without its functional groups, the functional groups all
+frames share and the functional groups of the frame (frame_dataset()). The
+functional groups libmedio reads the position, the scaling, the times and the
+attributes of a frame from (HOISTED_GROUPS) are given by the elements of their
+item, the other ones as the sequences they are.
 """
 
 import base64
@@ -103,7 +110,21 @@ LAYOUT = [
     'BitsAllocated', 'BitsStored', 'HighBit', 'PixelRepresentation', 'SmallestImagePixelValue',
     'LargestImagePixelValue', 'RescaleIntercept', 'RescaleSlope', 'NumberOfSlices', 'NumberOfTimeSlices',
     'ImageIndex', 'DataSetTrailingPadding',
+    # the frames of a multi-frame image: their order, their positions and their scaling
+    'EnergyWindowVector', 'DetectorVector', 'PhaseVector', 'RotationVector', 'RRIntervalVector',
+    'TimeSlotVector', 'SliceVector', 'AngularViewVector', 'TimeSliceVector',
+    'StackID', 'InStackPositionNumber', 'DimensionIndexValues', 'DimensionOrganizationSequence',
+    'DimensionIndexSequence', 'DimensionOrganizationType', 'GridFrameOffsetVector', 'DoseGridScaling',
 ]
+
+# multi-frame images: the functional groups, and those that are given by the elements of
+# their item
+FUNCTIONAL_GROUPS = ('SharedFunctionalGroupsSequence', 'PerFrameFunctionalGroupsSequence')
+HOISTED_GROUPS = (
+    'PixelMeasuresSequence', 'FrameContentSequence', 'PlanePositionSequence', 'PlaneOrientationSequence',
+    'PixelValueTransformationSequence', 'PETFrameCorrectionFactorsSequence',
+    'UnassignedSharedConvertedAttributesSequence', 'UnassignedPerFrameConvertedAttributesSequence',
+)
 
 
 def tag_string(tag):
@@ -286,12 +307,43 @@ def without_attributes(ds, entries, keywords):
             del entries[keyword]
 
 
-def image_entries(path):
+def frame_dataset(ds, frame):
+    """The elements of a frame of a multi-frame image with functional groups, as those of
+    an image (see above); the data set itself for all other images."""
+    if not any(keyword in ds for keyword in FUNCTIONAL_GROUPS):
+        return ds
+
+    result = pydicom.Dataset()
+
+    def take(source, tag):
+        # (the element as it was read, with the value representation of the file)
+        result[tag] = source.get_item(tag)
+
+    for tag in ds.keys():
+        if pydicom.datadict.keyword_for_tag(tag) not in FUNCTIONAL_GROUPS:
+            take(ds, tag)
+    groups = [ds.SharedFunctionalGroupsSequence[0]] if 'SharedFunctionalGroupsSequence' in ds else []
+    if 'PerFrameFunctionalGroupsSequence' in ds:
+        groups.append(ds.PerFrameFunctionalGroupsSequence[frame])
+    for group in groups:
+        for tag in group.keys():
+            if pydicom.datadict.keyword_for_tag(tag) in HOISTED_GROUPS and len(group[tag].value) > 0:
+                item = group[tag].value[0]
+                for nested in item.keys():
+                    take(item, nested)
+            else:
+                take(group, tag)
+    return result
+
+
+def image_entries(path, frame=None):
     """The elements of an image that can be part of a section: key -> (comparable form,
-    JSON value, size), and the data set."""
+    JSON value, size), and the data set. frame: the frame (from 0) of a multi-frame image."""
     ds = pydicom.dcmread(path, stop_before_pixels=True)
     little_endian = ds.original_encoding[1] is not False
     implicit = bool(ds.original_encoding[0])
+    if frame is not None:
+        ds = frame_dataset(ds, frame)
     entries = {}
     for tag, vr, elem, stored, size in stored_elements(ds, little_endian, implicit):
         if is_layout(tag):
@@ -328,8 +380,10 @@ def strip_attributes(section, ds, with_main):
 
 def sections(volumes):
     """The section "DICOM" of the main attributes and of the attributes of every volume of
-    a series; volumes: the files of every volume."""
-    images = [[image_entries(path) for path in files] for files in volumes]
+    a series; volumes: the files of every volume, or for the frames of multi-frame images
+    (file, frame from 0)."""
+    images = [[image_entries(*path) if isinstance(path, tuple) else image_entries(path) for path in files]
+              for files in volumes]
     every = [entries for volume in images for entries, _ in volume]
     keys = sorted(set(key for entries in every for key in entries))
 

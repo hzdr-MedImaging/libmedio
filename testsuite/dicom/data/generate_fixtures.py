@@ -25,8 +25,9 @@ reader of libmedio (testsuite/dicom/testDicomDataSet.cpp).
 
 Needs pydicom and numpy (the versions the CI installs, see
 .github/workflows/ci.yml). The files hold no patient data: all values are made
-up. Regenerated with the same versions, expected.json is identical; the bytes of
-the deflated file depend on the zlib library.
+up. Regenerated with the same versions, expected.json and series.json are
+identical; the bytes of the deflated files (deflated.dcm, also the one of
+series/enhanced-mr-echoes) depend on the zlib library.
 
 The elements as JSON ("json" of expected.json) and the sections "DICOM" of the
 attributes of the series ("dicom_section", "frame_dicom_sections" of series.json)
@@ -63,6 +64,34 @@ with), for the tests of the series reader (testsuite/dicom/testDicomFile.cpp):
   series/intercepts/      slices with different Rescale Intercepts
   series/single-slice/    one image of unsigned 8 bit values
   series/two-series/      two series in one directory, signed 32 bit values
+
+Multi-frame images, whose frames are the slices of the volumes:
+  series/enhanced-pet/    Enhanced PET, one file with two frames of three slices with oblique
+                          axes: the position, scale factor, times and correction factors of
+                          every frame in its functional groups; the unit of the values in a
+                          real world value mapping
+  series/enhanced-mr/     Enhanced MR, a volume of four slices in two files (implicit VR),
+                          unsigned 12 bit values, shared scaling with an intercept
+  series/legacy-pet/      Legacy Converted Enhanced PET in explicit VR big endian: the
+                          elements of the converted images (frame times, Image Index) in the
+                          unassigned converted attributes
+  series/nm-tomo/         NM, reconstructed tomographic slices (RECON TOMO) stacked against
+                          the normal of the first slice (negative Spacing Between Slices)
+  series/nm-gated/        NM, RECON GATED TOMO: two time slots of three slices
+  series/enhanced-mr-echoes/
+                          Enhanced MR in deflated explicit VR little endian, two echoes of two
+                          slices that only their Dimension Index Values tell apart; the frames
+                          are not stored in this order
+  series/rt-dose/         RT Dose, unsigned 32 bit values with Dose Grid Scaling, the planes
+                          at the offsets of the Grid Frame Offset Vector
+  series/rt-dose-z/       RT Dose whose Grid Frame Offset Vector holds the z coordinates of
+                          the planes, which lie against their normal
+  series/no-volumes/      multi-frame images of four series that cannot be read as volumes
+                          (not in series.json): planar NM images (nm-planar.dcm), an Enhanced
+                          MR image without the functional groups of one of its frames
+                          (groups-missing.dcm), a multi-frame secondary capture
+                          (secondary-capture.dcm) and RT Dose with oblique planes whose
+                          offsets are z coordinates (rt-dose-oblique.dcm)
 """
 
 import json
@@ -248,12 +277,11 @@ def ds_number(value):
     return '0' if text in ('', '-0') else text
 
 
-def series_image(series, number, sop_class, modality, position, orientation, spacing, pixels,
-                 bits_stored=None, description=None):
-    """An image of a series: the elements all images have."""
+def series_dataset(series, number, sop_class, modality, description=None, image_type=('ORIGINAL', 'PRIMARY')):
+    """The elements all images and multi-frame images of the series have."""
     ds = Dataset()
     ds.SpecificCharacterSet = 'ISO_IR 100'
-    ds.ImageType = ['ORIGINAL', 'PRIMARY']
+    ds.ImageType = list(image_type)
     ds.SOPClassUID = sop_class
     ds.SOPInstanceUID = '%s.%d.%d' % (STUDY_UID, series, number)
     ds.StudyDate = '20260603'
@@ -274,14 +302,19 @@ def series_image(series, number, sop_class, modality, position, orientation, spa
     ds.SeriesNumber = str(series)
     ds.InstanceNumber = str(number)
     ds.PatientPosition = 'HFS'
-    ds.ImagePositionPatient = [ds_number(x) for x in position]
-    ds.ImageOrientationPatient = [ds_number(x) for x in orientation]
     ds.FrameOfReferenceUID = STUDY_UID + '.0'
+    return ds
+
+
+def set_pixels(ds, pixels, bits_stored=None):
+    """The pixels of an image (rows x columns) or of the frames of a multi-frame image
+    (frames x rows x columns) and the elements that describe them."""
     ds.SamplesPerPixel = 1
     ds.PhotometricInterpretation = 'MONOCHROME2'
-    ds.Rows = SERIES_ROWS
-    ds.Columns = SERIES_COLUMNS
-    ds.PixelSpacing = [ds_number(x) for x in spacing]
+    if pixels.ndim == 3:
+        ds.NumberOfFrames = str(pixels.shape[0])
+    ds.Rows = pixels.shape[-2]
+    ds.Columns = pixels.shape[-1]
     if pixels.dtype.kind == 'f':
         ds.BitsAllocated = 32
         ds.FloatPixelData = pixels.astype('<f4').tobytes()
@@ -291,6 +324,16 @@ def series_image(series, number, sop_class, modality, position, orientation, spa
         ds.HighBit = ds.BitsStored - 1
         ds.PixelRepresentation = 1 if pixels.dtype.kind == 'i' else 0
         ds.PixelData = pixels.astype(pixels.dtype.newbyteorder('<')).tobytes()
+
+
+def series_image(series, number, sop_class, modality, position, orientation, spacing, pixels,
+                 bits_stored=None, description=None):
+    """An image of a series: the elements all images have."""
+    ds = series_dataset(series, number, sop_class, modality, description)
+    ds.ImagePositionPatient = [ds_number(x) for x in position]
+    ds.ImageOrientationPatient = [ds_number(x) for x in orientation]
+    ds.PixelSpacing = [ds_number(x) for x in spacing]
+    set_pixels(ds, pixels, bits_stored)
     return ds
 
 
@@ -501,13 +544,418 @@ def make_series(out):
     made['two-series'] = {'frame_start_s': [0], 'frame_duration_s': [0],
                           'attributes': {}, 'frame_attributes': [{}]}
 
+    make_multiframe_series(out, made)
     return made
+
+
+# ---------------------------------------------------------------------------------------
+# multi-frame images: the frames of an image are slices of the volumes
+
+def one_item(**elements):
+    """A sequence with one item that has these elements."""
+    item = Dataset()
+    for keyword, value in elements.items():
+        setattr(item, keyword, value)
+    return Sequence([item])
+
+
+def date_time(seconds):
+    """DT of the time these seconds after 2026-06-03 17:04:56.25."""
+    total = 17 * 3600 + 4 * 60 + 56.25 + seconds
+    return '20260603%02d%02d%s' % (total // 3600, total % 3600 // 60, ('%05.2f' % (total % 60)).rstrip('0').rstrip('.'))
+
+
+def make_multiframe_series(out, made):
+    directory = lambda name: os.path.join(out, 'series', name)
+
+    # Enhanced PET: 2 frames x 3 slices with oblique axes in one file. The frames are not
+    # stored in the order of the volumes; position, scaling and times of every frame are in
+    # its functional groups, what all frames share in the shared ones.
+    row, column, normal = rotation(-25, 10)
+    origin = np.array([12.5, -80.0, -35.75])
+    times = [(0.0, 10.0), (10.0, 30.0)]              # start and duration of the frames (s)
+    order = [(t, k) for k in (2, 0, 1) for t in (1, 0)]
+    pixels = np.stack([series_values(200 + t * 3 + k, -100, 30000) for t, k in order]).astype('<i2')
+    ds = series_dataset(9, 1, '1.2.840.10008.5.1.4.1.1.130', 'PT', 'Enhanced PET', ('ORIGINAL', 'PRIMARY', 'VOLUME', 'NONE'))
+    ds.AcquisitionDateTime = date_time(0)
+    ds.ContentQualification = 'RESEARCH'
+    ds.DecayCorrected = 'YES'
+    ds.AttenuationCorrected = 'YES'
+    ds.RadiopharmaceuticalInformationSequence = one_item(
+        Radiopharmaceutical='FDG', RadiopharmaceuticalStartDateTime='20260603162000', RadionuclideTotalDose='250000000',
+        RadionuclideHalfLife='6586.2')
+    ds.DimensionOrganizationSequence = one_item(DimensionOrganizationUID=STUDY_UID + '.9.100')
+    ds.DimensionIndexSequence = Sequence([
+        one_item(DimensionOrganizationUID=STUDY_UID + '.9.100', DimensionIndexPointer=0x00209128,
+                 FunctionalGroupPointer=0x00209111)[0],
+        one_item(DimensionOrganizationUID=STUDY_UID + '.9.100', DimensionIndexPointer=0x00209057,
+                 FunctionalGroupPointer=0x00209111)[0]])
+    set_pixels(ds, pixels)
+    shared = Dataset()
+    shared.PlaneOrientationSequence = one_item(ImageOrientationPatient=[ds_number(x) for x in list(row) + list(column)])
+    shared.PixelMeasuresSequence = one_item(PixelSpacing=['2.25', '1.5'], SliceThickness='3.5')
+    shared.PETFrameTypeSequence = one_item(FrameType=['ORIGINAL', 'PRIMARY', 'VOLUME', 'NONE'])
+    ds.SharedFunctionalGroupsSequence = Sequence([shared])
+    frames = []
+    for n, (t, k) in enumerate(order):
+        start, duration = times[t]
+        slope = 0.25 * (k + 1) + t
+        frame = Dataset()
+        frame.PlanePositionSequence = one_item(ImagePositionPatient=[ds_number(x) for x in origin + k * 3.5 * normal])
+        frame.FrameContentSequence = one_item(
+            FrameAcquisitionDateTime=date_time(start), FrameReferenceDateTime=date_time(start + duration / 2),
+            FrameAcquisitionDuration=duration * 1000.0, FrameAcquisitionNumber=t + 1, StackID='1',
+            InStackPositionNumber=k + 1, TemporalPositionIndex=t + 1, DimensionIndexValues=[t + 1, k + 1])
+        frame.PixelValueTransformationSequence = one_item(RescaleIntercept='0', RescaleSlope=ds_number(slope),
+                                                          RescaleType='US')
+        frame.PETFrameCorrectionFactorsSequence = one_item(
+            PrimaryPromptsCountsAccumulated=str(100000 + 1000 * n), SliceSensitivityFactor='1',
+            DecayFactor=ds_number(1.01 + 0.02 * t), ScatterFractionFactor='0.3', DeadTimeFactor=ds_number(1.05 + 0.01 * t))
+        # the unit of the values: becquerels per millilitre
+        mapping = one_item(RealWorldValueIntercept=0.0, RealWorldValueSlope=slope, LUTExplanation='activity concentration',
+                           LUTLabel='BQML')
+        mapping[0].add_new(0x00409216, 'SS', -32768)          # Real World Value First Value Mapped
+        mapping[0].add_new(0x00409211, 'SS', 32767)           # Real World Value Last Value Mapped
+        mapping[0].MeasurementUnitsCodeSequence = one_item(CodeValue='Bq/ml', CodingSchemeDesignator='UCUM',
+                                                           CodeMeaning='Becquerels/milliliter')
+        frame.RealWorldValueMappingSequence = mapping
+        frames.append(frame)
+    ds.PerFrameFunctionalGroupsSequence = Sequence(frames)
+    save_series_image(ds, directory('enhanced-pet'), 'enhanced-pet.dcm')
+    made['enhanced-pet'] = {
+        'frame_start_s': [0, 10], 'frame_duration_s': [10, 30],
+        'attributes': {'AcquisitionDateTime': '2026-06-03T17:04:56.25', 'Units': 'BQML', 'Radiopharmaceutical': 'FDG',
+                       'RadiopharmaceuticalStartDateTime': '2026-06-03T16:20:00', 'RadionuclideHalfLife': 6586.2,
+                       'PatientName': 'Series^Test'},
+        'frame_attributes': [{'ActualFrameDuration': 10000, 'DecayFactor': 1.01, 'DeadTimeFactor': 1.05},
+                             {'ActualFrameDuration': 30000, 'DecayFactor': 1.03, 'DeadTimeFactor': 1.06}]}
+
+    # Enhanced MR: a volume of 4 coronal slices in two files of two frames, implicit VR.
+    # Unsigned 12 bit values; the values have a real world value mapping, but no pixel value
+    # transformation.
+    for number, slices in ((1, (3, 0)), (2, (1, 2))):
+        pixels = np.stack([series_values(220 + k, 0, 4095) for k in slices]).astype('<u2')
+        ds = series_dataset(10, number, '1.2.840.10008.5.1.4.1.1.4.1', 'MR', 'Enhanced MR',
+                            ('ORIGINAL', 'PRIMARY', 'T1 MAP', 'NONE'))
+        ds.AcquisitionDateTime = '20260603171500'
+        ds.PulseSequenceName = 'synthetic'
+        set_pixels(ds, pixels, bits_stored=12)
+        shared = Dataset()
+        shared.PlaneOrientationSequence = one_item(ImageOrientationPatient=['1', '0', '0', '0', '0', '-1'])
+        shared.PixelMeasuresSequence = one_item(PixelSpacing=['1.75', '1.25'], SliceThickness='2', SpacingBetweenSlices='2.5')
+        shared.MRTimingAndRelatedParametersSequence = one_item(RepetitionTime=2500.0, FlipAngle=12.0)
+        mapping = one_item(RealWorldValueIntercept=10.0, RealWorldValueSlope=2.0, LUTExplanation='T1', LUTLabel='T1')
+        mapping[0].add_new(0x00409216, 'US', 0)
+        mapping[0].add_new(0x00409211, 'US', 4095)
+        mapping[0].MeasurementUnitsCodeSequence = one_item(CodeValue='ms', CodingSchemeDesignator='UCUM',
+                                                           CodeMeaning='millisecond')
+        shared.RealWorldValueMappingSequence = mapping
+        ds.SharedFunctionalGroupsSequence = Sequence([shared])
+        frames = []
+        for k in slices:
+            frame = Dataset()
+            frame.PlanePositionSequence = one_item(ImagePositionPatient=['-25', ds_number(10.0 + 2.5 * k), '40'])
+            frame.FrameContentSequence = one_item(FrameAcquisitionDateTime='20260603171500', StackID='1',
+                                                  InStackPositionNumber=k + 1, DimensionIndexValues=[1, k + 1])
+            frame.MREchoSequence = one_item(EffectiveEchoTime=4.5 + k)
+            frames.append(frame)
+        ds.PerFrameFunctionalGroupsSequence = Sequence(frames)
+        save_series_image(ds, directory('enhanced-mr'), 'mr%d.dcm' % number, ImplicitVRLittleEndian)
+    made['enhanced-mr'] = {'frame_start_s': [0], 'frame_duration_s': [0],
+                           'attributes': {'AcquisitionDateTime': '2026-06-03T17:15:00'}, 'frame_attributes': [{}]}
+
+    # Legacy Converted Enhanced PET in explicit VR big endian: 2 frames x 2 slices. The
+    # elements of the converted images that have no functional group of their own are in
+    # the unassigned converted attributes: the frame times, Image Index, the unit.
+    frame_times = [(5000, 10000), (25000, 30000)]    # Frame Reference Time, Actual Frame Duration (ms)
+    order = [(0, 1), (0, 0), (1, 1), (1, 0)]
+    pixels = np.stack([series_values(240 + t * 2 + k, 0, 20000) for t, k in order]).astype('<i2')
+    ds = series_dataset(11, 1, '1.2.840.10008.5.1.4.1.1.128.1', 'PT', 'Legacy converted PET',
+                        ('ORIGINAL', 'PRIMARY', 'VOLUME', 'NONE'))
+    set_pixels(ds, pixels)
+    shared = Dataset()
+    shared.PlaneOrientationSequence = one_item(ImageOrientationPatient=['1', '0', '0', '0', '1', '0'])
+    shared.PixelMeasuresSequence = one_item(PixelSpacing=['2', '2'], SliceThickness='3')
+    shared.UnassignedSharedConvertedAttributesSequence = one_item(
+        AcquisitionDate='20260603', AcquisitionTime='170456.25', Units='BQML', DecayCorrection='START',
+        SeriesType=['DYNAMIC', 'IMAGE'], NumberOfSlices=2, NumberOfTimeSlices=2,
+        RadiopharmaceuticalInformationSequence=one_item(Radiopharmaceutical='FDG', RadionuclideHalfLife='6586.2'))
+    ds.SharedFunctionalGroupsSequence = Sequence([shared])
+    frames = []
+    for t, k in order:
+        frame = Dataset()
+        frame.PlanePositionSequence = one_item(ImagePositionPatient=['-30', '-20', ds_number(-10.0 + 3.0 * k)])
+        frame.FrameContentSequence = one_item(StackID='1', InStackPositionNumber=k + 1, DimensionIndexValues=[t + 1, k + 1])
+        frame.PixelValueTransformationSequence = one_item(RescaleIntercept='0', RescaleSlope=ds_number(1.5 + t + 0.5 * k),
+                                                          RescaleType='US')
+        frame.UnassignedPerFrameConvertedAttributesSequence = one_item(
+            FrameReferenceTime=str(frame_times[t][0]), ActualFrameDuration=str(frame_times[t][1]),
+            ImageIndex=t * 2 + k + 1, DecayFactor=ds_number(1.001 + 0.001 * t))
+        frames.append(frame)
+    ds.PerFrameFunctionalGroupsSequence = Sequence(frames)
+    save_series_image(ds, directory('legacy-pet'), 'legacy.dcm', ExplicitVRBigEndian)
+    made['legacy-pet'] = {
+        'frame_start_s': [0, 10], 'frame_duration_s': [10, 30],
+        'attributes': {'AcquisitionDateTime': '2026-06-03T17:04:56.25', 'Units': 'BQML', 'DecayCorrection': 'START',
+                       'Radiopharmaceutical': 'FDG'},
+        'frame_attributes': [{'ActualFrameDuration': 10000, 'FrameReferenceTime': 5000, 'DecayFactor': 1.001},
+                             {'ActualFrameDuration': 30000, 'FrameReferenceTime': 25000, 'DecayFactor': 1.002}]}
+
+    # NM: 4 reconstructed slices. The position and orientation of the first frame are those
+    # of the detector, the other slices follow at the Spacing Between Slices along the
+    # normal of the first one, here against it (negative spacing).
+    pixels = np.stack([series_values(260 + k, 0, 65535) for k in range(4)]).astype('<u2')
+    ds = series_dataset(12, 1, '1.2.840.10008.5.1.4.1.1.20', 'NM', 'NM tomography',
+                        ('ORIGINAL', 'PRIMARY', 'RECON TOMO', 'EMISSION'))
+    ds.AcquisitionDate = '20260603'
+    ds.AcquisitionTime = '171000'
+    ds.SliceThickness = '4.8'
+    ds.SpacingBetweenSlices = '-4.8'
+    ds.ActualFrameDuration = '20000'
+    ds.PixelSpacing = ['4.8', '4.8']
+    ds.FrameIncrementPointer = [0x00540080]
+    ds.NumberOfDetectors = 1
+    ds.DetectorInformationSequence = one_item(ImagePositionPatient=['-12', '-9.6', '55.5'],
+                                              ImageOrientationPatient=['1', '0', '0', '0', '1', '0'])
+    ds.SliceVector = [1, 2, 3, 4]
+    ds.NumberOfSlices = 4
+    set_pixels(ds, pixels)
+    save_series_image(ds, directory('nm-tomo'), 'nm.dcm')
+    made['nm-tomo'] = {'frame_start_s': [0], 'frame_duration_s': [20],
+                       'attributes': {'AcquisitionDateTime': '2026-06-03T17:10:00'},
+                       'frame_attributes': [{'ActualFrameDuration': 20000}]}
+
+    # NM, gated: 2 time slots x 3 coronal slices; the frames of a slice follow in the order
+    # of the time slots
+    pixels = np.stack([series_values(270 + n, 0, 1000) for n in range(6)]).astype('<u2')
+    ds = series_dataset(13, 1, '1.2.840.10008.5.1.4.1.1.20', 'NM', 'Gated NM tomography',
+                        ('ORIGINAL', 'PRIMARY', 'RECON GATED TOMO', 'EMISSION'))
+    ds.SliceThickness = '3'
+    ds.SpacingBetweenSlices = '3'
+    ds.PixelSpacing = ['3', '3']
+    ds.FrameIncrementPointer = [0x00540060, 0x00540070, 0x00540080]
+    ds.NumberOfDetectors = 1
+    ds.DetectorInformationSequence = one_item(ImagePositionPatient=['-7.5', '20', '9'],
+                                              ImageOrientationPatient=['1', '0', '0', '0', '0', '-1'])
+    ds.RRIntervalVector = [1] * 6
+    ds.NumberOfRRIntervals = 1
+    ds.TimeSlotVector = [1, 1, 1, 2, 2, 2]
+    ds.NumberOfTimeSlots = 2
+    ds.SliceVector = [3, 2, 1, 3, 2, 1]
+    ds.NumberOfSlices = 3
+    set_pixels(ds, pixels)
+    save_series_image(ds, directory('nm-gated'), 'gated.dcm')
+    made['nm-gated'] = {'frame_start_s': [0, 0], 'frame_duration_s': [0, 0], 'attributes': {}, 'frame_attributes': [{}, {}]}
+
+    # RT Dose: 3 planes of unsigned 32 bit values at the offsets of the Grid Frame Offset
+    # Vector along the normal, the dose is the value times Dose Grid Scaling
+    pixels = np.stack([series_values(280 + k, 0, 700000) for k in range(3)]).astype('<u4')
+    ds = series_dataset(14, 1, '1.2.840.10008.5.1.4.1.1.481.2', 'RTDOSE', 'Dose')
+    ds.ImagePositionPatient = ['-15', '-12.5', '-4']
+    ds.ImageOrientationPatient = ['1', '0', '0', '0', '1', '0']
+    ds.PixelSpacing = ['2.5', '2.5']
+    ds.SliceThickness = ''
+    ds.FrameIncrementPointer = [0x3004000C]
+    ds.DoseUnits = 'GY'
+    ds.DoseType = 'PHYSICAL'
+    ds.DoseSummationType = 'PLAN'
+    ds.GridFrameOffsetVector = ['0', '2.5', '5']
+    ds.DoseGridScaling = '0.0001'
+    set_pixels(ds, pixels)
+    save_series_image(ds, directory('rt-dose'), 'dose.dcm')
+    made['rt-dose'] = {'frame_start_s': [0], 'frame_duration_s': [0], 'attributes': {}, 'frame_attributes': [{}]}
+
+    # RT Dose whose offsets are the z coordinates of its planes (the first one is not 0): the
+    # planes follow each other towards smaller z, which is along their normal here
+    pixels = np.stack([series_values(300 + k, 0, 50000) for k in range(3)]).astype('<u2')
+    ds = series_dataset(17, 1, '1.2.840.10008.5.1.4.1.1.481.2', 'RTDOSE', 'Dose at z coordinates')
+    ds.ImagePositionPatient = ['-15', '12.5', '-4']
+    ds.ImageOrientationPatient = ['1', '0', '0', '0', '-1', '0']
+    ds.PixelSpacing = ['2.5', '2.5']
+    ds.SliceThickness = ''
+    ds.FrameIncrementPointer = [0x3004000C]
+    ds.DoseUnits = 'GY'
+    ds.DoseType = 'PHYSICAL'
+    ds.DoseSummationType = 'PLAN'
+    ds.GridFrameOffsetVector = ['-4', '-6.5', '-9']
+    ds.DoseGridScaling = '0.002'
+    set_pixels(ds, pixels)
+    save_series_image(ds, directory('rt-dose-z'), 'dose.dcm')
+    made['rt-dose-z'] = {'frame_start_s': [0], 'frame_duration_s': [0], 'attributes': {}, 'frame_attributes': [{}]}
+
+    # Enhanced MR: two echoes x two slices in a deflated data set. The frames have no times;
+    # the echoes are told apart by the Dimension Index Values (echo, position in the stack)
+    # only, and the frames of a slice are not stored in the order of the echoes.
+    order = [(1, 0), (0, 0), (0, 1), (1, 1)]             # (echo, slice) of the frames
+    pixels = np.stack([series_values(310 + e * 2 + k, 0, 4000) for e, k in order]).astype('<u2')
+    ds = series_dataset(16, 1, '1.2.840.10008.5.1.4.1.1.4.1', 'MR', 'Enhanced MR, two echoes',
+                        ('ORIGINAL', 'PRIMARY', 'M', 'NONE'))
+    ds.AcquisitionDateTime = '20260603172000'
+    ds.DimensionOrganizationSequence = one_item(DimensionOrganizationUID=STUDY_UID + '.16.100')
+    ds.DimensionIndexSequence = Sequence([
+        one_item(DimensionOrganizationUID=STUDY_UID + '.16.100', DimensionIndexPointer=0x00189082,
+                 FunctionalGroupPointer=0x00189114)[0],          # Effective Echo Time of the MR Echo Sequence
+        one_item(DimensionOrganizationUID=STUDY_UID + '.16.100', DimensionIndexPointer=0x00209057,
+                 FunctionalGroupPointer=0x00209111)[0]])         # In-Stack Position Number of the Frame Content
+    set_pixels(ds, pixels)
+    shared = Dataset()
+    shared.PlaneOrientationSequence = one_item(ImageOrientationPatient=['1', '0', '0', '0', '1', '0'])
+    shared.PixelMeasuresSequence = one_item(PixelSpacing=['1.5', '1.5'], SliceThickness='4')
+    ds.SharedFunctionalGroupsSequence = Sequence([shared])
+    frames = []
+    for e, k in order:
+        frame = Dataset()
+        frame.PlanePositionSequence = one_item(ImagePositionPatient=['-10', '-10', ds_number(5.0 + 4.0 * k)])
+        frame.FrameContentSequence = one_item(StackID='1', InStackPositionNumber=k + 1, DimensionIndexValues=[e + 1, k + 1])
+        frame.MREchoSequence = one_item(EffectiveEchoTime=10.0 + 20.0 * e)
+        frames.append(frame)
+    ds.PerFrameFunctionalGroupsSequence = Sequence(frames)
+    save_series_image(ds, directory('enhanced-mr-echoes'), 'deflated.dcm', DeflatedExplicitVRLittleEndian)
+    made['enhanced-mr-echoes'] = {'frame_start_s': [0, 0], 'frame_duration_s': [0, 0],
+                                  'attributes': {'AcquisitionDateTime': '2026-06-03T17:20:00'}, 'frame_attributes': [{}, {}]}
+
+    # Multi-frame images that are no volumes, each a series of its own in one directory;
+    # they cannot be read and are not described in series.json.
+
+    # NM, planar: two images of two energy windows, which are no slices of a volume
+    pixels = np.stack([series_values(290 + n, 0, 255) for n in range(2)]).astype('<u2')
+    ds = series_dataset(15, 1, '1.2.840.10008.5.1.4.1.1.20', 'NM', 'Planar NM', ('ORIGINAL', 'PRIMARY', 'STATIC', 'EMISSION'))
+    ds.PixelSpacing = ['4', '4']
+    ds.FrameIncrementPointer = [0x00540010, 0x00540020]
+    ds.EnergyWindowVector = [1, 2]
+    ds.NumberOfEnergyWindows = 2
+    ds.DetectorVector = [1, 1]
+    ds.NumberOfDetectors = 1
+    set_pixels(ds, pixels)
+    save_series_image(ds, directory('no-volumes'), 'nm-planar.dcm')
+
+    # Enhanced MR with two frames, but the functional groups of one frame only
+    pixels = np.stack([series_values(292 + n, 0, 255) for n in range(2)]).astype('<u2')
+    ds = series_dataset(18, 1, '1.2.840.10008.5.1.4.1.1.4.1', 'MR', 'Functional groups missing',
+                        ('ORIGINAL', 'PRIMARY', 'M', 'NONE'))
+    set_pixels(ds, pixels)
+    shared = Dataset()
+    shared.PlaneOrientationSequence = one_item(ImageOrientationPatient=['1', '0', '0', '0', '1', '0'])
+    shared.PixelMeasuresSequence = one_item(PixelSpacing=['1.5', '1.5'], SliceThickness='4')
+    ds.SharedFunctionalGroupsSequence = Sequence([shared])
+    frame = Dataset()
+    frame.PlanePositionSequence = one_item(ImagePositionPatient=['-10', '-10', '5'])
+    ds.PerFrameFunctionalGroupsSequence = Sequence([frame])
+    save_series_image(ds, directory('no-volumes'), 'groups-missing.dcm')
+
+    # a multi-frame secondary capture: its frames have no positions
+    pixels = np.stack([series_values(294 + n, 0, 255) for n in range(2)]).astype('<u2')
+    ds = series_dataset(19, 1, '1.2.840.10008.5.1.4.1.1.7.3', 'OT', 'Secondary capture')
+    set_pixels(ds, pixels)
+    save_series_image(ds, directory('no-volumes'), 'secondary-capture.dcm')
+
+    # RT Dose whose offsets are z coordinates, although its planes are not axial
+    row, column, _ = rotation(0, 30)
+    pixels = np.stack([series_values(296 + n, 0, 255) for n in range(2)]).astype('<u2')
+    ds = series_dataset(20, 1, '1.2.840.10008.5.1.4.1.1.481.2', 'RTDOSE', 'Oblique dose')
+    ds.ImagePositionPatient = ['-15', '-12.5', '-4']
+    ds.ImageOrientationPatient = [ds_number(x) for x in list(row) + list(column)]
+    ds.PixelSpacing = ['2.5', '2.5']
+    ds.FrameIncrementPointer = [0x3004000C]
+    ds.GridFrameOffsetVector = ['-4', '-1.5']
+    ds.DoseGridScaling = '0.0001'
+    set_pixels(ds, pixels)
+    save_series_image(ds, directory('no-volumes'), 'rt-dose-oblique.dcm')
+
+
+def functional_group(ds, frame, sequence, keyword, default=None):
+    """The value of an element of a functional group of a frame of a multi-frame image: of
+    the groups of the frame, or of those all frames share."""
+    for groups in (ds.PerFrameFunctionalGroupsSequence[frame], ds.SharedFunctionalGroupsSequence[0]):
+        if sequence in groups and keyword in groups[sequence][0]:
+            return groups[sequence][0][keyword].value
+    return default
+
+
+def stored_values(ds, made):
+    """The stored values of the images of a file: images x pixels."""
+    if 'FloatPixelData' in ds:
+        return np.frombuffer(ds.FloatPixelData, dtype='<f4').astype(np.float64).reshape(1, -1)
+    values = ds.pixel_array.astype(np.int64).reshape(int(ds.get('NumberOfFrames', 1)), -1)
+    if 'bits_stored' in made:
+        values = values & ((1 << made['bits_stored']) - 1)
+    return values
+
+
+def slices_of(name, ds, made):
+    """The slices a file holds: an image, or the frames of a multi-frame image. Of every
+    slice its position, the directions and spacing of its rows and columns, its scaling,
+    what tells the volumes apart, and its stored values."""
+    def numbers(values):
+        return np.array([float(x) for x in values])
+
+    values = stored_values(ds, made)
+    if 'NumberOfFrames' not in ds:
+        if 'ImageIndex' in ds:
+            time = (int(ds.ImageIndex) - 1) // int(ds.NumberOfSlices)
+        elif 'TemporalPositionIdentifier' in ds:
+            time = int(ds.TemporalPositionIdentifier)
+        else:
+            time = float(str(ds.get('AcquisitionDateTime', '0')))
+        return [{'name': name, 'frame': None, 'position': numbers(ds.ImagePositionPatient),
+                 'orientation': numbers(ds.ImageOrientationPatient), 'spacing': numbers(ds.PixelSpacing),
+                 'slope': float(ds.get('RescaleSlope', 1)), 'intercept': float(ds.get('RescaleIntercept', 0)),
+                 'time': time, 'values': values[0]}]
+
+    slices = []
+    for frame in range(int(ds.NumberOfFrames)):
+        if 'PerFrameFunctionalGroupsSequence' in ds:
+            # an Enhanced image: the functional groups of the frames. The elements of
+            # converted images are in the unassigned converted attributes.
+            group = lambda sequence, keyword, default=None: functional_group(ds, frame, sequence, keyword, default)
+            position = numbers(group('PlanePositionSequence', 'ImagePositionPatient'))
+            orientation = numbers(group('PlaneOrientationSequence', 'ImageOrientationPatient'))
+            spacing = numbers(group('PixelMeasuresSequence', 'PixelSpacing'))
+            if group('PixelValueTransformationSequence', 'RescaleSlope') is not None:
+                slope = float(group('PixelValueTransformationSequence', 'RescaleSlope'))
+                intercept = float(group('PixelValueTransformationSequence', 'RescaleIntercept'))
+            else:
+                slope = float(group('RealWorldValueMappingSequence', 'RealWorldValueSlope', 1))
+                intercept = float(group('RealWorldValueMappingSequence', 'RealWorldValueIntercept', 0))
+            index = group('UnassignedPerFrameConvertedAttributesSequence', 'ImageIndex')
+            if index is not None:
+                time = (int(index) - 1) // int(group('UnassignedSharedConvertedAttributesSequence', 'NumberOfSlices'))
+            elif group('FrameContentSequence', 'TemporalPositionIndex') is not None:
+                time = int(group('FrameContentSequence', 'TemporalPositionIndex'))
+            elif 'DimensionIndexSequence' in ds:
+                # the Dimension Index Values that are not the position of the frame in its stack
+                time = tuple(int(value) for value, dimension in zip(group('FrameContentSequence', 'DimensionIndexValues'),
+                                                                    ds.DimensionIndexSequence)
+                             if dimension.DimensionIndexPointer != 0x00209057)
+            else:
+                time = 0
+        elif 'GridFrameOffsetVector' in ds:
+            # RT Dose: the planes at their offsets from the first one along the normal, or,
+            # if the first offset is not 0, at the z coordinates the offsets are
+            orientation = numbers(ds.ImageOrientationPatient)
+            offsets = numbers(ds.GridFrameOffsetVector)
+            along = np.cross(orientation[:3], orientation[3:]) if offsets[0] == 0 else np.array([0.0, 0.0, 1.0])
+            position = numbers(ds.ImagePositionPatient) + (offsets[frame] - offsets[0]) * along
+            spacing, slope, intercept, time = numbers(ds.PixelSpacing), float(ds.DoseGridScaling), 0.0, 0
+        else:
+            # NM: the slices of the Slice Vector, from the position of the detector along
+            # the normal; the other vectors tell the volumes apart
+            detector = ds.DetectorInformationSequence[0]
+            orientation = numbers(detector.ImageOrientationPatient)
+            position = (numbers(detector.ImagePositionPatient) + (int(ds.SliceVector[frame]) - 1) *
+                        float(ds.SpacingBetweenSlices) * np.cross(orientation[:3], orientation[3:]))
+            spacing, slope, intercept = numbers(ds.PixelSpacing), 1.0, 0.0
+            time = int(ds.TimeSlotVector[frame]) if 'TimeSlotVector' in ds else 0
+        slices.append({'name': name, 'frame': frame + 1, 'position': position, 'orientation': orientation,
+                       'spacing': spacing, 'slope': slope, 'intercept': intercept, 'time': time, 'values': values[frame]})
+    return slices
 
 
 def series_expected(directory, made):
     """The series of a directory as numpy makes their volumes of the files pydicom reads:
     slices ordered along the normal of the images, the volumes of a series in the order
-    of the files given by the image index of PET, the temporal position or the time."""
+    of the files given by the image index of PET, the temporal position or the time. The
+    frames of multi-frame images are slices like the images of the other files."""
     by_series = {}
     for name in sorted(os.listdir(directory)):
         ds = pydicom.dcmread(os.path.join(directory, name))
@@ -515,29 +963,20 @@ def series_expected(directory, made):
 
     result = []
     for uid in sorted(by_series):
-        images = by_series[uid]
-        first = images[0][1]
-        orientation = np.array([float(x) for x in first.ImageOrientationPatient])
-        row, column = orientation[:3], orientation[3:]
+        first = by_series[uid][0][1]
+        images = [image for name, ds in by_series[uid] for image in slices_of(name, ds, made)]
+        row, column = images[0]['orientation'][:3], images[0]['orientation'][3:]
         normal = np.cross(row, column)
-        spacing = [float(x) for x in first.PixelSpacing]
+        spacing = images[0]['spacing']
 
         def location(image):
-            return float(np.dot([float(x) for x in image[1].ImagePositionPatient], normal))
+            return float(np.dot(image['position'], normal))
 
-        def time_key(image):
-            ds = image[1]
-            if 'ImageIndex' in ds:
-                return (int(ds.ImageIndex) - 1) // int(ds.NumberOfSlices)
-            if 'TemporalPositionIdentifier' in ds:
-                return int(ds.TemporalPositionIdentifier)
-            return float(str(ds.get('AcquisitionDateTime', '0')))
-
-        keys = sorted(set(time_key(image) for image in images))
+        keys = sorted(set(image['time'] for image in images))
         volumes = []
         for key in keys:
-            members = sorted((image for image in images if time_key(image) == key), key=location)
-            positions = [np.array([float(x) for x in ds.ImagePositionPatient]) for _, ds in members]
+            members = sorted((image for image in images if image['time'] == key), key=location)
+            positions = [image['position'] for image in members]
             if len(members) > 1:
                 step = (positions[-1] - positions[0]) / (len(members) - 1)
             else:
@@ -545,22 +984,17 @@ def series_expected(directory, made):
             affine = np.column_stack([row * spacing[1], column * spacing[0], step, positions[0]])
 
             stored, physical, slopes, intercepts = [], [], [], []
-            for _, ds in members:
-                if 'FloatPixelData' in ds:
-                    values = np.frombuffer(ds.FloatPixelData, dtype='<f4').astype(np.float64)
-                else:
-                    values = ds.pixel_array.astype(np.int64).flatten()
-                    if 'bits_stored' in made:
-                        values = values & ((1 << made['bits_stored']) - 1)
-                slope = float(ds.get('RescaleSlope', 1))
-                intercept = float(ds.get('RescaleIntercept', 0))
-                slopes.append(slope)
-                intercepts.append(intercept)
-                stored += [float(v) for v in values]
-                physical += [float(v) * slope + intercept for v in values]
-            volume = {'files': [name for name, _ in members],
+            for image in members:
+                slopes.append(image['slope'])
+                intercepts.append(image['intercept'])
+                stored += [float(v) for v in image['values']]
+                physical += [float(v) * image['slope'] + image['intercept'] for v in image['values']]
+            volume = {'files': [image['name'] for image in members],
                       'affine': [[float(x) for x in line] for line in affine],
                       'values': physical}
+            if members[0]['frame'] is not None:
+                # the number of the frame of every slice in its file
+                volume['frames'] = [image['frame'] for image in members]
             if made.get('physical'):
                 # (no common intercept: the volume holds the physical values)
                 volume.update({'scale_factors': [1.0] * len(members), 'intercept': 0.0, 'stored': physical})
@@ -573,7 +1007,9 @@ def series_expected(directory, made):
         else:
             data_type = ('int' if first.PixelRepresentation else 'uint') + str(first.BitsAllocated)
         main_section, frame_sections = dicom_section.sections(
-            [[os.path.join(directory, name) for name in volume['files']] for volume in volumes])
+            [[os.path.join(directory, name) if frame is None else (os.path.join(directory, name), frame - 1)
+              for name, frame in zip(volume['files'], volume.get('frames', [None] * len(volume['files'])))]
+             for volume in volumes])
         result.append({
             'dicom_section': main_section, 'frame_dicom_sections': frame_sections,
             'series_instance_uid': uid, 'modality': str(first.Modality), 'sop_class_uid': str(first.SOPClassUID),
@@ -697,6 +1133,7 @@ def main():
         json.dump(expected, f, indent=1, ensure_ascii=False, sort_keys=True)
         f.write('\n')
 
+    # (the series that cannot be read are not described)
     made = make_series(out)
     series = {'generator': 'pydicom %s, numpy' % pydicom.__version__, 'directories': {}}
     for name in sorted(made):

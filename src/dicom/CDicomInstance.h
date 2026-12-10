@@ -92,9 +92,12 @@ class CDicomInstance
     //!        little endian byte order (a big endian value is swapped as its VR and
     //!        @p bytesPerValue say, which gives the size of the values of an OW element in
     //!        bytes, e.g. 2 for Bits Allocated 16)
+    //! @param offset first byte of the pixel data to read: the frames of a multi-frame
+    //!        image follow each other in its pixel data
+    //! @param length number of bytes to read, -1: up to the end of the pixel data
     //! @return false if the file has no pixel data, the pixel data is encapsulated
     //!         (compressed) or cannot be read; error() gives the reason
-    bool readPixelData(QByteArray& data, int bytesPerValue = 2);
+    bool readPixelData(QByteArray& data, int bytesPerValue = 2, qint64 offset = 0, qint64 length = -1);
 
     //! @brief write a DICOM file: the preamble, the prefix "DICM", the file meta
     //!        information and the data set in explicit VR little endian, with the

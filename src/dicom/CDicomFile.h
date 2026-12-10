@@ -42,10 +42,11 @@ class CDicomFrameHeader;
 class CDicomFilePrivate;
 
 //! @class CDicomFile
-//! @brief the images of a DICOM series (PS3.10 files, one image per file)
+//! @brief the images of a DICOM series (PS3.10 files with one image, or multi-frame images)
 //!
 //! DICOM stores an image as a series of files, one per slice (and per frame of a
-//! dynamic study), which are held in a directory. The file name of a CDicomFile is
+//! dynamic study), which are held in a directory, or as multi-frame images, whose
+//! frames are slices. The file name of a CDicomFile is
 //! that directory, or any file of the series; the other files of the series are found
 //! in the same directory by their Series Instance UID (sub directories are not
 //! searched). A directory with several series cannot be opened as such: give a file of
@@ -63,8 +64,12 @@ class CDicomFilePrivate;
 //! Read are grey scale images with 8, 16 or 32 bit integers or floating point values in
 //! the transfer syntaxes without compression (implicit VR little endian, explicit VR
 //! little and big endian, deflated explicit VR little endian), of any modality with
-//! Image Position (Patient). Multi-frame images and compressed pixel data are not
-//! supported; openError() tells why a series cannot be opened.
+//! Image Position (Patient). The frames of multi-frame images are read like the images
+//! of files with one image, if they are slices: images with functional groups (Enhanced
+//! PET, MR and CT, legacy converted images), reconstructed tomographic NM images and RT
+//! Dose (see CDicomSeries and docs/dicom.md). Compressed pixel data and multi-frame
+//! images whose frames have no positions are not supported; openError() tells why a
+//! series cannot be opened.
 //!
 //! A new series is written like the files of the other formats: open() it with
 //! QIODevice::WriteOnly, write the main header and then the frames with writeMatrix(),
@@ -109,7 +114,7 @@ class CDicomFile : public CMedIOData
       QString modality;        //!< Modality (0008,0060), e.g. "PT"
       QString description;     //!< Series Description (0008,103E)
       int number;              //!< Series Number (0020,0011)
-      int images;              //!< number of files with an image
+      int images;              //!< number of images: files with an image, the frames of multi-frame images
     };
     //! @brief the series with images in a directory (for a file: its series)
     static QList<Series> seriesOf(const QString& fileName);
@@ -140,8 +145,9 @@ class CDicomFile : public CMedIOData
     //! @brief number of volumes of the series: its frames 1..numFrames() (0 if it is not
     //!        open); of a new series the number of frames of its main header
     int numFrames() const;
-    //! @brief the files of the open series, frame by frame in the order of the slices;
-    //!        the files of a new series after it was finished
+    //! @brief the files of the open series, frame by frame in the order of the slices (a
+    //!        multi-frame image, which holds several slices, once: where its first slice
+    //!        is); the files of a new series after it was finished
     QStringList seriesFileNames() const;
 
     //! @brief the main header of the series (to be deleted by the caller)

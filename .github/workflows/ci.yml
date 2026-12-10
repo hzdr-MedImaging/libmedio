@@ -463,8 +463,8 @@ jobs:
       - name: Check the DICOM data dictionary of the library
         run: python -I scripts/generate_dicom_dictionary.py --check
 
-      # the bytes of the deflated file depend on the zlib library of Python: its values
-      # are compared with expected.json, which has to be identical
+      # the bytes of the deflated files depend on the zlib library of Python: their values
+      # are compared with expected.json and series.json, which have to be identical
       - name: Check the DICOM test fixtures
         run: |
           out="$RUNNER_TEMP/dicom-fixtures"
@@ -473,7 +473,7 @@ jobs:
           status=0
           # (also the files of the series in series/)
           for name in $(cd "$out" && find . -type f | sed 's|^\./||' | LC_ALL=C sort); do
-            if [ "$name" = deflated.dcm ]; then
+            if [ "$(basename "$name")" = deflated.dcm ]; then
               continue
             fi
             if ! cmp -s "$out/$name" "testsuite/dicom/data/$name"; then
