@@ -1,0 +1,565 @@
+# DICOM
+
+libmedio reads and writes the images of a DICOM series like the image files of
+the other formats: as frames with their voxels, scaling, positions, frame times
+and header attributes (`CDicomFile`, `CMedIOData::DICOM`). No DICOM toolkit is
+needed: the data dictionary and the reader and writer of DICOM files (PS3.10)
+are part of the library.
+
+Series of any modality are read. Written are series of PET images (modality
+`PT`) so far, see [Writing series](#writing-series); MR and CT series are to
+follow.
+
+## Series and files
+
+DICOM stores an image as a series of files, one per slice and, for a dynamic
+study, per frame, which are usually held in one directory; a multi-frame image
+holds many or all slices of a series in one file (see
+[Multi-frame images](#multi-frame-images)). The file name of a
+`CDicomFile` (and of `CMedIODataFactory::create()`, `pmedio.open()`,
+`readMedio()`, `medioConvert`) is
+
+- the directory of the series,
+- any file of the series, or
+- the `DICOMDIR` of a medium or its directory, see [Media](#media).
+
+The images of the series are the files of that directory with the same Series
+Instance UID (0020,000E). Sub directories are not searched, the names of the
+files do not matter, and files that are no DICOM images (a `DICOMDIR`, reports,
+other files) are left out. A directory that holds several series cannot be
+opened as such: give a file of the series, or choose it with
+`CDicomFile::setSeriesInstanceUID()`; `CDicomFile::seriesOf()` lists the series
+of a directory with their modality, description, number and number of images
+(the frames of a multi-frame image are images).
+
+```cpp
+QList<CDicomFile::Series> series = CDicomFile::seriesOf("study/");   // the series of a directory
+
+CMedIOData* file = CMedIODataFactory::create("study/pet/");          // a directory with one series
+if(file->open(QIODevice::ReadOnly) == false)
+  qWarning() << static_cast<CDicomFile*>(file)->openError();         // why it cannot be read
+
+foreach(short frame, file->frameNumbers()) {                         // the volumes of the series: 1..n
+  CMedIOVolume volume;
+  file->readVolume(volume, frame);
+}
+```
+
+Files are identified as DICOM by the preamble and the prefix `DICM`; files
+without them, which start with the data set, are identified after all other
+formats. A directory is a DICOM series if it holds at least one DICOM file.
+
+### Media
+
+A medium (a CD, an export of a PACS) holds its files in directories of its own,
+with a `DICOMDIR` that lists them (PS3.10, PS3.3 annex F). It is opened with
+
+- the `DICOMDIR`, or
+- the directory that holds the `DICOMDIR`, if that directory has no images
+  itself (a directory with images is the directory of their series, as above).
+
+The images are then those of the files the records of the `DICOMDIR` refer to
+with their Referenced File ID (0004,1500), whatever the directories of the
+medium hold besides. Records that are not in use any more (Record In-use Flag
+(0004,1410) 0) are left out. The names of the records are upper case, which a
+copy of a medium does not always keep: files are also found if the case of
+their names differs. A medium usually holds several series:
+`CDicomFile::seriesOf()` lists them, `setSeriesInstanceUID()` chooses one, and
+a file or the directory of a series opens it as before, without the
+`DICOMDIR`.
+
+```cpp
+foreach(const CDicomFile::Series& series, CDicomFile::seriesOf("/media/cdrom/DICOMDIR")) {
+  CDicomFile file("/media/cdrom/DICOMDIR");
+  file.setSeriesInstanceUID(series.instanceUID);
+  if(file.open(QIODevice::ReadOnly))
+    ...
+}
+```
+
+The series of the files are told by the files themselves (their Series
+Instance UID), not by the records of the series, so that all files of a
+`DICOMDIR` are looked at to list or open its series. A series is only opened if
+all files the `DICOMDIR` refers to exist, as a missing one can be an image of
+it (`openError()`: "... refers to 2 files that do not exist"); the name of a
+file must not lead out of the directory of the medium. A `DICOMDIR` is not
+written.
+
+## What is read
+
+- Grey scale images (one sample per pixel) with 8, 16 or 32 bit integers,
+  signed or unsigned, and floating point values (Float Pixel Data, Double Float
+  Pixel Data), of any modality, with Image Position (Patient), Image Orientation
+  (Patient) and Pixel Spacing.
+- The transfer syntaxes without compression: implicit VR little endian,
+  explicit VR little endian, explicit VR big endian and deflated explicit VR
+  little endian.
+- Compressed pixel data of the transfer syntaxes RLE Lossless and JPEG
+  Lossless (Process 14), see [Compressed pixel data](#compressed-pixel-data).
+- Bits Stored and High Bit: values that do not fill their Bits Allocated are
+  taken from their bits, with their sign.
+- Multi-frame images whose frames are slices: images with functional groups
+  (Enhanced PET, MR and CT, the legacy converted images), reconstructed
+  tomographic NM images and RT Dose, see
+  [Multi-frame images](#multi-frame-images).
+
+Not read yet: pixel data compressed with other methods (the other JPEG
+processes, JPEG-LS, JPEG 2000, ...), colour images, and multi-frame images
+whose frames have no positions (planar NM images, ultrasound, secondary
+captures). `openError()` says why a series cannot be read.
+
+### Multi-frame images
+
+Every frame of a multi-frame image is an image of the series, as if it was a
+file of its own: its frames are sorted into the volumes like the images of a
+series of single images, in whichever order the file stores them. A series can
+consist of one multi-frame image, of several ones (e.g. one per volume or per
+part of a volume), and `CDicomFile::seriesFileNames()` gives each of their
+files once. Only the frames that are needed are read from a file.
+
+- **Images with functional groups** (Enhanced PET, Enhanced MR, Enhanced CT,
+  Legacy Converted Enhanced PET/MR/CT and other objects with a Shared and a
+  Per-Frame Functional Groups Sequence): the elements of a frame are the
+  elements of the image without its functional groups, then the functional
+  groups all frames share, then those of the frame. The functional groups that
+  hold what libmedio reads of an image are taken apart into the elements of
+  their item, as an image of a series of single images has them: Pixel Measures
+  (Pixel Spacing, Slice Thickness), Plane Position and Plane Orientation (Image
+  Position and Orientation (Patient)), Pixel Value Transformation (Rescale Slope
+  and Intercept), Frame Content (the times and indices of the frame), PET Frame
+  Correction Factors (Decay Factor, Dead Time Factor, ...) and the unassigned
+  converted attributes of legacy converted images, which hold the elements of
+  the images they were made of (Frame Reference Time, Actual Frame Duration,
+  Image Index, Units, ...). All other functional groups stay the sequences they
+  are (`MREchoSequence`, `PETFrameTypeSequence`, ...).
+  - Without a Pixel Value Transformation the values are scaled with the slope
+    and intercept of the first Real World Value Mapping of the frame, if it has
+    one.
+  - The duration of a frame is its Actual Frame Duration or, without one, its
+    Frame Acquisition Duration; the acquisition time of a frame is its Frame
+    Acquisition DateTime (or Frame Reference DateTime).
+  - Frames at the same position are put in order like images (see
+    [Volumes](#volumes)), with the Temporal Position Index in place of the
+    Temporal Position Identifier, and last by their Dimension Index Values
+    without the index of the position in the stack (In-Stack Position Number
+    or Image Position (Patient)), e.g. the echoes of an MR image.
+  - The attribute `Units` of an image without Units is the unit of its first
+    Real World Value Mapping, if that is a UCUM code of the PET units
+    (`Bq/ml` is `BQML`, `{counts}` is `CNTS`, `g/ml` is `GML`, ...), and
+    `AcquisitionDateTime` of an image without one is the Frame Acquisition
+    DateTime of its first frame.
+  - The elements of the Enhanced objects are given as they are, in the section
+    `DICOM`; they are not translated into the elements and attributes of the
+    single images (e.g. Decay Corrected of an Enhanced PET image is not the
+    attribute `DecayCorrection`).
+- **NM images**: reconstructed tomographic images (Image Type `RECON TOMO` and
+  `RECON GATED TOMO`). The first slice has the Image Position and Orientation
+  (Patient) of the Detector Information Sequence, the slice of every frame is
+  the one of the Slice Vector, at the Spacing Between Slices (or Slice
+  Thickness) along the normal of the first slice, against the normal if the
+  spacing is negative. Frames of the same slice (time slots, R-R intervals,
+  energy windows, ...) are separate volumes in the order of the frames, which
+  is the one of the vectors of the Frame Increment Pointer. Planar images
+  (`STATIC`, `DYNAMIC`, `WHOLE BODY`, `GATED`) and projections (`TOMO`,
+  `GATED TOMO`) are no volumes and are not read.
+- **RT Dose**: the planes at the offsets of the Grid Frame Offset Vector from
+  the Image Position (Patient), along the normal of the planes if the first
+  offset is 0, otherwise as the z coordinates of axial planes. The values are
+  scaled with Dose Grid Scaling.
+
+### Compressed pixel data
+
+Compressed pixel data is stored in fragments (encapsulated pixel data, PS3.5
+A.4). libmedio decodes the frames of these transfer syntaxes itself, without
+further libraries:
+
+| Transfer syntax | UID | |
+| --- | --- | --- |
+| RLE Lossless | `1.2.840.10008.1.2.5` | values of 8, 16 or 32 bits |
+| JPEG Lossless, Non-Hierarchical (Process 14) | `1.2.840.10008.1.2.4.57` | samples of 2 to 16 bits, all predictors (Selection Values 1 to 7), point transforms, restart intervals of whole lines |
+| JPEG Lossless, Non-Hierarchical, First-Order Prediction (Process 14, Selection Value 1) | `1.2.840.10008.1.2.4.70` | the same with the predictor 1 |
+
+Both methods are lossless: the values read are those of the images before
+they were compressed, and they are given like the values of images without
+compression (data type, Bits Stored and High Bit, scaling). A frame is decoded
+when its volume is read; a frame that cannot be decoded (a damaged file) makes
+reading the volume fail.
+
+The fragments of the frames of a multi-frame image are found with the Basic
+Offset Table of the pixel data or with the Extended Offset Table (7FE0,0001).
+Without these tables every frame has one fragment, as RLE Lossless requires
+it; the frames of JPEG images may have several fragments, and a frame ends
+with the fragment that ends its JPEG image (the marker EOI).
+
+Series of the other transfer syntaxes with compressed pixel data are not
+opened, and `openError()` names the transfer syntax: JPEG Baseline and
+Extended (lossy), JPEG-LS, JPEG 2000, High-Throughput JPEG 2000, JPEG XL, the
+video formats and Encapsulated Uncompressed Explicit VR Little Endian. They
+need codecs libmedio does not have; such series can be decompressed with other
+tools before they are read (e.g. `gdcmconv --raw` of GDCM, `dcmdjpeg` or
+`dcmdjpls` of DCMTK).
+
+Series are always [written](#writing-series) without compression, also those
+that were read from compressed images.
+
+## Volumes
+
+The images of a series are put into volumes, the frames `1..n` of the file:
+
+- The slices of a volume are ordered by their position along the normal of the
+  slices (the cross product of the row and column directions of Image
+  Orientation (Patient)), not by their file names or instance numbers.
+- A series with several images at every slice position has several volumes,
+  e.g. the frames of a dynamic PET study. The images of a position are put in
+  order by the first of these values that differs between all of them: the
+  frame of Image Index and Number of Slices (PET), Frame Reference Time, the
+  acquisition date and time, Temporal Position Identifier, Trigger Time,
+  Acquisition Number, Instance Number (and for the frames of multi-frame
+  images their Dimension Index Values or, for NM images, their order).
+- A series is only read if its images are the slices of volumes: every
+  position has the same number of images, and the slices are equidistant
+  (within 5 % of their distance). A series with a missing slice is not read.
+  A damaged DICOM file in the directory fails the series as well, as it can be
+  one of its images.
+
+Gated series are read as volumes as well, in the order of the values above:
+the time slots of a gated PET series (Series Type `GATED`) by their Image
+Index, the phases of an MR series by their Trigger Time. The volumes of the
+time slots are the frames `1..n` like the frames of a dynamic series; what
+tells them apart is in the attributes: the Series Type of the main attributes,
+and Trigger Time (0018,1060) in the section `DICOM` of every frame (Frame
+Time, the numbers of time slots and R-R intervals and the other elements of
+the gating are the same in all images and in the section of the main
+attributes). The time slots of a gated PET series were acquired during the
+same time: their frames have the same start and duration.
+
+### Geometry
+
+The affine of a volume, which gives the position of every voxel in DICOM
+patient coordinates (LPS, mm), is made of the images themselves:
+
+- its first two columns are the row and column directions of Image Orientation
+  (Patient) times the Pixel Spacing between the columns and between the rows,
+- its third column is the step from slice to slice, taken from the positions of
+  the first and the last slice (not from Slice Thickness or Spacing Between
+  Slices, which only give the voxel size of a series with one image),
+- its translation is the Image Position (Patient) of the first slice.
+
+Series with oblique slices keep their axes (`CMedIOVolume::hasObliqueAxes()`),
+and so do series of a tilted gantry, whose slices are not stacked along their
+normal. Formats that cannot store such axes get the image resampled, see
+[Images with oblique voxel axes](format-independent-access.md#images-with-oblique-voxel-axes).
+
+### Values
+
+A volume holds the stored values of the images in their data type, with the
+Rescale Slope of every slice as scale factor of its plane and the Rescale
+Intercept of the series as intercept (`CMedIOVolume::scaleFactor(plane)`,
+`intercept()`), so that the stored values of PET series, which have a scale
+factor per image, are kept. If the images of a volume have different
+intercepts, it holds their physical values as float32 (float64 for 32 bit
+integers).
+
+#### Counts of Philips PET images
+
+PET images of Philips can have their values in counts (Units `CNTS`), with the
+factors to other units in private elements of the creator `Philips PET Private
+Group` (group 7053). Such a series is read in the unit of its factor, so that
+its values are those of the other formats:
+
+| Private element | | Read as |
+| --- | --- | --- |
+| (7053,xx09) | Activity Concentration Scale Factor | Bq/ml: `Units` is `BQML` |
+| (7053,xx00) | SUV Scale Factor | the SUV of the body weight (g/ml): `Units` is `GML`; used if the image has no factor to Bq/ml (none, or 0) |
+
+The scale factors of the slices and the intercept of the volume are the Rescale
+Slope and Rescale Intercept times the factor; the stored values are those of
+the images. The attribute `Units` tells the unit the values have, the private
+elements stay in the section `DICOM`. Images in counts without these elements,
+and images in other units, are read as they are. A series is not read if only
+some of its images have the factor. The images of other manufacturers (e.g.
+GE) give their values in the unit of Units; their private elements, which some
+programs use for the times of the SUV, are in the section `DICOM` like all
+other elements.
+
+### Frame times
+
+The duration of a frame is the Actual Frame Duration of its images. Its start
+comes from the Frame Reference Time, which is the time the activity of the
+frame equals its mean, or, as many scanners give it, the middle of the frame:
+libmedio takes the one with which the first frame starts with the series and
+the frames follow each other. A volume whose images were acquired one after the
+other (bed positions of a whole body scan) lasts from its first to its last
+image. Series without these values get the start of their volumes from their
+acquisition times, if these differ.
+
+## Header attributes
+
+The [format independent header attributes](header-attributes.md) of a series
+are the DICOM elements of the first slice of its first volume; the frame
+attributes (`ActualFrameDuration`, `FrameReferenceTime`, `DecayFactor`,
+`DeadTimeFactor`) are those of the first slice of every volume. Two attributes
+are made of other elements if the series does not have them:
+
+- `AcquisitionDateTime` of Acquisition Date and Acquisition Time,
+- `RadiopharmaceuticalStartDateTime` of Radiopharmaceutical Start Time, on the
+  day of the series or, if that time is later than the time of the series, on
+  the day before.
+
+Both get the time zone of Timezone Offset From UTC if the series has it; without
+it they have none, as DICOM times are the local time of the scanner.
+
+### The other elements: the section `DICOM`
+
+A series has many more elements than the attributes libmedio knows: details of
+the scanner and the reconstruction, dates and times, private elements of the
+manufacturer. They are given in the section `DICOM` of the attributes, like the
+native fields of the other formats in the section of their format, so that
+nothing a series tells about itself is lost when it is read or converted:
+
+```json
+{
+  "PatientWeight": 8.63,
+  "Units": "BQML",
+  "DICOM": {
+    "Modality": "PT",
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "ImageType": ["ORIGINAL", "PRIMARY"],
+    "SeriesDate": "20260603",
+    "SeriesTime": "190456.837",
+    "SliceThickness": 2,
+    "ReferringPhysicianName": null,
+    "RadiopharmaceuticalInformationSequence": [{"RadiopharmaceuticalStartTime": "174000.000000"}],
+    "(0009,0010)": {"vr": "LO", "Value": "GEMS_PETD_01"},
+    "(0009,1002)": {"vr": "OB", "InlineBinary": "AAECAwQF"}
+  },
+  "Frames": [{"ActualFrameDuration": 30000, "DICOM": {"AcquisitionNumber": 1, "DoseCalibrationFactor": 31923500}}]
+}
+```
+
+- The section of the main attributes has the elements that are the same in all
+  images of the series. The section of the attributes of a frame has the
+  elements that are the same in all images of its volume, but not in the whole
+  series. Elements that differ between the slices of a volume are not given
+  (and a series with one volume has no sections of its frames).
+- Left out are the elements the attributes give (`PatientWeight`, ...; an
+  element whose value is no value of its attribute, e.g. an empty one, is
+  kept, and so is a code sequence with more than the code of its attribute),
+  and the elements that describe what the volumes give: the matrix and the
+  stored values (Rows, Columns, Bits Allocated, Samples per Pixel, ...), their
+  scaling (Rescale Slope and Intercept, Smallest and Largest Image Pixel
+  Value), the position and the order of the images (Image Position and
+  Orientation (Patient), Pixel Spacing, Slice Location, Spacing Between Slices,
+  Instance Number, Image Index, Number of Slices, Number of Time Slices, Number
+  of Temporal Positions), SOP Instance UID and Specific Character Set. Of a
+  multi-frame image also what describes its frames: Number of Frames, the
+  Shared and Per-Frame Functional Groups Sequences (their elements are those
+  of the frames, see [Multi-frame images](#multi-frame-images)), the
+  dimensions and stacks (Dimension Organization and Dimension Index Sequence,
+  Dimension Index Values, Stack ID, In-Stack Position Number), the vectors of
+  an NM image (Slice Vector, Time Slot Vector, ...), and the Grid Frame Offset
+  Vector and Dose Grid Scaling of RT Dose. Group lengths, overlays and curves
+  are left out as well, and values of more than 1 MiB (in the section of a
+  frame: of more than 4096 bytes).
+- The key of an element is its keyword (`SliceThickness`), or its tag
+  `(gggg,eeee)` if it has none: private elements, elements that are not in the
+  data dictionary and those of repeating groups. Private creators are elements
+  like the others, so that the private elements can be told apart.
+- An element with a keyword whose value representation is the one of the data
+  dictionary is given by its value alone:
+  - text is a string in Unicode, whatever the character set of the series, as
+    DICOM stores it: dates and times are `"20260603"` and `"190456.837"`, names
+    `"Family^Given"`,
+  - numbers (DS, IS, US, SS, UL, SL, UV, SV, FL, FD) are numbers; a DS or IS
+    that is no number is a string,
+  - a tag (AT) is the string `"(gggg,eeee)"`,
+  - several values are an array, and so is the single value of an element that
+    can have several (`ImageType`),
+  - a sequence is an array with an object per item,
+  - an element without value is `null`.
+- All other elements, e.g. the private ones, are objects with their value
+  representation: `{"vr": "LO", "Value": ...}` with a value as above, or
+  `{"vr": "OB", "InlineBinary": "..."}` with the bytes of the value in Base64
+  (little endian) for OB, OD, OF, OL, OV, OW and UN and for values JSON has no
+  number for (not finite, integers beyond 2^53). Private elements of a series
+  in implicit VR have no value representation and are UN.
+
+The section is kept by the header objects and the conversions between the
+formats, and stored by the formats that store any attributes: NIfTI files in
+their JSON header extension, HDF5 files in their attributes
+(`dicom2nifti series/ image.nii`). The other formats have no place for it.
+
+## Writing series
+
+A new series is written like a file of the other formats, with the directory
+of the series as file name. The name of a directory tells no format, so the
+format has to be given: `CMedIODataFactory::createForWriting(name,
+CMedIOData::DICOM)`, `medioConvert --format dicom` or the programs
+`<source>2dicom` (`ecat2dicom image.v series/`), `pmedio.save(path, image,
+format=pmedio.Format.DICOM)` and `pmedio.create(...)`, `writeMedio(image, path,
+format = "dicom")`.
+
+```cpp
+CMedIOData* series = CMedIODataFactory::createForWriting("study/new-series", CMedIOData::DICOM);
+if(series->open(QIODevice::WriteOnly) &&
+   series->writeMainHeader(*mainHeader) &&            // of any format, e.g. the one of the source file
+   series->writeVolume(volume, 1)) {                  // all frames of the main header
+  if(static_cast<CDicomFile*>(series)->finish() == false)
+    qWarning() << static_cast<CDicomFile*>(series)->openError();
+}
+```
+
+### Only PET images so far
+
+The images are written as PET images (Positron Emission Tomography Image
+Storage, modality `PT`), which is what the other formats of libmedio hold. An
+image that says it is of another modality (`Modality` in the section `DICOM`
+of its attributes, e.g. a CT or MR series that was read or converted) is
+refused with the reason in `openError()`, and nothing is written: its images
+would need the modules of their own information object. Writing MR and CT
+series is to follow; the Enhanced (multi-frame) objects are not written
+either. A PET series that was read from a multi-frame image (Enhanced PET, a
+legacy converted image) is written as a series of single PET images, one file
+per frame of the source: with the elements of its frames, but without its
+functional groups and dimensions, and with the times of its frames as
+Acquisition Date and Time, Frame Reference Time and Actual Frame Duration of
+the images.
+
+### The directory
+
+- The images are the files `IM000001.dcm`, `IM000002.dcm`, ... of the
+  directory: frame 1 with its slices, then frame 2 and so on (the number is the
+  Image Index and the Instance Number).
+- They are written into a temporary directory next to the one of the series,
+  which gets its name when the series is closed (`finish()`, `close()`) and
+  its main header and all frames of the main header were written without an
+  error. Until then, and if writing fails or frames are missing, there is no
+  new directory.
+- An existing directory is replaced if it is empty or holds nothing but the
+  images of one DICOM series, and only when the new series is complete. A
+  series is not written into a directory with other files or sub directories,
+  not over a file, and not into a directory whose parent does not exist.
+
+### The images
+
+Every image is a DICOM file (PS3.10) in explicit VR little endian with one
+slice:
+
+- **Values**: 16 bit integers (signed) with the Rescale Slope of the slice and
+  Rescale Intercept 0, as PET images have them. 16 bit integers without
+  intercept are written as they are, with the scale factors of their slices,
+  so that a series that is read and written again and the images of ECAT7 and
+  Interfile files keep their stored values. Whole numbers that fit into 16 bits
+  are written as they are with slope 1 (counts, labels). All other values are
+  rounded to 16 bits slice by slice: the largest absolute value of a slice is
+  32767, so that the values of a slice are off by at most 1/65534 of it
+  (1.5e-5). Values that are no numbers are written as 0, infinite ones as the
+  largest and smallest integer.
+- **Geometry**: Image Orientation (Patient), Pixel Spacing and the Image
+  Position (Patient) and Slice Location of every slice from the affine of the
+  volume, so that every voxel is at its position, also with oblique axes and
+  with slices that are not stacked along their normal (a tilted gantry). Rows
+  and columns of DICOM images are orthogonal: a volume with sheared rows and
+  columns is resampled onto the patient axes like for the formats without
+  rotation (or refused, see
+  [Images with oblique voxel axes](format-independent-access.md#images-with-oblique-voxel-axes)).
+  All frames have the same matrix size.
+- **Identifiers**: the series and every image get new UIDs (Series Instance
+  UID, SOP Instance UID: `2.25.` and the number of a UUID), as the new images
+  are not those of another series; a `SeriesInstanceUID` of the attributes is
+  not used. `StudyInstanceUID` and `FrameOfReferenceUID` of the attributes are
+  kept, so that the new series stays in the study and in the coordinate system
+  of its source; without them they are new as well.
+- **Times**: Series Date and Series Time are the reference of the frame times.
+  They are those of the section `DICOM`, otherwise the `AcquisitionDateTime` of
+  the attributes (its time zone is written as Timezone Offset From UTC),
+  otherwise the time the series is written at (UTC). Acquisition Date and
+  Acquisition Time of the images of a frame are those of the sections,
+  otherwise the reference plus the start of the frame. Actual Frame Duration is
+  the duration of the frame. Frame Reference Time is the one of the attributes
+  if it is the time the activity has its mean of the frame at or the middle of
+  the frame, otherwise the time of the mean (the middle, if no half life is
+  known), so that the frame is read with its start again.
+- **Attributes**: the header attributes are written as their elements, and the
+  section `DICOM` of the main attributes and of the frames with all of its
+  elements, also the private ones, without those that describe the layout of
+  an image (see above), which are made anew. Text is written in UTF-8
+  (Specific Character Set `ISO_IR 192`, if it has characters beyond ASCII).
+- **Gated series**: a series whose attributes say Series Type `GATED` stays a
+  gated series: its frames are written as the time slots of its R-R intervals
+  (Number of Time Slots and Number of R-R Intervals of the source if their
+  product is the number of frames, otherwise all frames as the time slots of
+  one R-R interval), with the Image Index of DICOM for them. Trigger Time and
+  Frame Time, which the images of a gated series have to have, are those of
+  the section `DICOM` of the frames and of the main attributes, as a gated
+  series read from DICOM has them; frames without them are written without
+  (a warning is logged). A gated series read and written again has its time
+  slots with their times.
+- **What a PET image has to have**: elements the attributes do not give get a
+  default (Series Type `DYNAMIC\IMAGE` with several frames, if the series is
+  not gated, and `STATIC\IMAGE` with one, Units `NONE`, Counts Source
+  `EMISSION`, Decay
+  Correction `START` if Corrected Image has `DECY`, otherwise `NONE`, Image
+  Type `DERIVED\PRIMARY`) or are written without a value where DICOM allows
+  that (patient, study, the radiopharmaceutical). Decay Factor is written for
+  decay corrected images: the one of the attributes, or the factor of the half
+  life for a correction to the start of the series.
+
+Limits of what is written, known from checking the series with `dciodvfy`
+(dicom3tools):
+
+- A radionuclide the attributes give by its name only is written as a code
+  item without code value, as codes are not made up.
+- Patient Position of the attributes is written next to the Patient
+  Orientation Code Sequence, which a PET series always has (without items if
+  the attributes do not give it), as scanners do it.
+- Images of ECAT7 files have no `DecayCorrection` attribute: they are written
+  with Decay Correction `NONE` and without Decay Factor unless the attributes
+  are set.
+
+## Classes
+
+| Class | |
+| --- | --- |
+| `CDicomFile` | a series: `seriesOf()`, `setSeriesInstanceUID()`, `openError()`, `numFrames()`, `seriesFileNames()`, `readMainHeader()`, `readSubHeader()`, `readMatrix()`; a new series: `writeMainHeader()`, `writeMatrix()`, `finish()` |
+| `CDicomMainHeader` | number of frames and slices, modality, SOP class and the attributes of the series |
+| `CDicomFrameHeader` | a volume: dimensions, data type, scale factors, intercept, affine, frame times and its attributes |
+
+`CDicomFile::readMatrix(data, frameHeader, frame)` gives the stored values of a
+volume (columns × rows × slices, the columns running fastest) with its header.
+The format independent methods of `CMedIOData` (`readVolume()`,
+`readMatrix(data, header, format, frame)`, `readMainHeader(header, format)`,
+`readAttributes()`) give the series in the representation of the other
+formats, which is how `medioConvert` (`dicom2nifti`, `dicom2ecat`, ...)
+converts them. `writeMainHeader(mainHeader)` and `writeMatrix(data,
+frameHeader, frame)` write a new series from the native headers; the format
+independent methods (`writeMainHeader(header)`, `writeVolume()`,
+`writeMatrix(data, header, frame)`) take the headers and volumes of all
+formats (`ecat2dicom`, `nifti2dicom`, ...).
+
+## Test data
+
+The series of `testsuite/data/dicom` are read and compared with the values
+pydicom reads from them (`testsuite/data/tools/make_expected.py`); synthetic
+series made with pydicom (`testsuite/dicom/data/generate_fixtures.py`) cover
+oblique and sheared volumes, the transfer syntaxes, data types and the order of
+slices and volumes. The series with compressed pixel data are compared with
+the values pydicom decodes from them: RLE Lossless with its own decoder, the
+JPEG Lossless images (which the script encodes, as pydicom has no encoder for
+them) with the decoder of pylibjpeg-libjpeg. Frames made by hand and a JPEG
+image encoded with DCMTK cover the decoders themselves
+(`testsuite/dicom/testDicomDataSet.cpp`). The section `DICOM` of the attributes is compared with the
+elements as `testsuite/dicom/data/dicom_section.py` makes them with pydicom,
+for the synthetic series and for those of the test data.
+
+A PET series in counts with the private factors of Philips, a gated PET
+series, the phases of an MR series and a medium, the file set pydicom writes
+with its `DICOMDIR`, are synthetic series as well, compared with the volumes
+numpy makes of the files pydicom reads.
+
+Written series are compared with what was written by reading their files
+element by element (`testsuite/dicom/testDicomWriter.cpp`), and with pydicom
+in the tests of the Python bindings (`python/tests/test_dicom_write.py`): the
+value of every pixel at its position in the patient coordinate system, the
+times and the elements of the images, also for the images of the test data
+against the values nibabel and pydicom read from their sources.

@@ -1,0 +1,682 @@
+#
+# libmedio - C++ I/O Library for loading/saving medical data formats
+#            https://github.com/hzdr-MedImaging/libmedio
+#
+# Copyright (C) 2004-2026 hzdr.de and contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+
+# Tests of writing DICOM series (pmedio.create() and pmedio.save() with
+# format=pmedio.Format.DICOM).
+#
+# The series written are read with pydicom, an implementation independent of
+# libmedio: the values of every pixel at its position in the patient coordinate
+# system, the description of the images and the times are compared with the
+# arrays, affines and attributes that were written (numpy), the images of the
+# test data with the values nibabel and pydicom read from their sources. The
+# tests need pydicom; those of the test data and of the fixtures are skipped if
+# the data is not available.
+
+import json
+import os
+import pathlib
+
+import numpy as np
+import pytest
+
+import pmedio
+
+pydicom = pytest.importorskip("pydicom")
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+DATA_DIR = pathlib.Path(os.environ.get("MEDIO_TEST_DATA_DIR", ROOT / "testsuite" / "data"))
+FIXTURE_DIR = pathlib.Path(os.environ.get("MEDIO_DICOM_FIXTURE_DIR", ROOT / "testsuite" / "dicom" / "data"))
+
+needs_data = pytest.mark.skipif(not (DATA_DIR / "dicom" / "pet-dynamic.json").is_file(),
+                                reason="test data (testsuite/data) not available")
+needs_fixtures = pytest.mark.skipif(not (FIXTURE_DIR / "series.json").is_file(),
+                                    reason="DICOM fixtures (testsuite/dicom/data) not available")
+
+PET_IMAGE_STORAGE = "1.2.840.10008.5.1.4.1.1.128"
+EXPLICIT_VR_LITTLE_ENDIAN = "1.2.840.10008.1.2.1"
+
+# half a step of the 16 bit integers of an image, relative to the largest value of its slice
+# (0.5 / 32767 = 1.53e-5), and the rounding of single precision values
+ROUNDING = 1.6e-5
+
+SHAPE = (6, 5, 4)
+# voxel (i, j, k) at the LPS position (mm): axes rotated about z and x, slices 4 mm apart
+ANGLE_Z, ANGLE_X = np.radians(12.0), np.radians(20.0)
+ROTATION = (np.array([[1, 0, 0], [0, np.cos(ANGLE_X), -np.sin(ANGLE_X)], [0, np.sin(ANGLE_X), np.cos(ANGLE_X)]]) @
+            np.array([[np.cos(ANGLE_Z), -np.sin(ANGLE_Z), 0], [np.sin(ANGLE_Z), np.cos(ANGLE_Z), 0], [0, 0, 1]]))
+OBLIQUE = np.hstack([ROTATION @ np.diag([1.5, 2.5, 4.0]), [[3.0], [-4.0], [5.0]]])
+ALIGNED = np.array([[2.0, 0.0, 0.0, -10.0], [0.0, 2.5, 0.0, 20.0], [0.0, 0.0, -3.0, 30.0]])
+
+
+def read_series(directory):
+    """The images of a series in the order of their Image Index, read with pydicom."""
+    files = sorted(pathlib.Path(directory).iterdir())
+    assert [f.name for f in files] == ["IM%06d.dcm" % (n + 1) for n in range(len(files))]
+    images = [pydicom.dcmread(f) for f in files]
+    assert [int(d.ImageIndex) for d in images] == list(range(1, len(images) + 1))
+    assert [int(d.InstanceNumber) for d in images] == list(range(1, len(images) + 1))
+    return images
+
+
+def assert_series(images, frames, gated=False):
+    """What every image of a series of PET images has. gated: the frames are the time slots
+    of a gated series."""
+    slices = len(images) // frames
+    assert len(images) == slices * frames
+    first = images[0]
+    for d in images:
+        assert d.file_meta.MediaStorageSOPClassUID == PET_IMAGE_STORAGE
+        assert d.file_meta.TransferSyntaxUID == EXPLICIT_VR_LITTLE_ENDIAN
+        assert d.file_meta.MediaStorageSOPInstanceUID == d.SOPInstanceUID
+        assert d.SOPClassUID == PET_IMAGE_STORAGE
+        assert d.Modality == "PT"
+        assert d.SeriesInstanceUID == first.SeriesInstanceUID
+        assert d.StudyInstanceUID == first.StudyInstanceUID
+        assert d.FrameOfReferenceUID == first.FrameOfReferenceUID
+        assert int(d.NumberOfSlices) == slices
+        if gated:
+            assert d.SeriesType[0] == "GATED"
+        else:
+            assert d.SeriesType[0] == ("DYNAMIC" if frames > 1 else "STATIC") or (frames == 1 and d.SeriesType[0] in ("WHOLE BODY", "GATED"))
+        assert d.SeriesType[1] == "IMAGE"
+        if d.SeriesType[0] == "DYNAMIC":
+            assert int(d.NumberOfTimeSlices) == frames
+        else:
+            assert "NumberOfTimeSlices" not in d
+        if d.SeriesType[0] == "GATED":
+            assert int(d.NumberOfTimeSlots) * int(d.NumberOfRRIntervals) == frames
+            assert "BeatRejectionFlag" in d
+        assert (d.SamplesPerPixel, d.PhotometricInterpretation) == (1, "MONOCHROME2")
+        assert (d.BitsAllocated, d.BitsStored, d.HighBit, d.PixelRepresentation) == (16, 16, 15, 1)
+        assert float(d.RescaleIntercept) == 0.0 and float(d.RescaleSlope) > 0.0
+        assert d.Units and d.CountsSource and d.DecayCorrection in ("NONE", "START", "ADMIN")
+        assert ("DecayFactor" in d) == (d.DecayCorrection != "NONE") or "DecayFactor" not in d
+        for keyword in ("SeriesDate", "SeriesTime", "AcquisitionDate", "AcquisitionTime"):
+            assert d.get(keyword), keyword
+        for keyword in ("PatientName", "PatientID", "StudyDate", "AccessionNumber", "CorrectedImage",
+                        "RadiopharmaceuticalInformationSequence", "ActualFrameDuration", "FrameReferenceTime"):
+            assert keyword in d, keyword
+    assert len({d.SOPInstanceUID for d in images}) == len(images)
+    for uid in (first.SeriesInstanceUID, first.SOPInstanceUID):
+        assert len(uid) <= 64 and uid.startswith("2.25.")
+
+
+def pixel_positions(d):
+    """LPS positions (rows, columns, 3) of the pixels of an image, from its elements."""
+    position = np.array([float(v) for v in d.ImagePositionPatient])
+    orientation = np.array([float(v) for v in d.ImageOrientationPatient])
+    row_spacing, column_spacing = (float(v) for v in d.PixelSpacing)
+    rows, columns = np.meshgrid(np.arange(d.Rows), np.arange(d.Columns), indexing="ij")
+    return (position + columns[..., None] * column_spacing * orientation[:3] +
+            rows[..., None] * row_spacing * orientation[3:])
+
+
+def assert_values(images, data, affine, frames, exact=False):
+    """Every pixel of every image has the value of the voxel of the array (x, y, z, frame)
+    that lies at its position: the voxel is found by the inverse of the affine."""
+    data = np.asarray(data, dtype=np.float64)
+    if data.ndim == 3:
+        data = data[..., None]
+    assert data.shape[3] == frames
+    slices = len(images) // frames
+    inverse = np.linalg.inv(np.vstack([np.asarray(affine, dtype=np.float64)[:3], [0.0, 0.0, 0.0, 1.0]]))
+    seen = np.zeros(data.shape, dtype=bool)
+    for n, d in enumerate(images):
+        frame = n // slices
+        positions = pixel_positions(d)
+        index = positions @ inverse[:3, :3].T + inverse[:3, 3]
+        voxel = np.rint(index).astype(int)
+        assert np.abs(index - voxel).max() < 1e-6
+        expected = data[voxel[..., 0], voxel[..., 1], voxel[..., 2], frame]
+        seen[voxel[..., 0], voxel[..., 1], voxel[..., 2], frame] = True
+        values = d.pixel_array.astype(np.float64) * float(d.RescaleSlope) + float(d.RescaleIntercept)
+        largest = np.abs(expected).max()
+        tolerance = 1e-9 * largest if exact else ROUNDING * largest
+        assert np.abs(values - expected).max() <= tolerance
+        if exact:
+            assert float(d.RescaleSlope) == 1.0
+        # the position of the slice along the normal of the images
+        orientation = np.array([float(v) for v in d.ImageOrientationPatient])
+        normal = np.cross(orientation[:3], orientation[3:])
+        assert float(d.SliceLocation) == pytest.approx(float(np.dot(normal, positions[0, 0])), abs=1e-6)
+    assert seen.all()
+
+
+def seconds(date, time):
+    """Seconds since 1970 of the digits of a date (DA) and time (TM)."""
+    day = np.datetime64("%s-%s-%s" % (date[:4], date[4:6], date[6:8]), "s").astype(np.int64)
+    return float(day) + int(time[:2]) * 3600 + int(time[2:4]) * 60 + float(time[4:])
+
+
+#=============================================================================================
+# images made here
+
+@pytest.mark.parametrize("affine", [ALIGNED, OBLIQUE], ids=["aligned", "oblique"])
+def test_save_image(tmp_path, affine):
+    rng = np.random.default_rng(5)
+    data = (rng.random(SHAPE + (3,)) * 4.0e4 - 1.0e3).astype(np.float32)
+    starts, durations = [0.0, 30.0, 90.0], [30.0, 60.0, 120.0]
+    image = pmedio.Image(data, affine=affine, frame_start=starts, frame_duration=durations)
+    path = tmp_path / "series"
+    pmedio.save(path, image, format=pmedio.Format.DICOM)
+
+    images = read_series(path)
+    assert len(images) == 3 * SHAPE[2]
+    assert_series(images, 3)
+    assert_values(images, data, affine, 3)
+    for n, d in enumerate(images):
+        frame = n // SHAPE[2]
+        assert (d.Rows, d.Columns) == (SHAPE[1], SHAPE[0])
+        # the spacing of the rows and of the columns: the voxel sizes along y and x
+        assert [float(v) for v in d.PixelSpacing] == pytest.approx(
+            [np.linalg.norm(affine[:, 1]), np.linalg.norm(affine[:, 0])], rel=1e-9)
+        assert float(d.SliceThickness) == pytest.approx(np.linalg.norm(affine[:, 2]), rel=1e-9)
+        # the frame times: no radionuclide is known, so the reference is the middle of the frame
+        assert int(d.ActualFrameDuration) == durations[frame] * 1000
+        assert float(d.FrameReferenceTime) == pytest.approx((starts[frame] + durations[frame] / 2) * 1000)
+        assert (seconds(d.AcquisitionDate, d.AcquisitionTime) - seconds(d.SeriesDate, d.SeriesTime)
+                == pytest.approx(starts[frame], abs=1e-6))
+        assert d.TimezoneOffsetFromUTC == "+0000"
+        assert (d.Units, d.CountsSource, d.DecayCorrection) == ("NONE", "EMISSION", "NONE")
+
+    # read again with libmedio
+    again = pmedio.load(path)
+    assert again.format == pmedio.Format.DICOM
+    assert again.data.shape == data.shape
+    assert again.frame_start == pytest.approx(starts) and again.frame_duration == pytest.approx(durations)
+
+
+@pytest.mark.parametrize("dtype, exact", [(np.int16, True), (np.uint8, True), (np.int32, True), (np.float32, True),
+                                           (np.uint16, False), (np.float64, False)])
+def test_stored_values(tmp_path, dtype, exact):
+    """16 bit integers and whole numbers that fit them are stored as they are, other
+    values rounded to the 16 bits of an image, slice by slice."""
+    rng = np.random.default_rng(11)
+    if dtype == np.uint8:
+        data = rng.integers(0, 256, SHAPE).astype(dtype)
+    elif dtype == np.uint16:
+        data = rng.integers(0, 65536, SHAPE).astype(dtype)
+        data[0, 0, :] = 65535
+    elif dtype == np.float64:
+        data = rng.normal(0.0, 1.0e-3, SHAPE)
+    else:
+        data = rng.integers(-32768, 32768, SHAPE).astype(dtype)
+    path = tmp_path / "series"
+    pmedio.save(path, pmedio.Image(data, affine=ALIGNED), format="dicom")
+
+    images = read_series(path)
+    assert_series(images, 1)
+    assert_values(images, data, ALIGNED, 1, exact=exact)
+    if not exact:
+        for k, d in enumerate(images):
+            # the largest value of the slice is 32767 steps
+            assert float(d.RescaleSlope) == pytest.approx(np.abs(data[:, :, k].astype(np.float64)).max() / 32767, rel=1e-10)
+
+
+def test_attributes(tmp_path):
+    """The attributes of an image in the elements of its series."""
+    half_life = 6586.2
+    decay_constant = np.log(2.0) / half_life
+    starts, durations = [0.0, 600.0], [600.0, 1200.0]
+    attributes = {
+        "PatientName": "Müller^Jörg",
+        "PatientID": "ID 17",
+        "PatientWeight": 72.5,
+        "PatientBirthDate": "1950-12-24",
+        "StudyDescription": "Test of writing",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+        "FrameOfReferenceUID": "1.2.826.0.1.3680043.8.498.2",
+        "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+        "AcquisitionDateTime": "2024-03-05T23:55:00-03:30",
+        "Radiopharmaceutical": "FDG",
+        "RadiopharmaceuticalStartDateTime": "2024-03-05T22:40:00-03:30",
+        "RadionuclideTotalDose": 2.5e8,
+        "RadionuclideHalfLife": half_life,
+        "Units": "BQML",
+        "DecayCorrection": "START",
+        "CorrectedImage": ["DECY", "ATTN", "SCAT"],
+        "DICOM": {"Modality": "PT", "StationName": "PET 1", "Rows": 99,
+                  "(0009,0010)": {"vr": "LO", "Value": "LIBMEDIO TEST"},
+                  "(0009,1001)": {"vr": "DS", "Value": [1.5, -2.25]}},
+    }
+    rng = np.random.default_rng(3)
+    data = (rng.random(SHAPE + (2,)) * 1000).astype(np.float32)
+    image = pmedio.Image(data, affine=ALIGNED, frame_start=starts, frame_duration=durations, attributes=attributes)
+    path = tmp_path / "series"
+    image.save(path, format=pmedio.Format.DICOM)
+
+    images = read_series(path)
+    assert_series(images, 2)
+    assert_values(images, data, ALIGNED, 2)
+    for n, d in enumerate(images):
+        frame = n // SHAPE[2]
+        assert d.SpecificCharacterSet == "ISO_IR 192"
+        assert str(d.PatientName) == "Müller^Jörg"
+        assert (d.PatientID, float(d.PatientWeight), d.PatientBirthDate) == ("ID 17", 72.5, "19501224")
+        assert d.StudyDescription == "Test of writing"
+        assert d.StudyInstanceUID == "1.2.826.0.1.3680043.8.498.1"
+        assert d.FrameOfReferenceUID == "1.2.826.0.1.3680043.8.498.2"
+        assert d.SeriesInstanceUID != "1.2.826.0.1.3680043.8.498.3"
+        assert d.StationName == "PET 1"
+        assert d.Rows == SHAPE[1]
+        assert d[0x0009, 0x0010].value == "LIBMEDIO TEST"
+        assert [float(v) for v in d[0x0009, 0x1001].value] == [1.5, -2.25]
+        assert (d.Units, d.DecayCorrection) == ("BQML", "START")
+        assert list(d.CorrectedImage) == ["DECY", "ATTN", "SCAT"]
+
+        # the times in the time zone of the acquisition: the second frame starts on the next day
+        assert d.TimezoneOffsetFromUTC == "-0330"
+        assert (d.SeriesDate, d.SeriesTime) == ("20240305", "235500")
+        assert (d.AcquisitionDate, d.AcquisitionTime) == (("20240305", "235500") if frame == 0 else ("20240306", "000500"))
+        (item,) = d.RadiopharmaceuticalInformationSequence
+        assert item.Radiopharmaceutical == "FDG"
+        assert float(item.RadionuclideTotalDose) == 2.5e8
+        assert float(item.RadionuclideHalfLife) == half_life
+        assert item.RadiopharmaceuticalStartTime == "224000"
+        assert "RadionuclideCodeSequence" in item
+
+        # the time the activity of the frame has its mean at, and the factor of the decay
+        # correction to the start of the series
+        x = decay_constant * durations[frame]
+        mean = np.log(x / (1.0 - np.exp(-x))) / decay_constant
+        assert float(d.FrameReferenceTime) == pytest.approx((starts[frame] + mean) * 1000, rel=1e-9)
+        assert float(d.DecayFactor) == pytest.approx(np.exp(decay_constant * starts[frame]) * x / (1.0 - np.exp(-x)), rel=1e-9)
+
+    again = pmedio.load(path)
+    for key in ("PatientName", "PatientID", "PatientWeight", "PatientBirthDate", "StudyInstanceUID", "FrameOfReferenceUID",
+                "Radiopharmaceutical", "RadionuclideTotalDose", "RadionuclideHalfLife", "Units", "DecayCorrection",
+                "CorrectedImage"):
+        assert again.attributes[key] == attributes[key], key
+    assert again.attributes["SeriesInstanceUID"] == images[0].SeriesInstanceUID
+    assert again.frame_start == pytest.approx(starts) and again.frame_duration == pytest.approx(durations)
+
+
+#=============================================================================================
+# creating a series
+
+def test_create(tmp_path):
+    path = tmp_path / "series"
+    data = np.arange(np.prod(SHAPE), dtype=np.float32).reshape(SHAPE, order="F") * 0.5
+    with pmedio.create(path, format=pmedio.Format.DICOM, frames=2, attributes={"PatientID": "ID 1"}) as f:
+        assert f.format == pmedio.Format.DICOM and f.writable
+        f.write_volume(pmedio.Volume(data, affine=ALIGNED, frame_start=0.0, frame_duration=10.0), 1)
+        # the directory exists when the series is complete
+        assert not path.exists()
+        assert f.attributes()["PatientID"] == "ID 1"
+        with pytest.raises(ValueError, match="created for 2 frame"):
+            f.write_volume(pmedio.Volume(data, affine=ALIGNED), 3)
+        f.write_volume(pmedio.Volume(data * 2, affine=ALIGNED, frame_start=10.0, frame_duration=10.0), 2)
+    assert path.is_dir()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["series"]
+
+    images = read_series(path)
+    assert_series(images, 2)
+    assert_values(images, np.stack([data, data * 2], axis=3), ALIGNED, 2)
+    assert {d.PatientID for d in images} == {"ID 1"}
+
+    # an existing series is replaced only when asked to
+    with pytest.raises(FileExistsError):
+        pmedio.create(path, format=pmedio.Format.DICOM)
+    assert len(list(path.iterdir())) == 2 * SHAPE[2]
+    pmedio.save(path, pmedio.Image(data, affine=ALIGNED), format=pmedio.Format.DICOM, overwrite=True)
+    replaced = read_series(path)
+    assert len(replaced) == SHAPE[2]
+    assert replaced[0].SeriesInstanceUID != images[0].SeriesInstanceUID
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["series"]
+
+
+def test_format_is_not_taken_from_the_name(tmp_path):
+    with pytest.raises(ValueError, match="format=pmedio.Format.DICOM"):
+        pmedio.create(tmp_path / "series")
+    with pytest.raises(ValueError, match="unknown file format"):
+        pmedio.save(tmp_path / "series.dcm", np.zeros(SHAPE, dtype=np.int16))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_incomplete_series(tmp_path):
+    """A series without all of its frames is not written."""
+    path = tmp_path / "series"
+    volume = pmedio.Volume(np.ones(SHAPE, dtype=np.int16), affine=ALIGNED)
+
+    f = pmedio.create(path, format=pmedio.Format.DICOM, frames=3)
+    f.write_volume(volume, 1)
+    f.write_volume(volume, 3)
+    with pytest.raises(ValueError, match="only 2 of the 3 frames .* the series was not completed"):
+        f.close()
+    assert list(tmp_path.iterdir()) == []
+
+    # without any volume
+    with pmedio.create(path, format=pmedio.Format.DICOM):
+        pass
+    assert list(tmp_path.iterdir()) == []
+
+    # a volume of another size: nothing is left of the series
+    with pytest.raises(RuntimeError, match="same matrix size"):
+        with pmedio.create(path, format=pmedio.Format.DICOM, frames=2) as f:
+            f.write_volume(volume, 1)
+            f.write_volume(pmedio.Volume(np.ones((6, 5, 2), dtype=np.int16), affine=ALIGNED), 2)
+    assert list(tmp_path.iterdir()) == []
+
+    # an existing series is left as it is by a series that is not completed
+    pmedio.save(path, pmedio.Image(np.ones(SHAPE, dtype=np.int16), affine=ALIGNED), format=pmedio.Format.DICOM)
+    before = [d.SOPInstanceUID for d in read_series(path)]
+    f = pmedio.create(path, format=pmedio.Format.DICOM, frames=2, overwrite=True)
+    f.write_volume(volume, 1)
+    with pytest.raises(ValueError, match="only 1 of the 2 frames"):
+        f.close()
+    assert [d.SOPInstanceUID for d in read_series(path)] == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["series"]
+
+
+def test_directories_that_are_not_replaced(tmp_path):
+    image = pmedio.Image(np.ones(SHAPE, dtype=np.int16), affine=ALIGNED)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "notes.txt").write_text("notes")
+    with pytest.raises(OSError, match="holds other files"):
+        pmedio.save(other, image, format=pmedio.Format.DICOM, overwrite=True)
+    assert sorted(p.name for p in other.iterdir()) == ["notes.txt"]
+
+    file = tmp_path / "file"
+    file.write_text("text")
+    with pytest.raises(OSError, match="is a file"):
+        pmedio.save(file, image, format=pmedio.Format.DICOM, overwrite=True)
+    assert file.read_text() == "text"
+
+    with pytest.raises(OSError, match="does not exist"):
+        pmedio.save(tmp_path / "missing" / "series", image, format=pmedio.Format.DICOM)
+
+    # an empty directory is taken
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(FileExistsError):
+        pmedio.save(empty, image, format=pmedio.Format.DICOM)
+    pmedio.save(empty, image, format=pmedio.Format.DICOM, overwrite=True)
+    assert len(read_series(empty)) == SHAPE[2]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["empty", "file", "other"]
+
+
+def test_only_pet_images_are_written(tmp_path):
+    """Images of another modality than PT are refused; MR and CT are to follow."""
+    data = np.ones(SHAPE, dtype=np.int16)
+    for modality in ("CT", "MR", "NM"):
+        image = pmedio.Image(data, affine=ALIGNED, attributes={"DICOM": {"Modality": modality}})
+        with pytest.raises(ValueError, match="images of the modality %s cannot be written yet" % modality):
+            pmedio.save(tmp_path / modality, image, format=pmedio.Format.DICOM)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_oblique_volumes(tmp_path):
+    """A series stores a rotation: volumes with oblique axes are written as they are, also
+    when resampling is switched off; a volume whose rows and columns are not orthogonal is
+    resampled."""
+    data = np.arange(np.prod(SHAPE), dtype=np.float32).reshape(SHAPE, order="F")
+    with pmedio.create(tmp_path / "oblique", format=pmedio.Format.DICOM, oblique="error") as f:
+        f.write_volume(pmedio.Volume(data, affine=OBLIQUE), 1)
+        assert not f.resampled
+    assert_values(read_series(tmp_path / "oblique"), data, OBLIQUE, 1, exact=True)
+
+    sheared = ALIGNED.copy()
+    sheared[1, 0] = 0.5
+    with pytest.raises((ValueError, RuntimeError)):
+        with pmedio.create(tmp_path / "sheared", format=pmedio.Format.DICOM, oblique="error") as f:
+            f.write_volume(pmedio.Volume(data, affine=sheared), 1)
+    assert not (tmp_path / "sheared").exists()
+    with pmedio.create(tmp_path / "sheared", format=pmedio.Format.DICOM) as f:
+        f.write_volume(pmedio.Volume(data, affine=sheared), 1)
+        assert f.resampled
+    for d in read_series(tmp_path / "sheared"):
+        assert [float(v) for v in d.ImageOrientationPatient] == [1, 0, 0, 0, 1, 0]
+
+
+#=============================================================================================
+# the test data and the fixtures
+
+def nifti_values(path):
+    """Array (x, y, z, frame) and LPS affine of a NIfTI file, read with nibabel. A file
+    without qform and sform has no position: libmedio then takes the voxel sizes of the
+    header along the axes of the patient (docs/nifti.md), nibabel makes up a centre."""
+    nib = pytest.importorskip("nibabel")
+    image = nib.load(path)
+    data = np.asarray(image.get_fdata(dtype=np.float64))
+    if int(image.header["qform_code"]) or int(image.header["sform_code"]):
+        affine = image.affine.copy()
+        affine[:2] *= -1.0
+    else:
+        affine = np.diag([float(v) for v in image.header.get_zooms()[:3]] + [1.0])
+    return (data if data.ndim == 4 else data[..., None]), affine
+
+
+@needs_data
+@pytest.mark.parametrize("name", ["pet-static", "pet-dynamic"])
+def test_nifti_as_series(tmp_path, name):
+    """The NIfTI files of the test data written as DICOM series: the values nibabel reads,
+    at the positions of their voxels."""
+    source = DATA_DIR / "nifti" / (name + ".nii.gz")
+    data, affine = nifti_values(source)
+    pmedio.save(tmp_path / "series", pmedio.load(source), format=pmedio.Format.DICOM)
+
+    images = read_series(tmp_path / "series")
+    assert_series(images, data.shape[3])
+    assert_values(images, data, affine, data.shape[3])
+
+
+@needs_data
+@pytest.mark.parametrize("name", ["pet-static", "pet-dynamic", "pet-bladder-static", "pet-bladder-dynamic"])
+def test_series_as_new_series(tmp_path, name):
+    """The DICOM series of the test data written as new series: the images pydicom reads
+    from the source, pixel by pixel and with the same description, with new UIDs of the
+    series and the images."""
+    source = DATA_DIR / "dicom" / name
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        frames = f.frame_numbers()
+        for n in frames:
+            out.write_volume(f.read_volume(n), n)
+
+    originals = sorted((pydicom.dcmread(p) for p in source.iterdir()), key=lambda d: int(d.ImageIndex))
+    images = read_series(tmp_path / "series")
+    assert_series(images, len(frames))
+    assert len(images) == len(originals)
+
+    # the image of the source at the position of every new image: the positions of the
+    # sources are rounded to micrometres, those written are equidistant between the first
+    # and the last slice
+    def position(d):
+        return np.array([float(v) for v in d.ImagePositionPatient])
+    matched = set()
+    for d in images:
+        same = [o for o in originals if float(o.FrameReferenceTime) == pytest.approx(float(d.FrameReferenceTime), abs=1e-3)
+                and np.abs(position(o) - position(d)).max() < 0.01]
+        assert len(same) == 1
+        (o,) = same
+        matched.add(o.SOPInstanceUID)
+        assert np.array_equal(d.pixel_array, o.pixel_array)
+        assert float(d.RescaleSlope) == pytest.approx(float(o.RescaleSlope), rel=1e-9)
+        assert [float(v) for v in d.ImageOrientationPatient] == pytest.approx([float(v) for v in o.ImageOrientationPatient], abs=1e-6)
+        assert [float(v) for v in d.PixelSpacing] == pytest.approx([float(v) for v in o.PixelSpacing], rel=1e-6)
+        assert d.SeriesInstanceUID != o.SeriesInstanceUID and d.SOPInstanceUID != o.SOPInstanceUID
+        for keyword in ("StudyInstanceUID", "FrameOfReferenceUID", "PatientID", "Units", "DecayCorrection", "SeriesDate",
+                        "SeriesTime", "AcquisitionDate", "ActualFrameDuration", "Manufacturer", "ManufacturerModelName"):
+            assert d.get(keyword) == o.get(keyword), keyword
+        assert float(d.AcquisitionTime) == pytest.approx(float(o.AcquisitionTime))
+        if "DecayFactor" in o and o.DecayCorrection != "NONE":
+            assert float(d.DecayFactor) == pytest.approx(float(o.DecayFactor), rel=1e-9)
+        # every element of the source is in the new image, also the private ones; not the
+        # character set, which texts of plain ASCII do not need, the smallest and largest
+        # pixel value, which describe the pixels of the source, and the number of time
+        # slices of a series that is not dynamic
+        ignored = [0x00080005, 0x00280106, 0x00280107] + ([] if d.SeriesType[0] == "DYNAMIC" else [0x00540101])
+        missing = [str(e.tag) for e in o if e.tag not in d and e.tag not in ignored]
+        assert missing == []
+        if "SpecificCharacterSet" in d:
+            assert d.SpecificCharacterSet == "ISO_IR 192"
+    assert len(matched) == len(originals)
+
+
+@needs_fixtures
+@pytest.mark.parametrize("name", ["enhanced-pet", "legacy-pet"])
+def test_multi_frame_image_as_series(tmp_path, name):
+    """A PET series read from a multi-frame image is written as PET images, one per slice:
+    the frames of the source as pydicom and numpy give them (series.json), each at its
+    position and with its scaling and times."""
+    with open(FIXTURE_DIR / "series.json", encoding="utf-8") as f:
+        (series,) = json.load(f)["directories"][name]
+    source = FIXTURE_DIR / "series" / name
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        for n in f.frame_numbers():
+            out.write_volume(f.read_volume(n), n)
+
+    (original,) = [pydicom.dcmread(p) for p in source.iterdir()]
+    volumes = series["volumes"]
+    slices, rows, columns = series["slices"], series["rows"], series["columns"]
+    images = read_series(tmp_path / "series")
+    assert_series(images, len(volumes))
+    assert len(images) == len(volumes) * slices == int(original.NumberOfFrames)
+
+    for k, volume in enumerate(volumes):
+        affine = np.array(volume["affine"])
+        values = np.array(volume["values"]).reshape(slices, rows, columns)
+        stored = np.array(volume["stored"]).reshape(slices, rows, columns)
+        for z in range(slices):
+            # the image of the slice among those of the frame (their order is the one of the writer)
+            (d,) = [image for image in images[k * slices:(k + 1) * slices]
+                    if np.abs(np.array([float(v) for v in image.ImagePositionPatient]) - affine[:, 3] - z * affine[:, 2]).max() < 1e-3]
+            # no multi-frame image, and nothing of its functional groups and dimensions
+            for keyword in ("NumberOfFrames", "SharedFunctionalGroupsSequence", "PerFrameFunctionalGroupsSequence",
+                            "DimensionIndexSequence", "DimensionOrganizationSequence", "FrameAcquisitionDateTime"):
+                assert keyword not in d, keyword
+            assert (d.Rows, d.Columns) == (rows, columns)
+            # the pixels at the positions the affine of the reference gives
+            column, row = np.meshgrid(np.arange(columns), np.arange(rows), indexing="xy")
+            index = np.stack([column, row, np.full((rows, columns), z), np.ones((rows, columns))], axis=-1)
+            assert pixel_positions(d) == pytest.approx(index @ affine.T, abs=1e-4)
+            # 16 bit integers without intercept are written as they are, with their scale factor
+            assert np.array_equal(d.pixel_array, stored[z])
+            assert float(d.RescaleSlope) == pytest.approx(volume["scale_factors"][z], rel=1e-9)
+            assert d.pixel_array * float(d.RescaleSlope) == pytest.approx(values[z], rel=1e-9)
+            assert int(d.ActualFrameDuration) == round(series["frame_duration_s"][k] * 1000)
+            assert d.Units == "BQML"
+            assert d.SeriesInstanceUID != original.SeriesInstanceUID
+            assert d.StudyInstanceUID == original.StudyInstanceUID
+            assert d.PatientID == original.PatientID
+    # the acquisition of the frames of the Enhanced PET image, which gives their date and time
+    if name == "enhanced-pet":
+        assert [str(images[k * slices].AcquisitionTime) for k in range(2)] == ["170456.25", "170506.25"]
+    # the times of the frames: the Frame Reference Time is the time of the mean activity
+    # of a frame, or its middle if the source says so
+    for k in range(len(volumes)):
+        start, duration = series["frame_start_s"][k], series["frame_duration_s"][k]
+        reference = float(images[k * slices].FrameReferenceTime) / 1000.0
+        assert start < reference <= start + duration / 2 + 1e-6
+
+
+@needs_fixtures
+def test_compressed_series_as_series(tmp_path):
+    """A PET series with compressed pixel data (RLE Lossless) is written without compression:
+    pydicom reads the values of the source from the images in explicit VR little endian."""
+    source = FIXTURE_DIR / "series" / "rle"
+    originals = {float(d.ImagePositionPatient[2]): d for d in (pydicom.dcmread(p) for p in source.iterdir())}
+    assert all(d.file_meta.TransferSyntaxUID == pydicom.uid.RLELossless for d in originals.values())
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        out.write_volume(f.read_volume(1), 1)
+
+    images = read_series(tmp_path / "series")
+    assert_series(images, 1)
+    assert len(images) == len(originals) == 3
+    for d in images:
+        original = originals[float(d.ImagePositionPatient[2])]
+        assert d.file_meta.TransferSyntaxUID == pydicom.uid.ExplicitVRLittleEndian
+        assert not d["PixelData"].is_undefined_length
+        assert len(d.PixelData) == d.Rows * d.Columns * 2
+        assert np.array_equal(d.pixel_array, original.pixel_array)
+        assert float(d.RescaleSlope) == pytest.approx(float(original.RescaleSlope), rel=1e-9)
+        assert d.Units == "BQML"
+        assert d.SeriesInstanceUID != original.SeriesInstanceUID
+
+
+@needs_fixtures
+def test_gated_series_as_series(tmp_path):
+    """A gated PET series is written as a gated series: pydicom reads the images of the time
+    slots of the source, with their Trigger Time, from the new series."""
+    source = FIXTURE_DIR / "series" / "pet-gated"
+    originals = {(float(d.TriggerTime), float(d.ImagePositionPatient[2])): d
+                 for d in (pydicom.dcmread(p) for p in source.iterdir())}
+    assert len(originals) == 9
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        assert f.frame_numbers() == [1, 2, 3]
+        for n in f.frame_numbers():
+            out.write_volume(f.read_volume(n), n)
+
+    images = read_series(tmp_path / "series")
+    assert_series(images, 3, gated=True)
+    assert len(images) == 9
+    for n, d in enumerate(images):
+        # (the images of a time slot follow each other)
+        assert float(d.TriggerTime) == 250.5 * (n // 3)
+        original = originals[(float(d.TriggerTime), float(d.ImagePositionPatient[2]))]
+        assert (int(d.NumberOfTimeSlots), int(d.NumberOfRRIntervals)) == (3, 1)
+        assert float(d.FrameTime) == float(original.FrameTime)
+        for keyword in ("BeatRejectionFlag", "LowRRValue", "HighRRValue", "IntervalsAcquired", "IntervalsRejected",
+                        "FrameReferenceTime", "ActualFrameDuration", "Units"):
+            assert d[keyword].value == original[keyword].value, keyword
+        assert [float(x) for x in d.ImagePositionPatient] == [float(x) for x in original.ImagePositionPatient]
+        assert np.array_equal(d.pixel_array, original.pixel_array)
+        assert float(d.RescaleSlope) == pytest.approx(float(original.RescaleSlope), rel=1e-9)
+
+    # read again: the time slots, all of them acquired during the same time
+    with pmedio.open(tmp_path / "series") as f:
+        assert f.frame_numbers() == [1, 2, 3]
+        assert f.attributes()["SeriesType"] == ["GATED", "IMAGE"]
+        assert [(f.read_volume(n).frame_start, f.read_volume(n).frame_duration) for n in (1, 2, 3)] == [(0.0, 300.0)] * 3
+
+
+@needs_fixtures
+def test_scaled_counts_as_series(tmp_path):
+    """PET images of Philips in counts are written with the values they are read with: in
+    Bq/ml, the Rescale Slope of the source times its private factor (pydicom)."""
+    source = FIXTURE_DIR / "series" / "pet-philips"
+    originals = {float(d.ImagePositionPatient[2]): d for d in (pydicom.dcmread(p) for p in source.iterdir())}
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        out.write_volume(f.read_volume(1), 1)
+
+    images = read_series(tmp_path / "series")
+    assert_series(images, 1)
+    assert len(images) == 3
+    for d in images:
+        original = originals[float(d.ImagePositionPatient[2])]
+        assert original.Units == "CNTS" and d.Units == "BQML"
+        factor = float(original[0x70531009].value)
+        assert factor == 1234.5
+        assert np.array_equal(d.pixel_array, original.pixel_array)
+        assert float(d.RescaleSlope) == pytest.approx(float(original.RescaleSlope) * factor, rel=1e-9)
+
+
+@needs_fixtures
+@pytest.mark.parametrize("name, modality", [("ct-tilted", "CT"), ("mr-temporal", "MR"), ("single-slice", "OT"),
+                                            ("enhanced-mr", "MR"), ("nm-tomo", "NM"), ("rt-dose", "RTDOSE"),
+                                            ("jpeg-lossless", "MR"), ("rle-frames", "RTDOSE")])
+def test_series_of_other_modalities(tmp_path, name, modality):
+    with pmedio.open(FIXTURE_DIR / "series" / name) as source:
+        with pytest.raises(ValueError, match="images of the modality %s cannot be written yet" % modality):
+            pmedio.create(tmp_path / "series", like=source, format=pmedio.Format.DICOM)
+    image = pmedio.load(FIXTURE_DIR / "series" / name)
+    with pytest.raises(ValueError, match="only PET images"):
+        pmedio.save(tmp_path / "series", image, format=pmedio.Format.DICOM)
+    assert list(tmp_path.iterdir()) == []

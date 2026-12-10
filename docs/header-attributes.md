@@ -33,8 +33,12 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
 - The values are converted from and into the units of the formats (e.g.
   Philips weight in g, ECAT7 height in cm, microPET dose in mCi or MBq).
 - The native fields of the format are in a section named after the format
-  (`ECAT7`, `Philips`, `microPET`, `NIfTI`), without the fields describing the
+  (`ECAT7`, `Philips`, `microPET`, `NIfTI`, `DICOM`), without the fields describing the
   size, data type, scaling, geometry or layout of the image data.
+- A DICOM series gives the attributes with the values of its elements, those
+  of the first slice of the series and, for the frame attributes, of every
+  volume, and its other elements (private elements, sequences, ...) in the
+  section `DICOM`, see [DICOM](dicom.md#header-attributes).
 - Values a format cannot store (keys of other formats, unknown keys, values
   it cannot represent) are kept in the header object and carried along by
   the conversions between the formats (`readMainHeader(header, format)`,

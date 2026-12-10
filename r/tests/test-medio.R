@@ -116,6 +116,82 @@ stopifnot(identical(again$format, "interfile"),
           near(again$frame_start, interfile$frame_start, 1e-9),
           identical(again$attributes$PatientName, interfile$attributes$PatientName))
 
+# DICOM series: the directory of a series or one of its files. The expected values are
+# those pydicom reads from the synthetic series (series.json): the slices in the order of
+# their positions, with the scale factor of every slice
+dicom <- jsonlite::fromJSON(extdata("dicom/series.json"), simplifyVector = FALSE)$directories
+oblique <- dicom[["pet-oblique"]][[1]]
+dicom_values <- function(series)
+  vapply(series$volumes, function(v) unlist(v$values), numeric(series$columns * series$rows * series$slices))
+check_series <- function(image, series)
+{
+  stopifnot(identical(image$format, "dicom"),
+            identical(dim(image$data), as.integer(c(series$columns, series$rows, series$slices, length(series$volumes)))),
+            near(as.vector(image$data), as.vector(dicom_values(series)), 1e-6),
+            near(image$affine, t(vapply(series$volumes[[1]]$affine, unlist, numeric(4))), 1e-9),
+            near(image$frame_start, unlist(series$frame_start_s), 1e-9),
+            near(image$frame_duration, unlist(series$frame_duration_s), 1e-9),
+            identical(image$attributes$SeriesInstanceUID, series$series_instance_uid))
+  invisible(image)
+}
+series <- check_series(readMedio(extdata("dicom/pet-oblique")), oblique)
+stopifnot(same_file(series$filename, extdata("dicom/pet-oblique")),
+          identical(series$attributes$Radiopharmaceutical, "FDG"),
+          identical(series$attributes$AcquisitionDateTime, oblique$attributes$AcquisitionDateTime),
+          length(series$attributes$Frames) == 2L,
+          near(series$attributes$Frames[[2]]$DecayFactor, oblique$frame_attributes[[2]]$DecayFactor))
+# the other elements of the images are in the section "DICOM": those of all images of the
+# series, and for every frame those of all its images
+other <- series$attributes$DICOM
+stopifnot(identical(sort(names(other)), sort(names(oblique$dicom_section))),
+          identical(other$Modality, "PT"),
+          near(other$SliceThickness, oblique$dicom_section$SliceThickness),
+          identical(unlist(other$ImageType), unlist(oblique$dicom_section$ImageType)),
+          identical(other[["(0009,1001)"]]$Value, "private text"),
+          identical(other[["(0009,1003)"]]$InlineBinary, oblique$dicom_section[["(0009,1003)"]]$InlineBinary),
+          near(other$RadiopharmaceuticalInformationSequence[[1]]$RadiopharmaceuticalVolume, 2.5),
+          is.null(other$PatientName), is.null(other$Rows))
+for (k in 1:2)
+  stopifnot(identical(sort(names(series$attributes$Frames[[k]]$DICOM)), sort(names(oblique$frame_dicom_sections[[k]]))),
+            near(series$attributes$Frames[[k]]$DICOM$AcquisitionNumber, k))
+check_series(readMedio(file.path(extdata("dicom/pet-oblique"), oblique$volumes[[2]]$files[[1]])), oblique)
+second <- readMedio(extdata("dicom/pet-oblique"), frames = 2)
+stopifnot(identical(dim(second$data), c(6L, 5L, 4L, 1L)),
+          near(as.vector(second$data), dicom_values(oblique)[, 2], 1e-6),
+          near(second$frame_start, 10))
+# a directory with two series is read with a file of the series wanted
+fails(readMedio(extdata("dicom/two-series")), "is a DICOM series: .* holds 2 series")
+for (s in dicom[["two-series"]])
+  check_series(readMedio(file.path(extdata("dicom/two-series"), s$volumes[[1]]$files[[2]])), s)
+# series with compressed pixel data: images in RLE Lossless, and multi-frame images in JPEG
+# Lossless whose frames have several fragments
+for (name in c("rle", "jpeg-lossless-frames"))
+  check_series(readMedio(extdata(file.path("dicom", name))), dicom[[name]][[1]])
+# counts of Philips PET images in Bq/ml, the time slots of a gated series
+for (name in c("pet-philips", "pet-gated"))
+  check_series(readMedio(extdata(file.path("dicom", name))), dicom[[name]][[1]])
+# a medium: the series of the files its DICOMDIR refers to, read with a file of the series
+# wanted if it holds several ones
+fails(readMedio(extdata("dicom/media/DICOMDIR")), "holds 2 series")
+fails(readMedio(extdata("dicom/media")), "holds 2 series")
+for (s in dicom[["media"]])
+  check_series(readMedio(file.path(extdata("dicom/media"), s$volumes[[1]]$files[[1]])), s)
+# written into another format: a NIfTI file keeps the oblique axes. Its voxels can have
+# another order, the largest value is at the same position of the patient.
+nii <- file.path(tempdir(), "series.nii")
+writeMedio(series, nii, overwrite = TRUE)
+again <- readMedio(nii)
+position_of_maximum <- function(image)
+{
+  voxel <- arrayInd(which.max(image$data[, , , 1]), dim(image$data)[1:3])
+  as.vector(image$affine %*% c(voxel - 1, 1))
+}
+stopifnot(near(sort(again$data), sort(series$data), 1e-6),
+          near(position_of_maximum(again), position_of_maximum(series), 1e-4),
+          near(again$frame_start, series$frame_start, 1e-6),
+          near(again$frame_duration, series$frame_duration, 1e-6),
+          identical(again$attributes$Radiopharmaceutical, "FDG"))
+
 # the header attributes (DICOM keywords, native fields in the section of the format)
 stopifnot(identical(dynamic$attributes$PatientName, "Phantom_NEMA_Cu61_kontrast8"),
           near(dynamic$attributes$PatientWeight, 8.63),
@@ -202,6 +278,56 @@ for (suffix in names(formats))
   unlink(dir, recursive = TRUE)
 }
 
+# DICOM series (PET images) are written into a directory, one file per slice with 16 bit
+# integers and the scale factor of the slice: whole numbers are stored as they are, other
+# values rounded to 16 bits. A series stores a rotation.
+dir <- tempfile()
+dir.create(dir)
+out <- file.path(dir, "series")
+stopifnot(same_file(writeMedio(image, out, format = "dicom"), out),
+          identical(list.files(dir), "series"),
+          identical(list.files(out), sprintf("IM%06d.dcm", seq_len(shape[3] * 3))))
+back <- readMedio(out, orientation = "RAS")
+stopifnot(identical(back$format, "dicom"),
+          max(abs(back$data - values)) <= 0.5 / 32767 * max(values) * 1.001,
+          near(back$affine, affine, 1e-9),
+          near(back$frame_start, start), near(back$frame_duration, duration),
+          identical(back$attributes$DICOM$Modality, "PT"))
+for (key in names(attributes))
+  stopifnot(identical(back$attributes[[key]], attributes[[key]]))
+uid <- back$attributes$SeriesInstanceUID
+integers <- array(seq_len(prod(shape)) - 7L, dim = shape)
+fails(writeMedio(integers, out, format = "dicom"), "exists already")
+stopifnot(identical(readMedio(out)$attributes$SeriesInstanceUID, uid))
+writeMedio(integers, out, format = "DICOM", overwrite = TRUE)
+back <- readMedio(out, orientation = "LPS")
+stopifnot(identical(back$data[, , , 1], array(as.double(integers), dim = shape)),
+          length(list.files(out)) == shape[3], !identical(back$attributes$SeriesInstanceUID, uid),
+          identical(list.files(dir), "series"))
+# the series read from the test data as a new series: the values pydicom reads (rounded
+# to 16 bits again), with the rotation and the frame times of the series; the series and
+# its images get new UIDs, the study keeps its own
+source <- readMedio(extdata("dicom/pet-oblique"))
+copy <- file.path(dir, "copy")
+writeMedio(source, copy, like = extdata("dicom/pet-oblique"), format = "dicom", oblique = "error")
+back <- readMedio(copy)
+stopifnot(identical(back$format, "dicom"), identical(dim(back$data), dim(source$data)),
+          max(abs(as.vector(back$data) - as.vector(dicom_values(oblique)))) <= 0.5 / 32767 * max(abs(dicom_values(oblique))) * 1.001,
+          near(back$affine, t(vapply(oblique$volumes[[1]]$affine, unlist, numeric(4))), 1e-9),
+          near(back$frame_start, unlist(oblique$frame_start_s), 1e-9),
+          near(back$frame_duration, unlist(oblique$frame_duration_s), 1e-9),
+          !identical(back$attributes$SeriesInstanceUID, source$attributes$SeriesInstanceUID),
+          identical(back$attributes$StudyInstanceUID, source$attributes$StudyInstanceUID),
+          identical(back$attributes$DICOM[["(0009,1003)"]]$InlineBinary, source$attributes$DICOM[["(0009,1003)"]]$InlineBinary))
+# a directory with other files is not replaced, and nothing is left of a series that fails
+other <- file.path(dir, "other")
+dir.create(other)
+writeLines("notes", file.path(other, "notes.txt"))
+fails(writeMedio(image, other, format = "dicom", overwrite = TRUE), "unable to create .*holds other files")
+fails(writeMedio(image, file.path(dir, "missing", "series"), format = "dicom"), "unable to create")
+stopifnot(identical(list.files(other), "notes.txt"), identical(sort(list.files(dir)), c("copy", "other", "series")))
+unlink(dir, recursive = TRUE)
+
 # the image file of a NIfTI header/image pair is not replaced without overwrite = TRUE,
 # e.g. a Philips file of the same name
 dir <- tempfile()
@@ -272,7 +398,13 @@ fails(writeMedio(medioImage(values, attributes = list(PatientWeight = sum)), out
 fails(writeMedio(medioImage(values, attributes = list(ECAT7 = list(1, 2))), out), "invalid header attributes")
 fails(writeMedio(values, file.path(dir, "image.xyz")), "unknown file format")
 fails(writeMedio(values, file.path(dir, "image.xyz"), format = "micropet"), "cannot be written")
-fails(writeMedio(values, file.path(dir, "image.xyz"), format = "dicom"), "unknown format 'dicom'")
+# a DICOM series holds PET images only so far: other modalities are refused
+fails(writeMedio(medioImage(values, attributes = list(DICOM = list(Modality = "CT"))), file.path(dir, "series"),
+                 format = "dicom"),
+      "images of the modality CT cannot be written yet")
+# the name of a directory tells no format
+fails(writeMedio(values, file.path(dir, "series")), "unknown file format")
+fails(writeMedio(values, file.path(dir, "image.xyz"), format = "xyz"), "unknown format 'xyz'")
 fails(writeMedio(array(c(1L, NA), dim = c(2, 1, 1)), out), "NA")
 fails(writeMedio(values, out, like = file.path(dir, "missing.v")), "unable to open the source file")
 stopifnot(length(list.files(dir)) == 0L)

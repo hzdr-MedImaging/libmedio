@@ -56,7 +56,8 @@ class CMedIOData : public QFile {
       PhilipsBin,
       NIFTI,             //!< NIfTI format
       Interfile,         //!< Interfile (see CInterfileFile)
-      HDF5               //!< HDF5 (see CHDF5File)
+      HDF5,              //!< HDF5 (see CHDF5File)
+      DICOM              //!< DICOM image series (see CDicomFile)
     };
 
     //! @enum enumeration carrying special IO error codes which
@@ -325,10 +326,13 @@ class CMedIOData : public QFile {
                                      double tolerance);
 
     //---------------------------------------------------------------------------------------
-    // Writing new files of any writable format (ECAT7, NIfTI, Philips, Interfile, HDF5): create the object
+    // Writing new files of any writable format (ECAT7, NIfTI, Philips, Interfile, HDF5,
+    // DICOM series of PET images): create the object
     // with CMedIODataFactory::createForWriting(), check fileNames() for existing files,
     // open() it for writing, write the main header with writeMainHeader() and the frames
-    // with writeVolume(), and removeFiles() if writing fails.
+    // with writeVolume(), and removeFiles() if writing fails. A DICOM series is the
+    // directory of the file name, which gets its name and its files when the series is
+    // closed with all of its frames (see CDicomFile).
 
     //! @brief write the main header of a new file in the format of the file
     //! @param mainHeader a main header of the format of this file, e.g. made with
@@ -367,8 +371,10 @@ class CMedIOData : public QFile {
 
     //! @brief number of frames a file with this main header has to get: the volumes of a
     //!        NIfTI main header (dim[4], 1 for 3D data), the frames of an Interfile main
-    //!        header; a NIfTI or Interfile file without all of them is incomplete. 0 for the
-    //!        main headers of the other formats, whose files take any number of frames.
+    //!        header and of the main header of a DICOM series; a NIfTI or Interfile file
+    //!        without all of them is incomplete, and a DICOM series without all of them is
+    //!        not written. 0 for the main headers of the other formats, whose files take
+    //!        any number of frames.
     static int requiredFrames(const CMedIOHeader& mainHeader);
 
   protected :

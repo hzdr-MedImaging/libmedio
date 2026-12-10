@@ -150,5 +150,91 @@
         "DecayFactor": 1.01431
       }
     ]
+  },
+  "dicom_section": {
+    "main": {
+      "AccessionNumber": null,
+      "AcquisitionDate": "20260603",
+      "AcquisitionNumber": 101001,
+      "AcquisitionTime": "190456.837",
+      "AxialAcceptance": 79.0,
+      "CollimatorType": "NONE",
+      "ContentDate": "20260603",
+      "ContentTime": "190456.837",
+      "ConvolutionKernel": [
+        "ALL_PASS 0.0 0.0"
+      ],
+      "CountsSource": "EMISSION",
+      "DateOfLastCalibration": [
+        "20260603",
+        "20260504"
+      ],
+      "DoseCalibrationFactor": 31923500.0,
+      "ImageComments": "Research",
+      "ImageType": [
+        "ORIGINAL",
+        "PRIMARY"
+      ],
+      "Laterality": null,
+      "Modality": "PT",
+      "NumberOfTimeSlots": 3,
+      "PositionReferenceIndicator": null,
+      "RadiopharmaceuticalInformationSequence": [
+        {
+          "RadiopharmaceuticalStartTime": "174000.000000",
+          "RadionuclideCodeSequence": [
+            {
+              "CodeValue": "C-111A1",
+              "CodingSchemeDesignator": "99SDM",
+              "CodeMeaning": "F^18^[^18^Fluorine]",
+              "MappingResource": "DCMR",
+              "ContextGroupVersion": "20020904000000.000000",
+              "ContextIdentifier": "4020"
+            }
+          ]
+        }
+      ],
+      "RandomsCorrectionMethod": "DLYD",
+      "ReferringPhysicianName": null,
+      "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+      "SeriesDate": "20260603",
+      "SeriesTime": "190456.837",
+      "SliceThickness": 2.0,
+      "StudyDate": "20260603",
+      "StudyTime": "185108.582",
+      "TimeOfLastCalibration": [
+        "010000.000000",
+        "130039.000000"
+      ]
+    },
+    "frames": [
+      {
+        "ScatterFractionFactor": 31.8197,
+        "WindowCenter": [
+          8321.0
+        ],
+        "WindowWidth": [
+          16641.0
+        ]
+      },
+      {
+        "ScatterFractionFactor": 31.824,
+        "WindowCenter": [
+          8276.0
+        ],
+        "WindowWidth": [
+          16552.0
+        ]
+      },
+      {
+        "ScatterFractionFactor": 31.8052,
+        "WindowCenter": [
+          8226.0
+        ],
+        "WindowWidth": [
+          16452.0
+        ]
+      }
+    ]
   }
 }

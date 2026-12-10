@@ -1,6 +1,6 @@
 # libmedio
 
-**Read and write medical imaging data in C++, Python and R: ECAT, NIfTI, Philips PET, Interfile and microPET through one interface.**
+**Read and write medical imaging data in C++, Python and R: ECAT, NIfTI, Philips PET, Interfile, microPET and DICOM through one interface.**
 
 [![CI](https://github.com/hzdr-MedImaging/libmedio/actions/workflows/ci.yml/badge.svg)](https://github.com/hzdr-MedImaging/libmedio/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
@@ -51,10 +51,11 @@ pipelines and conversions do not have to know the formats they work with.
 | Siemens Concorde microPET | `.img` + `.img.hdr` | read | images, sinograms |
 | HDF5 (layout of libmedio, [docs/hdf5.md](docs/hdf5.md); optional) | `.h5`, `.hdf5`, `.hdf` | read, write | images with frames, gates and bed positions |
 | HDF5 files of ITK and MINC 2 (optional, with HDF5 support) | `.h5`/`.hdf5` (ITK), `.mnc` (MINC 2) | read, write | images with frames |
+| DICOM ([docs/dicom.md](docs/dicom.md)) | the directory of a series, one of its files or the `DICOMDIR` of a medium | read, write (PET images) | image series of any modality, one image per file or multi-frame images (Enhanced PET/MR/CT, tomographic NM, RT Dose), without compression or compressed with RLE Lossless or JPEG Lossless, gated series, Philips PET counts in Bq/ml; written: PET series (modality PT) without compression, MR and CT are to follow |
 
 "All languages" is the format independent interface of C++, Python and R;
 the C++ format classes (`CECATFile`, `CNIFTIFile`, `CPhilipsFile`,
-`CInterfileFile`, `CConcordeFile`) give access to the native headers and the other data types.
+`CInterfileFile`, `CConcordeFile`, `CDicomFile`) give access to the native headers and the other data types.
 
 ## Quick start
 
@@ -133,7 +134,7 @@ with all metadata, e.g. `ecat2nifti pet.v pet.nii.gz` and
 [NIfTI](docs/nifti.md)). They are names of one program, `medioConvert`, which
 converts between all formats, e.g. `medioConvert pet.hv pet.h5`, and is
 installed under a name per conversion (`ecat2nifti`, `ecat2hdf5`,
-`hdf52nifti`, `interfile2ecat`, ...) that selects the conversion, see
+`hdf52nifti`, `interfile2ecat`, `dicom2nifti`, `ecat2dicom`, ...) that selects the conversion, see
 [medioConvert](docs/medioConvert.md). The tools are installed with the version
 of libmedio as suffix, e.g. `ecat2nifti-<version>`, and with a link without
 version to the version installed last.
@@ -242,6 +243,7 @@ local build with `make conda`). Details:
 - [Format independent access to the image data](docs/format-independent-access.md) (C++)
 - [Format independent header attributes](docs/header-attributes.md)
 - [Conversion to and from NIfTI](docs/nifti.md): command line tools, metadata, JSON and DICOM extensions
+- [DICOM](docs/dicom.md): reading image series, writing PET series
 - [Python: pmedio](docs/python.md): `load()`/`save()`, `open()`/`create()`, nibabel, the legacy ECAT7 interface
 - [R: Rmedio](r/README.md)
 - The public headers in `src/` document the C++ API in detail, e.g.

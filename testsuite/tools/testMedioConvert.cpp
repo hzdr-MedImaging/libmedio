@@ -98,6 +98,11 @@ CMedIOData* openFile(const QString& fileName)
   return file;
 }
 
+// A DICOM series stores 16 bit integers with a scale factor per image: values that are no
+// 16 bit integers are rounded to the 65535 steps of the largest value of their slice, i.e.
+// by at most 0.5 / 32767 = 1.53e-5 of that value
+const double DicomRounding = 1.6e-5;
+
 // empty if the file holds the frames of the source (values, positions, timing), else what differs
 QString difference(const QString& sourceName, const QString& targetName, CMedIOData::Format format)
 {
@@ -131,7 +136,7 @@ QString difference(const QString& sourceName, const QString& targetName, CMedIOD
       maxDifference = qMax(maxDifference, std::fabs(v.value(i) - w.value(i)));
       maxValue = qMax(maxValue, std::fabs(v.value(i)));
     }
-    if(maxDifference > 1e-6 * maxValue)
+    if(maxDifference > (format == CMedIOData::DICOM ? DicomRounding : 1e-6) * maxValue)
       return QString("the values of frame %1 differ by %2 (max. value %3)").arg(f + 1).arg(maxDifference).arg(maxValue);
     if(std::fabs(w.frameStart() - v.frameStart()) > 1e-3 || std::fabs(w.frameDuration() - v.frameDuration()) > 1e-3)
       return QString("the timing of frame %1 differs").arg(f + 1);
@@ -185,6 +190,14 @@ class TestMedioConvert : public QObject
     void inputIsKept();
     void withoutHdf5Support();
     void obliqueImages();
+    void dicomSeries_data();
+    void dicomSeries();
+    void dicomSeriesErrors();
+    void dicomMedium();
+    void dicomTarget_data();
+    void dicomTarget();
+    void dicomTargetDirectory();
+    void dicomTargetErrors();
 
   private:
     QString sourceOf(const Format& format) const;
@@ -595,7 +608,6 @@ void TestMedioConvert::errors()
     { "medioConvert", QStringList() << sinogram << dir.filePath("a.nii"), "are compressed" },
     { "interfile2nifti", QStringList() << m_tmp.filePath("sinogram/sino-0.s") << dir.filePath("a.nii"), "are compressed" },
     { "medioConvert", QStringList() << ecat << dir.filePath("a.xyz"), "unknown file format" },
-    { "medioConvert", QStringList() << "-f" << "dicom" << ecat << dir.filePath("a.dat"), "is no format to write" },
     { "medioConvert", QStringList() << "-f" << "micropet" << ecat << dir.filePath("a.dat"), "is no format to write" },
     { "medioConvert", QStringList() << ecat << dir.filePath("a.nii") << "-f", "needs a format" },
     { "medioConvert", QStringList() << "--unknown" << ecat << dir.filePath("a.nii"), "unknown option" },
@@ -864,6 +876,406 @@ void TestMedioConvert::obliqueImages()
       QCOMPARE(content(other), content(plain).replace("plain", "option"));
     }
   }
+}
+
+// DICOM series as sources: the directory of a series, or one of its files, into every
+// other format that is written
+void TestMedioConvert::dicomSeries_data()
+{
+  QTest::addColumn<int>("target");
+
+  for(int t = 0; t < FormatCount; t++)
+    QTest::newRow(qPrintable(QString("dicom -> %1").arg(Formats[t].name))) << t;
+}
+
+void TestMedioConvert::dicomSeries()
+{
+  QFETCH(int, target);
+  const QString series = medioTestDataDir() + "/dicom/pet-dynamic";
+  if(QFileInfo(series).isDir() == false)
+    QSKIP("no test data");
+  const Format& t = Formats[target];
+  const QString alias = QString("dicom2") + t.name;
+  if(t.format == CMedIOData::HDF5 && CHDF5File::hasSupport() == false)
+  {
+    QVERIFY(QFileInfo::exists(tool(alias)) == false);
+    QSKIP("no HDF5 support");
+  }
+
+  const QString output = m_tmp.filePath(alias + t.extension);
+  Result result = run(tool(alias), QStringList() << series << output);
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QVERIFY(result.output.contains(" -> "));
+  QCOMPARE(difference(series, output, t.format), QString());
+
+  // medioConvert, with a file of the series
+  const QStringList files = QDir(series).entryList(QDir::Files, QDir::Name);
+  QVERIFY(files.size() > 1);
+  const QString general = m_tmp.filePath(alias + "-general" + t.extension);
+  result = run(tool("medioConvert"), QStringList() << QDir(series).filePath(files.at(files.size() / 2)) << general);
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(series, general, t.format), QString());
+  if(t.format != CMedIOData::HDF5 && t.format != CMedIOData::Interfile)   // these store a time or the file name
+    QCOMPARE(content(general), content(output));
+
+  // the files of the series are as they were
+  QCOMPARE(QDir(series).entryList(QDir::Files, QDir::Name), files);
+}
+
+void TestMedioConvert::dicomSeriesErrors()
+{
+  const QString series = medioTestDataDir() + "/dicom/pet-bladder-static";
+  const QString other = medioTestDataDir() + "/dicom/pet-dynamic";
+  if(m_data == false || QFileInfo(series).isDir() == false || QFileInfo(other).isDir() == false)
+    QSKIP("no test data");
+
+  const Result help = run(tool("dicom2nifti"), QStringList() << "--help");
+  QCOMPARE(help.exitCode, 0);
+  QVERIFY(help.output.contains("format dicom into the format nifti"));
+  QVERIFY(help.output.contains("directory of a DICOM series"));
+  QVERIFY(run(tool("medioConvert"), QStringList() << "--help").output.contains("DICOM"));
+
+  // the default output is named after the directory, with or without a separator at its
+  // end, or after the file given
+  QVERIFY(QDir(m_tmp.path()).mkpath("dicom/series"));
+  const QDir copy(m_tmp.filePath("dicom/series"));
+  const QStringList files = QDir(series).entryList(QDir::Files, QDir::Name);
+  QVERIFY(files.size() > 1);
+  foreach(const QString& file, files)
+    QVERIFY(QFile::copy(QDir(series).filePath(file), copy.filePath(file)));
+  Result result = run(tool("dicom2nifti"), QStringList() << copy.path() + "/");
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QVERIFY(QFileInfo::exists(m_tmp.filePath("dicom/series.nii")));
+  QCOMPARE(difference(series, m_tmp.filePath("dicom/series.nii"), CMedIOData::NIFTI), QString());
+  result = run(tool("dicom2ecat"), QStringList() << copy.path());
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(series, m_tmp.filePath("dicom/series.v"), CMedIOData::ECAT), QString());
+  QCOMPARE(copy.entryList(QDir::Files, QDir::Name), files);
+
+  // other files in the directory of a series are not taken for its images: the output of
+  // a file of the series is written next to it
+  result = run(tool("dicom2interfile"), QStringList() << copy.filePath(files.first()));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  const QString header = copy.filePath(QFileInfo(files.first()).completeBaseName() + ".hv");
+  QVERIFY2(QFileInfo::exists(header), qPrintable(header));
+  QCOMPARE(difference(series, header, CMedIOData::Interfile), QString());
+  QCOMPARE(difference(copy.path(), header, CMedIOData::Interfile), QString());
+
+  // a directory with two series, and files that are no series
+  QVERIFY(QDir(m_tmp.path()).mkpath("dicom/two"));
+  const QDir two(m_tmp.filePath("dicom/two"));
+  QVERIFY(QFile::copy(QDir(series).filePath(files.first()), two.filePath("a.dcm")));
+  QVERIFY(QFile::copy(QDir(other).filePath(QDir(other).entryList(QDir::Files, QDir::Name).first()), two.filePath("b.dcm")));
+  QVERIFY(QDir(m_tmp.path()).mkpath("dicom/out"));
+  const QDir out(m_tmp.filePath("dicom/out"));
+
+  struct Case { const char* program; QStringList arguments; const char* message; };
+  const Case cases[] = {
+    { "medioConvert", QStringList() << two.path() << out.filePath("a.nii"), "is a DICOM series" },
+    { "medioConvert", QStringList() << two.path() << out.filePath("a.nii"), "holds 2 series" },
+    { "dicom2ecat", QStringList() << two.path() << out.filePath("a.v"), "holds 2 series" },
+    { "dicom2nifti", QStringList() << sourceOf(Formats[0]) << out.filePath("a.nii"), "is no dicom file (it is a ecat file)" },
+    { "ecat2nifti", QStringList() << copy.path() << out.filePath("a.nii"), "" },
+    { "nifti2ecat", QStringList() << copy.path() << out.filePath("a.v"), "" },
+    { "dicom2nifti", QStringList() << out.path(), "is no dicom file" },
+    { "dicom2nifti", QStringList() << m_tmp.filePath("dicom/missing"), "does not exist" },
+    // the output must not be a file of the series
+    { "medioConvert", QStringList() << "-f" << "nifti" << copy.path() << copy.filePath(files.last()), "is a file of the input" }
+  };
+  for(unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+  {
+    const Result failed = run(tool(cases[i].program), cases[i].arguments);
+    QVERIFY2(failed.exitCode == 1, qPrintable(cases[i].arguments.join(' ')));
+    QVERIFY2(failed.error.contains(cases[i].message), qPrintable(failed.error));
+  }
+  QVERIFY(out.entryList(QDir::Files).isEmpty());
+  QCOMPARE(content(copy.filePath(files.last())), content(QDir(series).filePath(files.last())));
+
+  // series with compressed pixel data (RLE Lossless, JPEG Lossless) are converted like the
+  // others; a frame that cannot be decoded leaves no output behind
+  const QString compressed = QString(MEDIO_DICOM_FIXTURE_DIR) + "/series";
+  result = run(tool("dicom2nifti"), QStringList() << compressed + "/rle" << out.filePath("rle.nii"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(compressed + "/rle", out.filePath("rle.nii"), CMedIOData::NIFTI), QString());
+  result = run(tool("dicom2ecat"), QStringList() << compressed + "/jpeg-lossless-frames/b.dcm" << out.filePath("jpeg.v"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(compressed + "/jpeg-lossless-frames", out.filePath("jpeg.v"), CMedIOData::ECAT), QString());
+  QVERIFY(QFile::remove(out.filePath("rle.nii")) && QFile::remove(out.filePath("jpeg.v")));
+
+  QVERIFY(QDir(m_tmp.path()).mkpath("dicom/damaged"));
+  const QDir damaged(m_tmp.filePath("dicom/damaged"));
+  foreach(const QString& name, QDir(compressed + "/jpeg-lossless").entryList(QDir::Files))
+    QVERIFY(QFile::copy(compressed + "/jpeg-lossless/" + name, damaged.filePath(name)));
+  QFile image(damaged.filePath("mr2.dcm"));
+  QVERIFY(image.open(QIODevice::ReadWrite));
+  QByteArray bytes = image.readAll();
+  const int scan = bytes.indexOf(QByteArray::fromHex("ffda0008"));
+  QVERIFY(scan > 0 && scan + 20 < bytes.size());
+  // (the scan of the JPEG image ends after a few bytes)
+  bytes.replace(scan + 14, 2, QByteArray::fromHex("ffd9"));
+  QVERIFY(image.seek(0) && image.write(bytes) == bytes.size());
+  image.close();
+  const char* const targets[] = { "a.nii", "a.v", "a.hv", "a.h5" };
+  for(unsigned i = 0; i < sizeof(targets) / sizeof(targets[0]); i++)
+  {
+    const Result failed = run(tool("medioConvert"), QStringList() << damaged.path() << out.filePath(targets[i]));
+    QVERIFY2(failed.exitCode == 1, targets[i]);
+    QVERIFY2(out.entryList(QDir::Files).isEmpty(), targets[i]);
+  }
+  QVERIFY(run(tool("medioConvert"), QStringList() << "-f" << "dicom" << compressed + "/rle" << out.filePath("series")).exitCode == 0);
+  QCOMPARE(QDir(out.filePath("series")).entryList(QDir::Files).size(), 3);
+  QVERIFY(QDir(out.filePath("series")).removeRecursively());
+}
+
+// A medium with a DICOMDIR as source: the series of the files the DICOMDIR refers to. And
+// the series whose values or frames are special: counts with the private factors of
+// Philips, a gated series.
+void TestMedioConvert::dicomMedium()
+{
+  const QString fixtures = QString(MEDIO_DICOM_FIXTURE_DIR) + "/series";
+  const QString medium = fixtures + "/media";
+  QVERIFY(QDir(m_tmp.path()).mkpath("medium/out"));
+  const QDir out(m_tmp.filePath("medium/out"));
+
+  // two series: one of them has to be chosen with one of its files
+  foreach(const QString& source, QStringList() << medium << medium + "/DICOMDIR")
+  {
+    const Result failed = run(tool("dicom2nifti"), QStringList() << source << out.filePath("a.nii"));
+    QCOMPARE(failed.exitCode, 1);
+    QVERIFY2(failed.error.contains("holds 2 series"), qPrintable(failed.error));
+  }
+  QVERIFY(out.entryList(QDir::Files).isEmpty());
+  const QString mr = medium + "/PT000000/ST000000/SE000001";
+  Result result = run(tool("dicom2nifti"), QStringList() << mr + "/IM000002" << out.filePath("mr.nii"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(mr, out.filePath("mr.nii"), CMedIOData::NIFTI), QString());
+
+  // a medium with one series: the copy of the directory of the first series with the
+  // DICOMDIR, the records of the other series of which are not in use any more (their
+  // Record In-use Flag (0004,1410), which is in front of the Referenced File ID)
+  const QString pet = "PT000000/ST000000/SE000000";
+  QVERIFY(QDir(m_tmp.path()).mkpath("medium/copy/" + pet));
+  const QDir copy(m_tmp.filePath("medium/copy"));
+  foreach(const QString& name, QDir(medium + "/" + pet).entryList(QDir::Files))
+    QVERIFY(QFile::copy(medium + "/" + pet + "/" + name, copy.filePath(pet + "/" + name)));
+  QByteArray bytes = content(medium + "/DICOMDIR");
+  const QByteArray inUse = QByteArray::fromHex("0400101455530200ffff");
+  int disabled = 0;
+  for(int at = bytes.indexOf("SE000001"); at >= 0; at = bytes.indexOf("SE000001", at + 8))
+  {
+    const int flag = bytes.lastIndexOf(inUse, at);
+    QVERIFY(flag > 0);
+    bytes[flag + 8] = '\0';
+    bytes[flag + 9] = '\0';
+    disabled++;
+  }
+  QCOMPARE(disabled, 4);
+  QFile dicomdir(copy.filePath("DICOMDIR"));
+  QVERIFY(dicomdir.open(QIODevice::WriteOnly) && dicomdir.write(bytes) == bytes.size());
+  dicomdir.close();
+
+  result = run(tool("dicom2nifti"), QStringList() << copy.filePath("DICOMDIR") << out.filePath("pet.nii"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(medium + "/" + pet, out.filePath("pet.nii"), CMedIOData::NIFTI), QString());
+  result = run(tool("dicom2ecat"), QStringList() << copy.path() << out.filePath("pet.v"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(copy.filePath("DICOMDIR"), out.filePath("pet.v"), CMedIOData::ECAT), QString());
+  // (the files of the medium are no target)
+  const Result input = run(tool("medioConvert"), QStringList() << "-f" << "nifti" << copy.path() << copy.filePath(pet + "/IM000000"));
+  QCOMPARE(input.exitCode, 1);
+  QVERIFY2(input.error.contains("is a file of the input"), qPrintable(input.error));
+  QCOMPARE(content(copy.filePath(pet + "/IM000000")), content(medium + "/" + pet + "/IM000000"));
+
+  // a file of the medium is missing: nothing is converted
+  QVERIFY(QFile::remove(copy.filePath(pet + "/IM000003")));
+  QVERIFY(QFile::remove(out.filePath("pet.nii")) && QFile::remove(out.filePath("pet.v")) && QFile::remove(out.filePath("mr.nii")));
+  const Result missing = run(tool("dicom2nifti"), QStringList() << copy.filePath("DICOMDIR") << out.filePath("pet.nii"));
+  QCOMPARE(missing.exitCode, 1);
+  QVERIFY2(missing.error.contains("refers to 1 files that do not exist"), qPrintable(missing.error));
+  QVERIFY(out.entryList(QDir::Files).isEmpty());
+
+  // counts of Philips, a gated series
+  result = run(tool("dicom2nifti"), QStringList() << fixtures + "/pet-philips" << out.filePath("philips.nii"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(fixtures + "/pet-philips", out.filePath("philips.nii"), CMedIOData::NIFTI), QString());
+  result = run(tool("medioConvert"), QStringList() << "-f" << "dicom" << fixtures + "/pet-gated" << out.filePath("gated"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(QDir(out.filePath("gated")).entryList(QDir::Files).size(), 9);
+  QCOMPARE(difference(fixtures + "/pet-gated", out.filePath("gated"), CMedIOData::DICOM), QString());
+}
+
+// DICOM series as target: every format into a series of PET images, with the program
+// named after the conversion and with medioConvert --format dicom (a series is not known
+// by the name of its directory)
+void TestMedioConvert::dicomTarget_data()
+{
+  QTest::addColumn<int>("source");
+
+  for(int s = 0; s < FormatCount; s++)
+    QTest::newRow(qPrintable(QString("%1 -> dicom").arg(Formats[s].name))) << s;
+}
+
+void TestMedioConvert::dicomTarget()
+{
+  QFETCH(int, source);
+  if(m_data == false)
+    QSKIP("no test data");
+  const Format& s = Formats[source];
+  const QString alias = QString(s.name) + "2dicom";
+  if(s.format == CMedIOData::HDF5 && CHDF5File::hasSupport() == false)
+  {
+    QVERIFY(QFileInfo::exists(tool(alias)) == false);
+    QSKIP("no HDF5 support");
+  }
+
+  const QString input = sourceOf(s);
+  const QString output = m_tmp.filePath(alias);
+  Result result = run(tool(alias), QStringList() << input << output);
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QVERIFY(result.output.contains(" -> "));
+  QVERIFY(QFileInfo(output).isDir());
+  QCOMPARE(difference(input, output, CMedIOData::DICOM), QString());
+
+  const QString general = m_tmp.filePath(alias + "-general");
+  result = run(tool("medioConvert"), QStringList() << "--format" << "dicom" << input << general);
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(input, general, CMedIOData::DICOM), QString());
+
+  // the same images in files of the same names, as a series of its own
+  const QStringList files = QDir(output).entryList(QDir::Files, QDir::Name);
+  QVERIFY(files.size() > 1 && files.first() == "IM000001.dcm");
+  QCOMPARE(QDir(general).entryList(QDir::Files, QDir::Name), files);
+  QCOMPARE(QDir(output).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size(), files.size());
+  QScopedPointer<CMedIOData> first(openFile(output));
+  QScopedPointer<CMedIOData> second(openFile(general));
+  QVERIFY(first.isNull() == false && second.isNull() == false);
+  QJsonObject a, b;
+  QVERIFY(first->readAttributes(a) && second->readAttributes(b));
+  QVERIFY(a.value("SeriesInstanceUID").toString().isEmpty() == false);
+  QVERIFY(a.value("SeriesInstanceUID") != b.value("SeriesInstanceUID"));
+
+  // the series converted back has the frames of the source
+  if(s.format != CMedIOData::HDF5 || CHDF5File::hasSupport())
+  {
+    const QString back = m_tmp.filePath(alias + "-back" + s.extension);
+    result = run(tool(QString("dicom2") + s.name), QStringList() << output << back);
+    QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+    QCOMPARE(difference(output, back, s.format), QString());
+  }
+}
+
+// the directory of a new series: named after the input by default, and an existing one
+// is only replaced if it is empty or holds nothing but the images of a DICOM series
+void TestMedioConvert::dicomTargetDirectory()
+{
+  if(m_data == false)
+    QSKIP("no test data");
+
+  const Result help = run(tool("ecat2dicom"), QStringList() << "--help");
+  QCOMPARE(help.exitCode, 0);
+  QVERIFY(help.output.contains("format ecat into the format dicom"));
+  QVERIFY(help.output.contains("directory of the new series"));
+  QVERIFY(run(tool("medioConvert"), QStringList() << "--help").output.contains("hdf5 or dicom"));
+
+  QVERIFY(QDir(m_tmp.path()).mkpath("dicom-target"));
+  const QDir dir(m_tmp.filePath("dicom-target"));
+  const QString input = dir.filePath("image.v");
+  QVERIFY(QFile::copy(sourceOf(Formats[0]), input));
+
+  // the default: the name of the input with the extension .dicom
+  Result result = run(tool("ecat2dicom"), QStringList() << input);
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  const QString series = dir.filePath("image.dicom");
+  QVERIFY(QFileInfo(series).isDir());
+  QCOMPARE(difference(input, series, CMedIOData::DICOM), QString());
+  const QStringList files = QDir(series).entryList(QDir::Files, QDir::Name);
+
+  // an existing series is replaced: by the images of the static dataset
+  const QString other = medioTestDataDir() + "/ecat/pet-static.v";
+  QVERIFY(QFileInfo::exists(other));
+  result = run(tool("medioConvert"), QStringList() << "-f" << "dicom" << other << series);
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(other, series, CMedIOData::DICOM), QString());
+  QVERIFY(QDir(series).entryList(QDir::Files, QDir::Name).size() < files.size());
+  // (nothing else is left next to it)
+  QCOMPARE(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name), QStringList() << "image.dicom" << "image.v");
+
+  // an empty directory is taken
+  QVERIFY(dir.mkdir("empty"));
+  result = run(tool("ecat2dicom"), QStringList() << input << dir.filePath("empty"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(QDir(dir.filePath("empty")).entryList(QDir::Files, QDir::Name), files);
+
+  // a directory with other files, a file and a directory that cannot be created are not
+  QVERIFY(dir.mkdir("notes"));
+  QFile note(dir.filePath("notes/readme.txt"));
+  QVERIFY(note.open(QIODevice::WriteOnly) && note.write("text") == 4);
+  note.close();
+  QFile mixed(dir.filePath("empty/readme.txt"));
+  QVERIFY(mixed.open(QIODevice::WriteOnly) && mixed.write("text") == 4);
+  mixed.close();
+  const QStringList refused = QStringList() << dir.filePath("notes") << dir.filePath("empty") << input
+                                            << dir.filePath("notes/readme.txt") << dir.filePath("missing/series");
+  foreach(const QString& output, refused)
+  {
+    result = run(tool("medioConvert"), QStringList() << "-f" << "dicom" << other << output);
+    QVERIFY2(result.exitCode == 1, qPrintable(output));
+    QVERIFY2(result.error.contains("unable to create"), qPrintable(result.error));
+  }
+  QCOMPARE(QDir(dir.filePath("notes")).entryList(QDir::AllEntries | QDir::NoDotAndDotDot), QStringList() << "readme.txt");
+  QCOMPARE(QDir(dir.filePath("empty")).entryList(QDir::Files, QDir::Name), QStringList(files) << "readme.txt");
+  QCOMPARE(content(input), content(sourceOf(Formats[0])));
+  QCOMPARE(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name),
+           QStringList() << "empty" << "image.dicom" << "image.v" << "notes");
+}
+
+// what is not written as DICOM series: images of another modality than PT, and a series
+// into the directory of its source
+void TestMedioConvert::dicomTargetErrors()
+{
+  const QString fixtures = QString(MEDIO_DICOM_FIXTURE_DIR) + "/series";
+  QVERIFY(QDir(m_tmp.path()).mkpath("dicom-errors"));
+  const QDir dir(m_tmp.filePath("dicom-errors"));
+
+  // CT and MR images, and images without a modality of their own (OT)
+  struct Case { const char* series; const char* modality; };
+  const Case cases[] = { { "ct-tilted", "CT" }, { "mr-temporal", "MR" }, { "single-slice", "OT" } };
+  for(unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+  {
+    const Result result = run(tool("medioConvert"), QStringList() << "-f" << "dicom" << fixtures + "/" + cases[i].series
+                                                                   << dir.filePath(cases[i].series));
+    QVERIFY2(result.exitCode == 1, cases[i].series);
+    QVERIFY2(result.error.contains(QString("images of the modality %1 cannot be written yet").arg(cases[i].modality)),
+             qPrintable(result.error));
+    QVERIFY2(result.error.contains("only PET images"), qPrintable(result.error));
+  }
+  QVERIFY(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+
+  // a series of PET images is written as a new series (with medioConvert: there is no
+  // program dicom2dicom), but not into its own directory
+  QVERIFY(QFileInfo::exists(tool("dicom2dicom")) == false);
+  const QString pet = fixtures + "/pet-oblique";
+  QVERIFY(QDir(m_tmp.path()).mkpath("dicom-errors/pet"));
+  const QDir copy(dir.filePath("pet"));
+  const QStringList files = QDir(pet).entryList(QDir::Files, QDir::Name);
+  QVERIFY(files.size() > 1);
+  foreach(const QString& file, files)
+    QVERIFY(QFile::copy(QDir(pet).filePath(file), copy.filePath(file)));
+
+  Result result = run(tool("medioConvert"), QStringList() << "-f" << "dicom" << copy.path() << dir.filePath("new"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(pet, dir.filePath("new"), CMedIOData::DICOM), QString());
+
+  foreach(const QString& input, QStringList() << copy.path() << copy.filePath(files.first()))
+  {
+    result = run(tool("medioConvert"), QStringList() << "-f" << "dicom" << input << copy.path());
+    QVERIFY2(result.exitCode == 1, qPrintable(input));
+    QVERIFY2(result.error.contains("is the directory of the input"), qPrintable(result.error));
+  }
+  QCOMPARE(copy.entryList(QDir::Files, QDir::Name), files);
+  foreach(const QString& file, files)
+    QCOMPARE(content(copy.filePath(file)), content(QDir(pet).filePath(file)));
+  QCOMPARE(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name), QStringList() << "new" << "pet");
 }
 
 QTEST_GUILESS_MAIN(TestMedioConvert)

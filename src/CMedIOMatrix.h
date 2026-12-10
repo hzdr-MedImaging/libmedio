@@ -72,6 +72,8 @@ class CInterfileFile;
 class CInterfileFrameHeader;
 class CHDF5File;
 class CHDF5FrameHeader;
+class CDicomFile;
+class CDicomFrameHeader;
 class QJsonObject;
 
 //! ECAT7 representation of one frame
@@ -145,9 +147,14 @@ struct ObliqueOptions
   double tolerance;
 };
 
+//! true if the format stores the position of the voxels with a rotation (NIfTI, HDF5,
+//! DICOM), false if its voxel axes are the patient axes (ECAT7, Philips, Interfile as
+//! STIR writes it)
+bool storesObliqueAxes(CMedIOData::Format format);
+
 //! true if a volume has to be brought onto the patient axes for the format: it has
-//! oblique axes, and the format cannot store them (ECAT7, Philips, Interfile as STIR
-//! writes it) or everything is to be resampled (ResampleAlways)
+//! oblique axes, and the format cannot store them (see storesObliqueAxes()) or
+//! everything is to be resampled (ResampleAlways)
 bool needsPatientAxes(const CMedIOVolume& volume, CMedIOData::Format format, const ObliqueOptions& options);
 
 //! bring a volume with oblique axes onto the patient axes: within the tolerance by
@@ -282,6 +289,19 @@ bool hdf5MatrixFromFrame(const CMedIOFrame& f, QByteArray& data, CMedIOHeader*& 
 //! main header with the frame attributes of all frames of the source ("Frames"), if it is open
 bool hdf5MainHeaderFromFrame(const CMedIOFrame& f, CMedIOData* source, CMedIOHeader*& header);
 bool writeHdf5Frame(CHDF5File* file, short frame, const CMedIOFrame& f);
+
+//---------------------------------------------------------------------------------------------
+// DICOM adapter (src/dicom/CDicomMatrix.cpp), reading only
+
+//! frames 1..n of the series
+QList<short> dicomFrameNumbers(CDicomFile* file);
+//! frame in the voxel order of the series with the position of its voxels
+bool readDicomVolume(CDicomFile* file, short frame, CMedIOVolume& v);
+bool readDicomFrame(CDicomFile* file, short frame, CMedIOFrame& f);
+bool dicomFrameFromMatrix(const QByteArray& data, const CDicomFrameHeader& header, CMedIOFrame& f);
+bool dicomMatrixFromFrame(const CMedIOFrame& f, QByteArray& data, CMedIOHeader*& header);
+bool dicomMainHeaderFromFrame(const CMedIOFrame& f, CMedIOHeader*& header);
+bool writeDicomFrame(CDicomFile* file, short frame, const CMedIOFrame& f);
 
 } // namespace MedIOMatrix
 

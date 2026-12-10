@@ -7,7 +7,7 @@ independent access with numpy arrays.
 ```python
 import pmedio
 
-image = pmedio.load("image.v", orientation="RAS")    # ECAT7, NIfTI, Philips, Interfile, microPET
+image = pmedio.load("image.v", orientation="RAS")    # ECAT7, NIfTI, Philips, Interfile, microPET, DICOM
 image.data                                            # physical values (nx, ny, nz, frames), float32
 image.affine                                          # 3 x 4, voxel -> LPS (mm)
 image.frame_start, image.frame_duration               # s, one per frame
@@ -66,7 +66,7 @@ image.save("image.nii.gz")                            # or pmedio.save(path, ima
 import numpy as np
 import pmedio
 
-with pmedio.open("image.nii.gz") as f:              # ECAT7, NIfTI, Philips, Interfile, microPET
+with pmedio.open("image.nii.gz") as f:              # ECAT7, NIfTI, Philips, Interfile, microPET, DICOM
     for frame in f.frame_numbers():
         v = f.read_volume(frame)                      # pmedio.Volume, voxel order of the file
         values = v.values()                           # physical values, shape (nx, ny, nz)
@@ -130,6 +130,50 @@ new code uses `load()`/`save()`, which also read and write ECAT7 files:
 dict (DICOM keywords, native fields in the section of the format, frame
 attributes in `Frames`), and `pmedio.dictionary_entry("(0010,1030)")` returns
 an entry of the dictionary, see [Format independent header attributes](header-attributes.md).
+
+## DICOM
+A DICOM series is loaded and opened with its directory or with one of its
+files (`pmedio.Format.DICOM`), see [dicom.md](dicom.md):
+```python
+image = pmedio.load("study/pet")                     # all frames of the series
+with pmedio.open("study/pet/IM0001.dcm") as f:       # the series of the file
+    v = f.read_volume(1)
+    v.scale_factors                                   # the Rescale Slope of every slice
+```
+A directory with several series is opened with a file of the series to read;
+a series that cannot be read (missing slices, pixel data compressed with a
+method that is not decoded) raises a `ValueError` with the reason. Pixel data
+compressed with RLE Lossless or JPEG Lossless is read like pixel data without
+compression. The frames of multi-frame images (Enhanced PET,
+MR and CT, tomographic NM images, RT Dose) are slices like the images of
+single files.
+A medium is opened with its `DICOMDIR` or with the directory that holds it
+(`pmedio.open("/media/cdrom/DICOMDIR")`), if it has one series; a series of a
+medium with several series with one of its files. PET images of Philips in
+counts are read in Bq/ml (or as SUV) with their private scale factors, the
+time slots of a gated series are the frames of the file.
+
+A series is written with `format=pmedio.Format.DICOM` (or `format="dicom"`)
+into the directory of the given name, which tells no format by itself:
+```python
+pmedio.save("study/new-series", image, format=pmedio.Format.DICOM)
+with pmedio.create("study/copy", like=f, format=pmedio.Format.DICOM) as out:   # frames of the source
+    for n in f.frame_numbers():
+        out.write_volume(f.read_volume(n), n)
+```
+- Written are PET images (modality PT), one file per slice with 16 bit
+  integers and a scale factor per slice; an image whose attributes give
+  another modality (`attributes["DICOM"]["Modality"]`, e.g. a CT or MR series
+  that was loaded) raises a `ValueError`. MR and CT series are to follow.
+- The directory gets its name when the file is closed and all of its frames
+  (`frames=n`, with `like` those of the source) were written: a series without
+  all of them raises a `ValueError` on `close()` and leaves nothing behind.
+- `overwrite=True` replaces a directory that is empty or holds nothing but the
+  images of one DICOM series; other directories and files raise an `OSError`.
+- The series and its images get new UIDs; `StudyInstanceUID` and
+  `FrameOfReferenceUID` of the attributes are kept, and the section `"DICOM"`
+  of the attributes is written with its elements, see
+  [dicom.md](dicom.md#writing-series).
 
 ## HDF5
 HDF5 files (`.h5`, `.hdf5`, `.hdf`, see [hdf5.md](hdf5.md)) are read and

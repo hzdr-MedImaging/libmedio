@@ -38,6 +38,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <CDicomFile>
 #include <CHDF5File>
 #include <CInterfileFile>
 #include <CMedIOData>
@@ -185,24 +186,26 @@ QJsonValue toJson(SEXP value, const QString& key)
 // writing
 
 // target format of a file: the format given (names of CMedIODataFactory::formatFromName())
-// or the one of the file name
+// or the one of the file name. A DICOM series is a directory, whose name tells no format:
+// it is written only if the format is given.
 CMedIOData::Format targetFormat(const QString& fileName, SEXP format)
 {
   CMedIOData::Format result = CMedIOData::Unknown;
   if(Rf_isNull(format) == false) {
     if(CMedIODataFactory::formatFromName(stringOf(format), result) == false)
-      fail("unknown format '" + stringOf(format) + "' (\"ecat\", \"nifti\", \"philips\", \"interfile\" or \"hdf5\")");
+      fail("unknown format '" + stringOf(format) + "' (\"ecat\", \"nifti\", \"philips\", \"interfile\", \"hdf5\" or \"dicom\")");
   } else {
     result = CMedIODataFactory::formatOfFileName(fileName);
     if(result == CMedIOData::Unknown)
       fail("unknown file format of '" + fileName + "' (.v: ECAT7, .nii/.nii.gz/.hdr: NIfTI, "
-           ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give the format explicitly");
+           ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give the format explicitly, "
+           "also to write the directory of a DICOM series (format = \"dicom\")");
   }
 
   if(result != CMedIOData::ECAT && result != CMedIOData::NIFTI && result != CMedIOData::Philips &&
-     result != CMedIOData::Interfile && result != CMedIOData::HDF5)
+     result != CMedIOData::Interfile && result != CMedIOData::HDF5 && result != CMedIOData::DICOM)
     fail(QString("files of format '%1' cannot be written (formats: \"ecat\", \"nifti\", \"philips\", \"interfile\", "
-                 "\"hdf5\")").arg(CMedIODataFactory::formatName(result)));
+                 "\"hdf5\", \"dicom\")").arg(CMedIODataFactory::formatName(result)));
   if(result == CMedIOData::HDF5 && CHDF5File::hasSupport() == false)
     fail("HDF5 files cannot be written: Rmedio was built without HDF5 support (see medioHDF5())");
   return result;
@@ -249,6 +252,12 @@ RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation, SEXP obl
       const QString reason = static_cast<CInterfileFile*>(file.data.get())->openError();
       if(reason.isEmpty() == false)
         fail("'" + name + "' is an Interfile file: " + reason);
+    }
+    // DICOM: several series in the directory, missing slices, compressed pixel data, ...
+    if(file.data->dataFormat() == CMedIOData::DICOM) {
+      const QString reason = static_cast<CDicomFile*>(file.data.get())->openError();
+      if(reason.isEmpty() == false)
+        fail("'" + name + "' is a DICOM series: " + reason);
     }
     fail("unable to open '" + name + "'");
   }
@@ -378,6 +387,14 @@ RcppExport SEXP resampleMedio(SEXP data, SEXP affine, SEXP interpolation)
   END_RCPP
 }
 
+// the reason a DICOM series gives for a failure (CDicomFile::openError()), to append to
+// an error message; empty for the other formats
+QString reasonOf(const CDicomFile* series)
+{
+  const QString reason = series != nullptr ? series->openError() : QString();
+  return reason.isEmpty() ? QString() : ": " + reason;
+}
+
 //---------------------------------------------------------------------------------------------
 // writeMedio()
 
@@ -391,7 +408,8 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
   const CMedIOData::Format target = targetFormat(name, format);
 
   // the file object (not opened yet); the new file replaces all of its files, e.g. also the
-  // image file of a NIfTI header/image pair
+  // image file of a NIfTI header/image pair. A DICOM series is a directory: an existing
+  // one is replaced if it is empty or holds nothing but the images of one series.
   std::unique_ptr<CMedIOData> newFile(CMedIODataFactory::createForWriting(name, target));
   if(newFile == nullptr)
     fail(QString("files of format '%1' cannot be written").arg(CMedIODataFactory::formatName(target)));
@@ -407,7 +425,10 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
     static_cast<CHDF5File*>(newFile.get())->setNewFileLayout(
       layoutName == "itk" ? CHDF5File::ITKImage : (layoutName == "minc" ? CHDF5File::MINC2Image : CHDF5File::MedioImage));
   }
-  if(Rcpp::as<bool>(overwrite) == false) {
+  if(Rcpp::as<bool>(overwrite) == false && target == CMedIOData::DICOM) {
+    if(QFileInfo::exists(name))
+      fail("'" + name + "' exists already (use overwrite = TRUE to replace the series in it)");
+  } else if(Rcpp::as<bool>(overwrite) == false) {
     const QStringList names = newFile->fileNames();
     for(int i=0; i < names.size(); i++) {
       if(QFileInfo::exists(names[i]) && i == 0)
@@ -508,21 +529,29 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
       volumes[k].setAttributes(frameAttributes.toArray().at(k).toObject());
   }
 
-  // the file; nothing is left behind if writing fails
+  // the file; nothing is left behind if writing fails. A DICOM series tells why it cannot
+  // be written, e.g. the images of another modality than PET.
   OpenFile file;
   file.data = std::move(newFile);
+  CDicomFile* const series = target == CMedIOData::DICOM ? static_cast<CDicomFile*>(file.data.get()) : nullptr;
   if(file.data->open(QIODevice::WriteOnly) == false)
-    fail("unable to create '" + name + "'");
+    fail("unable to create '" + name + "'" + reasonOf(series));
   try {
     if(file.data->writeMainHeader(*header) == false)
-      fail("unable to write the main header of '" + name + "'");
+      fail("unable to write the main header of '" + name + "'" + reasonOf(series));
     for(int k=0; k < frames; k++)
       if(file.data->writeVolume(volumes[k], static_cast<short>(k + 1)) == false)
-        fail(QString("unable to write frame %1 into '%2'").arg(k + 1).arg(name));
-    // an HDF5 file is completed, and gets its name, when it is closed
-    file.data->close();
-    if(file.data->errorStatus() != CMedIOData::MERR_Ok)
-      fail("unable to complete '" + name + "'");
+        fail(QString("unable to write frame %1 into '%2'").arg(k + 1).arg(name) + reasonOf(series));
+    // an HDF5 file and the directory of a DICOM series are completed, and get their name,
+    // when they are closed
+    if(series != nullptr) {
+      if(series->finish() == false)
+        fail("unable to complete '" + name + "'" + reasonOf(series));
+    } else {
+      file.data->close();
+      if(file.data->errorStatus() != CMedIOData::MERR_Ok)
+        fail("unable to complete '" + name + "'");
+    }
     file.data.reset();
   } catch(...) {
     if(file.data) {

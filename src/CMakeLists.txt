@@ -36,6 +36,7 @@ set(MEDIO_LIB_INCLUDES  ${CMAKE_CURRENT_SOURCE_DIR}/ecat
                         ${CMAKE_CURRENT_SOURCE_DIR}/nifti/nifti2
                         ${CMAKE_CURRENT_SOURCE_DIR}/interfile
                         ${CMAKE_CURRENT_SOURCE_DIR}/hdf5
+                        ${CMAKE_CURRENT_SOURCE_DIR}/dicom
                         ${CMAKE_CURRENT_SOURCE_DIR}/micropet
                         ${CMAKE_CURRENT_SOURCE_DIR}/philips
                         ${CMAKE_CURRENT_SOURCE_DIR}/helpers
@@ -87,6 +88,9 @@ set(PUBLIC_HEADER ${CMAKE_CURRENT_SOURCE_DIR}/CMedIO.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/hdf5/CHDF5File.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/hdf5/CHDF5FrameHeader.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/hdf5/CHDF5MainHeader.h
+                  ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomFile.h
+                  ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomFrameHeader.h
+                  ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomMainHeader.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/micropet/CConcordeMainHeader.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/micropet/CConcordeMainHeaderSinogram.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/micropet/CConcordeMainHeaderImage.h

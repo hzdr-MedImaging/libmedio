@@ -31,6 +31,7 @@
 #include "CNIFTIFile.h"
 #include "CInterfileFile.h"
 #include "CHDF5File.h"
+#include "CDicomFile.h"
 
 #include <QFileInfo>
 
@@ -42,11 +43,15 @@ CMedIOData::Format CMedIODataFactory::identify(const QString& fileName)
 
   CMedIOData::Format result;
 
-  // HDF5 first: its signature is unambiguous.
+  // HDF5 and DICOM files with the prefix "DICM" first: their signatures are unambiguous
+  // (DICOM: also a directory with such a file, which is a series).
   // Interfile before Philips and NIfTI: Interfile uses their file name extensions
-  // (.img, .hdr) and is identified by its content
+  // (.img, .hdr) and is identified by its content.
+  // DICOM files without the prefix last: they are recognized by the start of their data set
   if(CHDF5File::isOfType(fileName))
     result = CMedIOData::HDF5;
+  else if(CDicomFile::hasDicomPrefix(fileName))
+    result = CMedIOData::DICOM;
   else if(CECATFile::isOfType(fileName))
     result = CMedIOData::ECAT;
   else if(CInterfileFile::isOfType(fileName))
@@ -57,6 +62,8 @@ CMedIOData::Format CMedIODataFactory::identify(const QString& fileName)
     result = CMedIOData::NIFTI;
   else if(CConcordeFile::isOfType(fileName))
     result = CMedIOData::ConcordeMicropet;
+  else if(CDicomFile::isOfType(fileName))
+    result = CMedIOData::DICOM;
   else
     result = CMedIOData::Unknown;  
 
@@ -80,6 +87,8 @@ CMedIOData* CMedIODataFactory::create(const QString& fileName) {
   // here we check for our different main data formats 
   if((mData = CHDF5File::createFromFile(fileName)))
     D("HDF5 file found");
+  else if(CDicomFile::hasDicomPrefix(fileName) && (mData = CDicomFile::createFromFile(fileName)))
+    D("DICOM series found");
   else if((mData = CECATFile::createFromFile(fileName)))
     D("ECAT format found");
   else if((mData = CConcordeFile::createFromFile(fileName)))
@@ -91,6 +100,10 @@ CMedIOData* CMedIODataFactory::create(const QString& fileName) {
   else if((mData = CNIFTIFile::createFromFile(fileName)))
   {
     D("NIfTI file found");
+  }
+  else if((mData = CDicomFile::createFromFile(fileName)))
+  {
+    D("DICOM file without prefix found");
   }
   else
   {
@@ -155,6 +168,11 @@ CMedIOData* CMedIODataFactory::createForWriting(const QString& fileName, CMedIOD
       result = new CHDF5File(fileName);
     break;
 
+    case CMedIOData::DICOM:
+      // (the file name is the directory of the new series)
+      result = new CDicomFile(fileName);
+    break;
+
     default:
       E("files of data format %d cannot be written", static_cast<int>(format));
     break;
@@ -175,6 +193,7 @@ const char* CMedIODataFactory::formatName(CMedIOData::Format format)
     case CMedIOData::NIFTI:            return "nifti";
     case CMedIOData::Interfile:        return "interfile";
     case CMedIOData::HDF5:             return "hdf5";
+    case CMedIOData::DICOM:            return "dicom";
     case CMedIOData::Unknown:          break;
   }
   return "unknown";
@@ -201,6 +220,8 @@ bool CMedIODataFactory::formatFromName(const QString& name, CMedIOData::Format& 
     format = CMedIOData::Interfile;
   else if(name.startsWith('h', Qt::CaseInsensitive))
     format = CMedIOData::HDF5;
+  else if(name.startsWith('d', Qt::CaseInsensitive))
+    format = CMedIOData::DICOM;
   else
     result = false;
 

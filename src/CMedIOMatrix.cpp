@@ -40,6 +40,10 @@
 #include "CHDF5File.h"
 #include "CHDF5FrameHeader.h"
 #include "CHDF5MainHeader.h"
+#include "CDicomFile.h"
+#include "CDicomFrameHeader.h"
+#include "CDicomMainHeader.h"
+#include "CDicomSeriesWriter.h"
 #include "MedIOLimits.h"
 
 #include <QJsonArray>
@@ -339,10 +343,20 @@ ObliqueOptions::ObliqueOptions(const CMedIOData* file)
 {
 }
 
+bool storesObliqueAxes(CMedIOData::Format format)
+{
+  return format == CMedIOData::NIFTI || format == CMedIOData::HDF5 || format == CMedIOData::DICOM;
+}
+
 bool needsPatientAxes(const CMedIOVolume& volume, CMedIOData::Format format, const ObliqueOptions& options)
 {
-  const bool rotation = (format == CMedIOData::NIFTI || format == CMedIOData::HDF5);
-  return (rotation == false || options.handling == CMedIOData::ResampleAlways) && volume.hasObliqueAxes();
+  if(volume.hasObliqueAxes() == false)
+    return false;
+  if(storesObliqueAxes(format) == false || options.handling == CMedIOData::ResampleAlways)
+    return true;
+  // DICOM gives the directions of the rows and columns of an image, which are orthogonal:
+  // it stores a rotation, but no shear within the slices
+  return format == CMedIOData::DICOM && CDicomSeriesWriter::hasImageAxes(volume) == false;
 }
 
 bool alignVolume(CMedIOVolume& volume, const ObliqueOptions& options, bool* resampled)
@@ -415,6 +429,8 @@ CMedIOData::Format headerDataFormat(const CMedIOHeader& header)
     case CMedIOHeader::InterfileFrameHeader:        return CMedIOData::Interfile;
     case CMedIOHeader::HDF5MainHeader:
     case CMedIOHeader::HDF5FrameHeader:             return CMedIOData::HDF5;
+    case CMedIOHeader::DicomMainHeader:
+    case CMedIOHeader::DicomFrameHeader:            return CMedIOData::DICOM;
     default: break;
   }
   return CMedIOData::Unknown;
@@ -433,6 +449,7 @@ bool mainHeaderFitsMatrix(const CMedIOHeader& subHeader, const CMedIOHeader* mai
     case CMedIOData::ConcordeMicropet: expected = CMedIOHeader::ConcordeMicroPetMainHeader; break;
     case CMedIOData::Interfile:        expected = CMedIOHeader::InterfileMainHeader; break;
     case CMedIOData::HDF5:             expected = CMedIOHeader::HDF5MainHeader; break;
+    case CMedIOData::DICOM:            expected = CMedIOHeader::DicomMainHeader; break;
     default: break;
   }
 
@@ -452,6 +469,7 @@ QList<short> frameNumbers(CMedIOData* file)
     case CMedIOData::ConcordeMicropet: numbers = concordeFrameNumbers(static_cast<CConcordeFile*>(file)); break;
     case CMedIOData::Interfile:        numbers = interfileFrameNumbers(static_cast<CInterfileFile*>(file)); break;
     case CMedIOData::HDF5:             numbers = hdf5FrameNumbers(static_cast<CHDF5File*>(file)); break;
+    case CMedIOData::DICOM:            numbers = dicomFrameNumbers(static_cast<CDicomFile*>(file)); break;
     default: break;
   }
   return numbers;
@@ -513,6 +531,14 @@ void fileAttributes(CMedIOData* file, short frame, QJsonObject& mainAttributes, 
     }
     break;
 
+    case CMedIOData::DICOM: {
+      CDicomFrameHeader* fh = NULL;
+      if(static_cast<CDicomFile*>(file)->readSubHeader(fh, frame) && fh != NULL)
+        frameAttributes = fh->attributes();
+      delete fh;
+    }
+    break;
+
     case CMedIOData::NIFTI: {
       // the frame attributes of all frames are stored with the main header
       const QJsonArray frames = mainAttributes.take(QString::fromLatin1(CMedIOHeaderDictionary::FramesKey)).toArray();
@@ -561,6 +587,10 @@ bool readVolume(CMedIOData* file, short frame, CMedIOVolume& volume)
 
     case CMedIOData::HDF5:
       result = readHdf5Volume(static_cast<CHDF5File*>(file), frame, volume);
+    break;
+
+    case CMedIOData::DICOM:
+      result = readDicomVolume(static_cast<CDicomFile*>(file), frame, volume);
     break;
 
     default: {
@@ -632,6 +662,10 @@ bool readFrame(CMedIOData* file, short frame, CMedIOFrame& f)
       result = readHdf5Frame(static_cast<CHDF5File*>(file), frame, f);
     break;
 
+    case CMedIOData::DICOM:
+      result = readDicomFrame(static_cast<CDicomFile*>(file), frame, f);
+    break;
+
     default:
       result = unsupported(file->dataFormat(), "reading matrices in another format");
     break;
@@ -685,6 +719,11 @@ bool frameFromMatrix(const QByteArray& data, const CMedIOHeader& header, const C
                hdf5FrameFromMatrix(data, static_cast<const CHDF5FrameHeader&>(header), f);
     break;
 
+    case CMedIOData::DICOM:
+      result = (header.headerFormat() == CMedIOHeader::DicomFrameHeader) &&
+               dicomFrameFromMatrix(data, static_cast<const CDicomFrameHeader&>(header), f);
+    break;
+
     default:
       result = unsupported(headerDataFormat(header), "writing matrices of this format into another format");
     break;
@@ -734,6 +773,10 @@ bool matrixFromFrame(const CMedIOFrame& f, CMedIOData::Format format, QByteArray
       result = hdf5MatrixFromFrame(f, data, header);
     break;
 
+    case CMedIOData::DICOM:
+      result = dicomMatrixFromFrame(f, data, header);
+    break;
+
     default:
       result = unsupported(format, "converting matrices into this format");
     break;
@@ -768,6 +811,10 @@ bool mainHeaderFromFrame(const CMedIOFrame& f, CMedIOData::Format format, CMedIO
 
     case CMedIOData::HDF5:
       result = hdf5MainHeaderFromFrame(f, source, header);
+    break;
+
+    case CMedIOData::DICOM:
+      result = dicomMainHeaderFromFrame(f, header);
     break;
 
     default:
@@ -833,6 +880,10 @@ bool writeFrame(CMedIOData* file, short frame, const CMedIOFrame& source, bool* 
 
     case CMedIOData::HDF5:
       result = writeHdf5Frame(static_cast<CHDF5File*>(file), frame, f);
+    break;
+
+    case CMedIOData::DICOM:
+      result = writeDicomFrame(static_cast<CDicomFile*>(file), frame, f);
     break;
 
     default:
@@ -903,6 +954,18 @@ bool readNativeMatrix(CMedIOData* file, short frame, QByteArray& data, CMedIOHea
       QByteArray* matrix = NULL;
       CHDF5FrameHeader* frameHeader = NULL;
       result = static_cast<CHDF5File*>(file)->readMatrix(matrix, frameHeader, frame);
+      if(result) {
+        data = *matrix;
+        header = frameHeader;
+      }
+      delete matrix;
+    }
+    break;
+
+    case CMedIOData::DICOM: {
+      QByteArray* matrix = NULL;
+      CDicomFrameHeader* frameHeader = NULL;
+      result = static_cast<CDicomFile*>(file)->readMatrix(matrix, frameHeader, frame);
       if(result) {
         data = *matrix;
         header = frameHeader;
@@ -984,6 +1047,13 @@ bool readNativeMainHeader(CMedIOData* file, CMedIOHeader*& header)
     case CMedIOData::HDF5: {
       CHDF5MainHeader* mainHeader = NULL;
       result = static_cast<CHDF5File*>(file)->readMainHeader(mainHeader);
+      header = mainHeader;
+    }
+    break;
+
+    case CMedIOData::DICOM: {
+      CDicomMainHeader* mainHeader = NULL;
+      result = static_cast<CDicomFile*>(file)->readMainHeader(mainHeader);
       header = mainHeader;
     }
     break;
