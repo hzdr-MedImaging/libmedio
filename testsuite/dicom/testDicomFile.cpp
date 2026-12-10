@@ -1027,10 +1027,11 @@ void TestDicomFile::notOpen()
   QJsonObject attributes;
   QVERIFY(file.readAttributes(attributes) == false);
 
-  QVERIFY(file.open(QIODevice::WriteOnly) == false);
+  // (a series is read, or written as a new one, see testDicomWriter)
+  QVERIFY(file.open(QIODevice::ReadWrite) == false);
   QVERIFY(file.isOpen() == false);
   QVERIFY(file.openError().isEmpty() == false);
-  QVERIFY(file.open(QIODevice::ReadWrite) == false);
+  QVERIFY(file.open(QIODevice::Append) == false);
   QVERIFY(QFileInfo(fixture("series/single-slice/image.dcm")).size() > 0);
 
   QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));

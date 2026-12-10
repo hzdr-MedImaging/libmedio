@@ -24,7 +24,8 @@
   Writes an image (as returned by \code{\link{readMedio}} or made with
   \code{\link{medioImage}}) or a 3D/4D array into an ECAT7, NIfTI,
   Philips PET, Interfile or (with HDF5 support, see
-  \code{\link{medioHDF5}}) HDF5 image file.
+  \code{\link{medioHDF5}}) HDF5 image file, or as a DICOM series of PET
+  images into a directory.
 }
 \usage{
 writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
@@ -42,7 +43,9 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
     (\code{.hdr} with the image file \code{.img}), \code{.img} or
     \code{.syn} Philips, \code{.hv} Interfile (as written by STIR, with
     the data file \code{.v}), \code{.h5}, \code{.hdf5} or \code{.hdf} HDF5,
-    \code{.mnc} HDF5 as MINC 2 file.
+    \code{.mnc} HDF5 as MINC 2 file. A DICOM series is written into the
+    directory of this name if \code{format = "dicom"} is given: the name
+    of a directory tells no format.
   }
   \item{like}{
     path of a source file of any format whose main header is converted
@@ -51,13 +54,15 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
     \code{NULL}: the main header is made from the image.
   }
   \item{format}{
-    \code{"ecat"}, \code{"nifti"}, \code{"philips"}, \code{"interfile"} or \code{"hdf5"} to give the format
+    \code{"ecat"}, \code{"nifti"}, \code{"philips"}, \code{"interfile"}, \code{"hdf5"} or \code{"dicom"} to give the format
     independent of the file name; the letter case does not matter and the
     names can be abbreviated (e.g. \code{"NIfTI"}, \code{"e"}), like in the
     Python bindings.
   }
   \item{overwrite}{
     if \code{TRUE}, an existing file is replaced, otherwise it is an error.
+    The directory of a DICOM series is replaced only if it is empty or
+    holds nothing but the images of one DICOM series.
   }
   \item{layout}{
     layout of an HDF5 file: \code{"medio"} (the default, also for
@@ -104,8 +109,20 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
   the planes: the planes are centered. An HDF5 file gets its name when it
   is written completely.
 
+  A DICOM series is written as PET images (PET Image Storage, modality
+  PT), one file \code{IM000001.dcm}, ... per slice, into a directory that
+  gets its name when the series is written completely. An image whose
+  attributes give another modality (\code{DICOM$Modality}, e.g. of a CT or
+  MR series read with \code{\link{readMedio}}) is refused: these
+  modalities are not written yet. The images hold 16 bit integers with a
+  scale factor per slice: whole numbers that fit into 16 bits are stored
+  as they are, other values are rounded to 1/32767 of the largest value of
+  their slice. The series and its images always get new UIDs; the study
+  and the frame of reference keep those of the attributes
+  (\code{StudyInstanceUID}, \code{FrameOfReferenceUID}).
+
   An image with oblique voxel axes (an affine with a rotation) keeps its
-  affine in NIfTI and HDF5 files. ECAT7, Philips and Interfile files cannot
+  affine in NIfTI and HDF5 files and in DICOM series. ECAT7, Philips and Interfile files cannot
   store a rotation: by default the image is resampled onto axes parallel
   to the patient axes when it is written into them (as by
   \code{\link{medioResample}}), which changes its values and usually its

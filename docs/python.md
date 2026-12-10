@@ -142,7 +142,29 @@ with pmedio.open("study/pet/IM0001.dcm") as f:       # the series of the file
 ```
 A directory with several series is opened with a file of the series to read;
 a series that cannot be read (missing slices, compressed pixel data) raises a
-`ValueError` with the reason. DICOM series cannot be written yet.
+`ValueError` with the reason.
+
+A series is written with `format=pmedio.Format.DICOM` (or `format="dicom"`)
+into the directory of the given name, which tells no format by itself:
+```python
+pmedio.save("study/new-series", image, format=pmedio.Format.DICOM)
+with pmedio.create("study/copy", like=f, format=pmedio.Format.DICOM) as out:   # frames of the source
+    for n in f.frame_numbers():
+        out.write_volume(f.read_volume(n), n)
+```
+- Written are PET images (modality PT), one file per slice with 16 bit
+  integers and a scale factor per slice; an image whose attributes give
+  another modality (`attributes["DICOM"]["Modality"]`, e.g. a CT or MR series
+  that was loaded) raises a `ValueError`. MR and CT series are to follow.
+- The directory gets its name when the file is closed and all of its frames
+  (`frames=n`, with `like` those of the source) were written: a series without
+  all of them raises a `ValueError` on `close()` and leaves nothing behind.
+- `overwrite=True` replaces a directory that is empty or holds nothing but the
+  images of one DICOM series; other directories and files raise an `OSError`.
+- The series and its images get new UIDs; `StudyInstanceUID` and
+  `FrameOfReferenceUID` of the attributes are kept, and the section `"DICOM"`
+  of the attributes is written with its elements, see
+  [dicom.md](dicom.md#writing-series).
 
 ## HDF5
 HDF5 files (`.h5`, `.hdf5`, `.hdf`, see [hdf5.md](hdf5.md)) are read and

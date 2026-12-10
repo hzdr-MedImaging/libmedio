@@ -96,6 +96,21 @@ class CDicomInstance
     //!         (compressed) or cannot be read; error() gives the reason
     bool readPixelData(QByteArray& data, int bytesPerValue = 2);
 
+    //! @brief write a DICOM file: the preamble, the prefix "DICM", the file meta
+    //!        information and the data set in explicit VR little endian, with the
+    //!        pixel data behind it. No file is left behind if that fails.
+    //! @param dataSet the data set without pixel data; its SOP Class UID and SOP
+    //!        Instance UID are those of the file meta information
+    //! @param pixelData the value of Pixel Data (7FE0,0010) with the VR OW: 16 bit
+    //!        values in the byte order of this machine
+    //! @param error why the file could not be written
+    static bool write(const QString& fileName, const CDicomDataSet& dataSet, const QByteArray& pixelData, QString& error);
+
+    //! @brief the UID of the implementation that write() gives in the file meta
+    //!        information, and its name ("LIBMEDIO_" and the version)
+    static QByteArray implementationClassUID();
+    static QByteArray implementationVersionName();
+
     QString fileName() const;
     QString error() const;
 

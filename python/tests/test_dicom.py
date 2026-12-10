@@ -259,14 +259,6 @@ def test_series_that_cannot_be_read(tmp_path):
 
 
 @needs_fixtures
-def test_series_are_not_written(tmp_path):
-    with pmedio.open(FIXTURE_DIR / "series" / "single-slice") as source:
-        with pytest.raises(ValueError, match="cannot be written"):
-            pmedio.create(tmp_path / "series", like=source, format=pmedio.Format.DICOM)
-    assert not (tmp_path / "series").exists()
-
-
-@needs_fixtures
 @pytest.mark.parametrize("extension", ["nii", "h5", "v"])
 def test_other_elements_in_other_formats(tmp_path, extension):
     """NIfTI and HDF5 files store the section "DICOM" of the attributes, an ECAT7 file

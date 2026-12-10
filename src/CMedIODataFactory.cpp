@@ -168,6 +168,11 @@ CMedIOData* CMedIODataFactory::createForWriting(const QString& fileName, CMedIOD
       result = new CHDF5File(fileName);
     break;
 
+    case CMedIOData::DICOM:
+      // (the file name is the directory of the new series)
+      result = new CDicomFile(fileName);
+    break;
+
     default:
       E("files of data format %d cannot be written", static_cast<int>(format));
     break;

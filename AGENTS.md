@@ -11,7 +11,7 @@ formats, primarily from nuclear medicine (PET): ECAT 6/7, NIfTI-1/NIfTI-2
 (single files and header/image pairs, also gzip compressed), Philips PET
 (image, Syntegra, sinograms, list mode), Interfile (incl. Siemens
 reconstructions; written as STIR writes images), Siemens Concorde microPET and
-DICOM image series (read only so far, see docs/dicom.md). It also
+DICOM image series (written: PET images only so far, see docs/dicom.md). It also
 converts complete images between ECAT7/Philips and NIfTI (`CNIFTIConverter`).
 
 - Licensed under Apache-2.0. Python bindings (`pmedio`, nanobind) live in `python/`,
@@ -37,7 +37,8 @@ src/                       # the library
   interfile/               # Interfile (see docs/interfile.md)
   hdf5/                    # HDF5 (optional, CMake option MEDIO_WITH_HDF5; reading and writing the layout of docs/hdf5.md)
   dicom/                   # DICOM: image series (CDicomFile, see docs/dicom.md); private: data dictionary, data sets and
-                           # Part 10 files, the series reader (CDicomSeries); also used by the DICOM extension of NIfTI
+                           # Part 10 files, the series reader (CDicomSeries) and writer (CDicomSeriesWriter, PET images);
+                           # also used by the DICOM extension of NIfTI
   philips/                 # Philips PET formats
   micropet/                # Siemens Concorde microPET
   helpers/                 # shared utilities
@@ -55,7 +56,8 @@ testsuite/                 # QtTest/CTest test suite
   hdf5/                    # identification, reading and writing of HDF5 files, with and without HDF5 support
                            # (data/: fixtures made with h5py, data/itk/: images of ITK, data/minc/: MINC 2 files);
                            # tools/: prototype and checker of the HDF5 layout (docs/hdf5.md), Python
-  dicom/                   # DICOM data sets and files: dictionary, transfer syntaxes, character sets; reading series
+  dicom/                   # DICOM data sets and files: dictionary, transfer syntaxes, character sets; reading and
+                           # writing series
                            # (data/: synthetic files and series made with pydicom; dicom_section.py: the elements of
                            # a series as JSON with pydicom, the reference of the section "DICOM" of the attributes)
 python/                    # Python bindings and their tests

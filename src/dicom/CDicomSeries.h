@@ -192,6 +192,19 @@ class CDicomSeries
     //!        slices values of the data type of the volume
     bool readVolume(int index, QByteArray& data, QString& error) const;
 
+    //! @brief true for the elements that are no part of the section "DICOM": group
+    //!        lengths, the pixels with their overlays and curves, the character set, and
+    //!        what the volumes give (the matrix, the stored values, their scaling and
+    //!        the position of an image)
+    static bool isLayoutElement(quint32 tag);
+
+    //! @brief the time within a frame that its Frame Reference Time gives if it is
+    //!        weighted with the decay: the time the activity equals its mean of the
+    //!        frame at (the middle of the frame without a half life)
+    //! @param duration of the frame (s)
+    //! @param halfLife of the radionuclide (s), 0 if unknown
+    static double meanTime(double duration, double halfLife);
+
   private:
     // an image: a file of the series
     struct Image {

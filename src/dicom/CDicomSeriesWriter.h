@@ -1,0 +1,166 @@
+/*
+  libmedio - C++ I/O Library for loading/saving medical data formats
+             https://github.com/hzdr-MedImaging/libmedio
+
+  Copyright (C) 2004-2026 hzdr.de and contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+*/
+
+//! @file CDicomSeriesWriter.h
+//! @brief private helper (not installed): writes volumes as the images of a DICOM series
+
+#ifndef CDICOMSERIESWRITER_H
+#define CDICOMSERIESWRITER_H
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QSet>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+#include "CDicomDataSet.h"
+#include "CMedIOVolume.h"
+
+//! @class CDicomSeriesWriter
+//! @brief writes the volumes of an image as a new DICOM series: PET images (Positron
+//!        Emission Tomography Image Storage), one file per slice
+//!
+//! Only PET images (modality PT) are written so far: attributes of another modality are
+//! refused. Images of MR and CT are to follow; they need the modules of their own
+//! information objects (see docs/dicom.md).
+//!
+//! The series is written into a directory of its own: begin() creates a temporary
+//! directory next to it, the files of the frames are written there, and finish() gives
+//! the directory its name when the main header and all frames were written. Until then,
+//! and if writing fails, there is no new directory; an existing directory is only
+//! replaced if it is empty or holds nothing but the images of one DICOM series.
+//!
+//! The files (PS3.10, explicit VR little endian) hold the images IM000001.dcm, ... of
+//! frame 1, slice 1, 2, ..., frame 2 and so on. Their elements are
+//!
+//! - the elements of the section "DICOM" of the main attributes and of the attributes of
+//!   the frame (see CDicomSeries), as they are, without those describing the layout of
+//!   an image, which are made here,
+//! - the main attributes and the frame attributes (CMedIOHeaderDictionary),
+//! - new UIDs: Series Instance UID and SOP Instance UID are always new ("2.25." and a
+//!   UUID), Study Instance UID and Frame of Reference UID are those of the attributes,
+//!   or new ones as well,
+//! - the description of the matrix and of the position of every slice (Image Position
+//!   and Image Orientation (Patient), Pixel Spacing) from the affine of the volume; the
+//!   rows and columns of a volume have to be orthogonal,
+//! - the stored values as 16 bit integers with the Rescale Slope of every slice and
+//!   Rescale Intercept 0, as PET images have them: 16 bit integers without intercept are
+//!   written as they are, with the scale factors of their slices; other values are
+//!   written as they are, with the scale factors of their slices, and so are whole
+//!   numbers that fit into 16 bits, with Rescale Slope 1 (counts, labels); other values
+//!   are rounded to 1/32767 of the largest absolute value of their slice (values that
+//!   are no numbers are written as 0, infinite ones as the largest and smallest
+//!   integer),
+//! - the times: Series Date and Series Time are the reference of the frame times and
+//!   those of the section "DICOM", otherwise the AcquisitionDateTime of the attributes
+//!   (with its time zone as Timezone Offset From UTC), otherwise the time the series is
+//!   written at. Acquisition Date and Time of the images of a frame are those of the
+//!   sections, otherwise the reference and the start of the frame. Actual Frame Duration
+//!   is the duration of the frame. Frame Reference Time is the one of the attributes if
+//!   it is the time the activity has its mean of the frame at or the middle of the
+//!   frame, the two values series have and CDicomSeries takes the start of a frame
+//!   from; otherwise it is the time of the mean (the middle without a half life),
+//! - the elements a PET image has to have, with the values of the attributes or
+//!   defaults (Series Type DYNAMIC or STATIC, Units NONE, Counts Source EMISSION, Decay
+//!   Correction NONE, Image Type DERIVED\PRIMARY), and empty where DICOM allows it.
+//!   Decay Factor is written for decay corrected images only: the one of the attributes,
+//!   or the factor of the half life for a correction to the start of the series.
+//!
+//! Text is encoded in UTF-8 (Specific Character Set ISO_IR 192, if it has characters
+//! beyond ASCII).
+class CDicomSeriesWriter
+{
+  public:
+    CDicomSeriesWriter();
+    //! a series that was not finished is discarded
+    ~CDicomSeriesWriter();
+
+    //! SOP Class UID of the images written: Positron Emission Tomography Image Storage
+    static const char* const PETImageStorage;
+    //! the most images a PET series can have (Image Index is a 16 bit number)
+    static const int MaxImages = 65535;
+
+    //! @brief a new unique identifier: "2.25." and the number of a UUID (PS3.5 B.2)
+    static QByteArray createUID();
+
+    //! @brief true if a series can be written into the directory: there is no such path
+    //!        (but its parent directory), or it is a directory that is empty or holds
+    //!        nothing but the images of one DICOM series, which are replaced
+    static bool canWriteInto(const QString& directory, QString& error);
+
+    //! @brief true if the rows and columns of the volume are orthogonal and its slices
+    //!        are not within their plane, as DICOM describes images
+    static bool hasImageAxes(const CMedIOVolume& volume, QString* error = NULL);
+
+    //! @brief start a new series: creates the temporary directory
+    bool begin(const QString& directory, QString& error);
+    //! @brief true between begin() and finish() or abort()
+    bool isActive() const;
+
+    //! @brief the description of the series, before its first volume
+    //! @param numFrames number of the volumes (frames 1..numFrames) the series gets
+    //! @param attributes the main attributes (see above)
+    bool setSeries(int numFrames, const QJsonObject& attributes, QString& error);
+    bool hasSeries() const;
+    int numFrames() const;
+    //! @brief the Series Instance UID of the series that is written (after setSeries()),
+    //!        or of the series finished last
+    QString seriesInstanceUID() const;
+
+    //! @brief write the images of a frame (1..numFrames()); a frame written before is replaced
+    //! @param volume the values, their scaling, the affine and the frame timing; all
+    //!        volumes of a series have the same matrix size
+    //! @param attributes the attributes of the frame (see above)
+    bool writeVolume(int frame, const CMedIOVolume& volume, const QJsonObject& attributes, QString& error);
+
+    //! @brief complete the series: its directory gets its name
+    //! @return false (and nothing is left behind) if the series is not complete or the
+    //!         directory cannot be replaced
+    bool finish(QString& error);
+    //! @brief discard the series
+    void abort();
+
+    //! @brief the files of the series finished last, frame by frame in the order of the slices
+    QStringList fileNames() const;
+
+  private:
+    CDicomSeriesWriter(const CDicomSeriesWriter&);
+    CDicomSeriesWriter& operator=(const CDicomSeriesWriter&);
+
+    QString imageName(int index) const;
+
+    QString m_directory;       //!< the directory of the series
+    QString m_temporary;       //!< the directory the files are written into
+    bool m_bSeries;
+    int m_frames;
+    CDicomDataSet m_series;    //!< the elements all images have
+    QByteArray m_seriesUID;
+    qint64 m_reference;        //!< Series Date and Time: local time in microseconds since 1970
+    bool m_bReferenceKnown;    //!< ... is a time of the image (not the time the series is written at)
+    double m_halfLife;         //!< s, 0 if unknown
+    bool m_bDecayCorrected;    //!< Decay Correction is START
+    bool m_bDecayNone;         //!< Decay Correction is NONE
+    int m_dimensions[3];       //!< of the volumes, 0 before the first one
+    QSet<int> m_written;       //!< the frames written
+    QStringList m_fileNames;   //!< of the series finished last
+    QByteArray m_finishedUID;  //!< its Series Instance UID
+};
+
+#endif // CDICOMSERIESWRITER_H

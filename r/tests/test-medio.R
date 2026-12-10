@@ -265,6 +265,56 @@ for (suffix in names(formats))
   unlink(dir, recursive = TRUE)
 }
 
+# DICOM series (PET images) are written into a directory, one file per slice with 16 bit
+# integers and the scale factor of the slice: whole numbers are stored as they are, other
+# values rounded to 16 bits. A series stores a rotation.
+dir <- tempfile()
+dir.create(dir)
+out <- file.path(dir, "series")
+stopifnot(same_file(writeMedio(image, out, format = "dicom"), out),
+          identical(list.files(dir), "series"),
+          identical(list.files(out), sprintf("IM%06d.dcm", seq_len(shape[3] * 3))))
+back <- readMedio(out, orientation = "RAS")
+stopifnot(identical(back$format, "dicom"),
+          max(abs(back$data - values)) <= 0.5 / 32767 * max(values) * 1.001,
+          near(back$affine, affine, 1e-9),
+          near(back$frame_start, start), near(back$frame_duration, duration),
+          identical(back$attributes$DICOM$Modality, "PT"))
+for (key in names(attributes))
+  stopifnot(identical(back$attributes[[key]], attributes[[key]]))
+uid <- back$attributes$SeriesInstanceUID
+integers <- array(seq_len(prod(shape)) - 7L, dim = shape)
+fails(writeMedio(integers, out, format = "dicom"), "exists already")
+stopifnot(identical(readMedio(out)$attributes$SeriesInstanceUID, uid))
+writeMedio(integers, out, format = "DICOM", overwrite = TRUE)
+back <- readMedio(out, orientation = "LPS")
+stopifnot(identical(back$data[, , , 1], array(as.double(integers), dim = shape)),
+          length(list.files(out)) == shape[3], !identical(back$attributes$SeriesInstanceUID, uid),
+          identical(list.files(dir), "series"))
+# the series read from the test data as a new series: the values pydicom reads (rounded
+# to 16 bits again), with the rotation and the frame times of the series; the series and
+# its images get new UIDs, the study keeps its own
+source <- readMedio(extdata("dicom/pet-oblique"))
+copy <- file.path(dir, "copy")
+writeMedio(source, copy, like = extdata("dicom/pet-oblique"), format = "dicom", oblique = "error")
+back <- readMedio(copy)
+stopifnot(identical(back$format, "dicom"), identical(dim(back$data), dim(source$data)),
+          max(abs(as.vector(back$data) - as.vector(dicom_values(oblique)))) <= 0.5 / 32767 * max(abs(dicom_values(oblique))) * 1.001,
+          near(back$affine, t(vapply(oblique$volumes[[1]]$affine, unlist, numeric(4))), 1e-9),
+          near(back$frame_start, unlist(oblique$frame_start_s), 1e-9),
+          near(back$frame_duration, unlist(oblique$frame_duration_s), 1e-9),
+          !identical(back$attributes$SeriesInstanceUID, source$attributes$SeriesInstanceUID),
+          identical(back$attributes$StudyInstanceUID, source$attributes$StudyInstanceUID),
+          identical(back$attributes$DICOM[["(0009,1003)"]]$InlineBinary, source$attributes$DICOM[["(0009,1003)"]]$InlineBinary))
+# a directory with other files is not replaced, and nothing is left of a series that fails
+other <- file.path(dir, "other")
+dir.create(other)
+writeLines("notes", file.path(other, "notes.txt"))
+fails(writeMedio(image, other, format = "dicom", overwrite = TRUE), "unable to create .*holds other files")
+fails(writeMedio(image, file.path(dir, "missing", "series"), format = "dicom"), "unable to create")
+stopifnot(identical(list.files(other), "notes.txt"), identical(sort(list.files(dir)), c("copy", "other", "series")))
+unlink(dir, recursive = TRUE)
+
 # the image file of a NIfTI header/image pair is not replaced without overwrite = TRUE,
 # e.g. a Philips file of the same name
 dir <- tempfile()
@@ -335,8 +385,12 @@ fails(writeMedio(medioImage(values, attributes = list(PatientWeight = sum)), out
 fails(writeMedio(medioImage(values, attributes = list(ECAT7 = list(1, 2))), out), "invalid header attributes")
 fails(writeMedio(values, file.path(dir, "image.xyz")), "unknown file format")
 fails(writeMedio(values, file.path(dir, "image.xyz"), format = "micropet"), "cannot be written")
-# (DICOM series are only read)
-fails(writeMedio(values, file.path(dir, "image.xyz"), format = "dicom"), "cannot be written")
+# a DICOM series holds PET images only so far: other modalities are refused
+fails(writeMedio(medioImage(values, attributes = list(DICOM = list(Modality = "CT"))), file.path(dir, "series"),
+                 format = "dicom"),
+      "images of the modality CT cannot be written yet")
+# the name of a directory tells no format
+fails(writeMedio(values, file.path(dir, "series")), "unknown file format")
 fails(writeMedio(values, file.path(dir, "image.xyz"), format = "xyz"), "unknown format 'xyz'")
 fails(writeMedio(array(c(1L, NA), dim = c(2, 1, 1)), out), "NA")
 fails(writeMedio(values, out, like = file.path(dir, "missing.v")), "unable to open the source file")

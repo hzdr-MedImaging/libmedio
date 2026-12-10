@@ -60,3 +60,18 @@ add_test(NAME dicom_file
          COMMAND testDicomFile
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
+
+# writing DICOM series: the files of a new series and their elements, the directory of
+# a series, what is not written
+add_executable(testDicomWriter testDicomWriter.cpp)
+target_compile_definitions(testDicomWriter PRIVATE MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(testDicomWriter Qt5::Core
+                                      Qt5::Test
+                                      ZLIB::ZLIB
+                                      ${CMAKE_PROJECT_NAME}-static
+                                      ${RTDEBUG_STATIC_LIB}
+)
+add_test(NAME dicom_writer
+         COMMAND testDicomWriter
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)

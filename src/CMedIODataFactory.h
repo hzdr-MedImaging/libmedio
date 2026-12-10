@@ -55,12 +55,13 @@ class CMedIODataFactory
     static CMedIOData* create(const QString& fileName);
 
     //-------------------------------------------------------------------------------------
-    // New files of the writable formats (ECAT7, NIfTI, Philips, Interfile, HDF5)
+    // New files of the writable formats (ECAT7, NIfTI, Philips, Interfile, HDF5, DICOM series)
 
     //! @brief format of a new file, taken from the extension of its name (any letter case):
     //!        ".v" ECAT, ".nii", ".nii.gz", ".hdr" and ".hdr.gz" NIFTI, ".img" and ".syn" Philips,
     //!        ".hv" Interfile, ".h5", ".hdf5" and ".hdf" HDF5, ".mnc" HDF5 (a MINC 2 file)
-    //! @return Unknown for other names; identify() determines the format of an existing
+    //! @return Unknown for other names, also for the directory of a DICOM series, whose
+    //!         name tells no format; identify() determines the format of an existing
     //!         file from its content
     static CMedIOData::Format formatOfFileName(const QString& fileName);
 
@@ -71,14 +72,18 @@ class CMedIODataFactory
     //!        CNIFTIFile), Philips: an image file, a Syntegra file for names ending with
     //!        ".syn", Interfile: the header with this name and the data file <name>.v (as STIR,
     //!        see CInterfileFile), HDF5: an image of the layout of docs/hdf5.md (see CHDF5File;
-    //!        it can only be opened with HDF5 support); Unknown: the format of formatOfFileName()
+    //!        it can only be opened with HDF5 support), DICOM: a series of PET images in the
+    //!        directory of this name, one file per slice (see CDicomFile; images of other
+    //!        modalities are refused when their main header is written); Unknown: the format
+    //!        of formatOfFileName()
     //! @return the new object (not opened, to be deleted by the caller), NULL if the format
     //!         is unknown or cannot be written
     //!
     //! Check with CMedIOData::fileNames() that none of the files exists before the file is
     //! opened for writing, write the main header with CMedIOData::writeMainHeader() and the
     //! frames with CMedIOData::writeVolume(), and remove the files with
-    //! CMedIOData::removeFiles() if writing fails.
+    //! CMedIOData::removeFiles() if writing fails. The directory of a DICOM series has no
+    //! files before it is complete: check whether its name exists.
     static CMedIOData* createForWriting(const QString& fileName,
                                         CMedIOData::Format format = CMedIOData::Unknown);
 

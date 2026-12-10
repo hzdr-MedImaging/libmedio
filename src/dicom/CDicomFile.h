@@ -66,7 +66,24 @@ class CDicomFilePrivate;
 //! Image Position (Patient). Multi-frame images and compressed pixel data are not
 //! supported; openError() tells why a series cannot be opened.
 //!
-//! DICOM series cannot be written yet.
+//! A new series is written like the files of the other formats: open() it with
+//! QIODevice::WriteOnly, write the main header and then the frames with writeMatrix(),
+//! or use the format independent methods of CMedIOData (writeMainHeader(),
+//! writeVolume(), writeMatrix()). The file name is the directory of the new series,
+//! which gets one file per slice (IM000001.dcm, ...). Written are PET images (Positron
+//! Emission Tomography Image Storage, explicit VR little endian) with 16 bit integers
+//! and the scale factor of every slice; a main header of another modality is refused
+//! (images of MR and CT are to follow). The series gets a new Series Instance UID and
+//! new SOP Instance UIDs; Study Instance UID and Frame of Reference UID are those of
+//! the attributes, if they have them. See docs/dicom.md for the elements written.
+//!
+//! The files are written into a temporary directory next to the one of the series, which
+//! gets its name when the series is closed and its main header and all frames of the
+//! main header were written: until then, and if writing fails, there is no new
+//! directory, and an existing one is left as it is. An existing directory is replaced
+//! if it is empty or holds nothing but the images of one DICOM series; a series is not
+//! written into a directory with other files. finish() closes the series and tells
+//! whether it was written.
 class CDicomFile : public CMedIOData
 {
   public:
@@ -103,19 +120,28 @@ class CDicomFile : public CMedIOData
     //! @brief the series chosen, or the series opened
     QString seriesInstanceUID() const;
 
-    //! @brief read the series (QIODevice::ReadOnly)
-    //! @return false if the series cannot be read, openError() gives the reason
+    //! @brief read the series (QIODevice::ReadOnly) or start a new one (QIODevice::WriteOnly)
+    //! @return false if the series cannot be read or its directory cannot be written,
+    //!         openError() gives the reason
     bool open(QIODevice::OpenModeFlag mode);
+    //! @brief close the series; a new series is completed as by finish()
     void close();
+    //! @brief close the series. A new series gets its directory now, if its main header
+    //!        and all of its frames were written without an error.
+    //! @return false if a new series could not be written (there is no new directory
+    //!         then, openError() gives the reason); true for a series opened for reading
+    bool finish();
 
     CMedIOData::Format dataFormat() const;
 
-    //! @brief the reason why the last open() failed (empty if it did not)
+    //! @brief the reason why the last open(), write or finish() failed (empty if it did not)
     QString openError() const;
 
-    //! @brief number of volumes of the series: its frames 1..numFrames() (0 if it is not open)
+    //! @brief number of volumes of the series: its frames 1..numFrames() (0 if it is not
+    //!        open); of a new series the number of frames of its main header
     int numFrames() const;
-    //! @brief the files of the open series, frame by frame in the order of the slices
+    //! @brief the files of the open series, frame by frame in the order of the slices;
+    //!        the files of a new series after it was finished
     QStringList seriesFileNames() const;
 
     //! @brief the main header of the series (to be deleted by the caller)
@@ -127,9 +153,30 @@ class CDicomFile : public CMedIOData
     //!        the byte order of this machine, the columns running fastest
     bool readMatrix(QByteArray*& data, CDicomFrameHeader*& frameHeader, short frame = -1);
 
+    //! @brief the main header of a new series: its number of frames (numFrames(), at
+    //!        least 1) and its attributes. It has to be written before the frames.
+    //! @return false for a main header of another modality than PT, openError() gives
+    //!         the reason
+    bool writeMainHeader(const CDicomMainHeader& mainHeader);
+    //! @brief write the images of a frame of a new series
+    //! @param data columns x rows x slices stored values of frameHeader.dataType() in the
+    //!        byte order of this machine, the columns running fastest
+    //! @param frameHeader the matrix size (the same for all frames), the scaling, the
+    //!        affine, whose rows and columns have to be orthogonal, the frame timing and
+    //!        the attributes of the frame
+    //! @param frame the frame 1..n of the main header; -1: frameHeader.frame(), or 1.
+    //!        A frame written before is replaced.
+    //!
+    //! 16 bit integers without intercept are written as they are, with the scale factors
+    //! of their slices; other values are rounded to 16 bit integers with a scale factor
+    //! per slice (1/32767 of its largest absolute value).
+    bool writeMatrix(const QByteArray& data, const CDicomFrameHeader& frameHeader, short frame = -1);
+
     // the format independent methods of CMedIOData with the same names
     using CMedIOData::readMainHeader;
     using CMedIOData::readMatrix;
+    using CMedIOData::writeMainHeader;
+    using CMedIOData::writeMatrix;
 
   private:
     CDicomFile(const CDicomFile&);

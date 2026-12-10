@@ -24,11 +24,14 @@
 //! A frame of a series is read as CMedIOVolume in the voxel order of its images with
 //! the position of its voxels (CDicomFrameHeader::affine()), the scale factor of every
 //! slice and the intercept, and converted into the ECAT7 representation with
-//! frameFromVolume().
+//! frameFromVolume(). Frames are written with their stored values and scaling in the
+//! voxel order of the frame; CDicomFile makes the 16 bit integers of the images of them.
 
 #include "CMedIOMatrix.h"
 #include "CDicomFile.h"
 #include "CDicomFrameHeader.h"
+#include "CDicomMainHeader.h"
+#include "CMedIOHeaderMapping.h"
 
 #include <rtdebug.h>
 
@@ -52,6 +55,28 @@ bool volumeOfMatrix(const QByteArray& data, const CDicomFrameHeader& header, CMe
   v.setAffine(m);
   v.setFrameStart(header.frameStart());
   v.setFrameDuration(header.frameDuration());
+
+  return true;
+}
+
+// the frame as DICOM matrix: its stored values in the voxel order of the frame
+bool dicomMatrix(const CMedIOFrame& f, QByteArray& data, CDicomFrameHeader& header)
+{
+  const CMedIOVolume& v = f.volume;
+  if(v.isEmpty())
+    return false;
+
+  double m[3][4];
+  v.affine(m);
+  header.setDimensions(v.dimension(0), v.dimension(1), v.dimension(2));
+  header.setDataType(v.dataType());
+  for(int k=0; k < v.dimension(2); k++)
+    header.setScaleFactor(k, v.scaleFactor(k));
+  header.setIntercept(v.intercept());
+  header.setAffine(m);
+  header.setTiming(v.frameStart(), v.frameDuration());
+  MedIOHeaderMapping::transfer(f.frameAttributes, header);
+  data = v.data();
 
   return true;
 }
@@ -87,6 +112,47 @@ bool dicomFrameFromMatrix(const QByteArray& data, const CDicomFrameHeader& heade
 
   CMedIOVolume v;
   bool result = volumeOfMatrix(data, header, v) && frameFromVolume(v, f);
+
+  RETURN(result);
+  return result;
+}
+
+bool dicomMatrixFromFrame(const CMedIOFrame& f, QByteArray& data, CMedIOHeader*& header)
+{
+  ENTER();
+
+  CDicomFrameHeader* frameHeader = new CDicomFrameHeader();
+  bool result = dicomMatrix(f, data, *frameHeader);
+  if(result)
+    header = frameHeader;
+  else
+    delete frameHeader;
+
+  RETURN(result);
+  return result;
+}
+
+bool dicomMainHeaderFromFrame(const CMedIOFrame& f, CMedIOHeader*& header)
+{
+  ENTER();
+
+  // (the modality and the SOP class of the images are those CDicomFile writes)
+  CDicomMainHeader* mainHeader = new CDicomMainHeader();
+  mainHeader->setNumFrames(f.mainHeader.num_Frames() > 0 ? f.mainHeader.num_Frames() : 1);
+  mainHeader->setNumSlices(f.volume.dimension(2));
+  header = mainHeader;
+
+  RETURN(true);
+  return true;
+}
+
+bool writeDicomFrame(CDicomFile* file, short frame, const CMedIOFrame& f)
+{
+  ENTER();
+
+  QByteArray data;
+  CDicomFrameHeader header;
+  bool result = dicomMatrix(f, data, header) && file->writeMatrix(data, header, frame == -1 ? short(1) : frame);
 
   RETURN(result);
   return result;

@@ -1,0 +1,1411 @@
+/*
+ * libmedio - C++ I/O Library for loading/saving medical data formats
+ *            https://github.com/hzdr-MedImaging/libmedio
+ *
+ * Copyright (C) 2004-2026 hzdr.de and contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+
+// Tests of writing DICOM series (CDicomFile opened for writing): the files of a new
+// series and their elements (the description of the series, the UIDs, the times, the
+// matrix and the positions of the slices, the stored values and their scaling), which
+// are compared with values worked out here from the volumes and attributes written; the
+// directory of a series, which only exists when the series is complete; what is not
+// written (images of another modality than PT). The series are read again as well.
+// Written series are also read with pydicom by the tests of the Python bindings
+// (python/tests/test_dicom_write.py).
+
+#include <QtTest/QtTest>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QScopedPointer>
+#include <QSet>
+#include <QTemporaryDir>
+#include <QtEndian>
+
+#include <cmath>
+#include <limits>
+
+#include "CDicomDataSet.h"
+#include "CDicomFile.h"
+#include "CDicomFrameHeader.h"
+#include "CDicomInstance.h"
+#include "CDicomMainHeader.h"
+#include "CDicomSeries.h"
+#include "CMedIOData.h"
+#include "CMedIODataFactory.h"
+#include "CMedIOHeader.h"
+#include "CMedIOVolume.h"
+
+Q_DECLARE_METATYPE(CMedIOVolume)
+
+namespace {
+
+// tags of elements that have no name in CDicomSeries.h
+namespace Tag {
+  const quint32 MediaStorageSOPClassUID = 0x00020002;
+  const quint32 MediaStorageSOPInstanceUID = 0x00020003;
+  const quint32 TransferSyntaxUID = 0x00020010;
+  const quint32 ImplementationClassUID = 0x00020012;
+  const quint32 ImplementationVersionName = 0x00020013;
+  const quint32 SpecificCharacterSet = 0x00080005;
+  const quint32 ImageType = 0x00080008;
+  const quint32 AccessionNumber = 0x00080050;
+  const quint32 PatientName = 0x00100010;
+  const quint32 PatientID = 0x00100020;
+  const quint32 StudyInstanceUID = 0x0020000D;
+  const quint32 FrameOfReferenceUID = 0x00200052;
+  const quint32 SliceLocation = 0x00201041;
+  const quint32 CorrectedImage = 0x00280051;
+  const quint32 PixelRepresentation = 0x00280103;
+  const quint32 NumberOfTimeSlices = 0x00540101;
+  const quint32 RadionuclideCodeSequence = 0x00540300;
+  const quint32 SeriesType = 0x00541000;
+  const quint32 Units = 0x00541001;
+  const quint32 CountsSource = 0x00541002;
+  const quint32 DecayCorrection = 0x00541102;
+  const quint32 DecayFactor = 0x00541321;
+  const quint32 DeadTimeFactor = 0x00541324;
+}
+
+const char* const PETImageStorage = "1.2.840.10008.5.1.4.1.1.128";
+const char* const ExplicitVRLittleEndian = "1.2.840.10008.1.2.1";
+
+QString fixture(const QString& name)
+{
+  return QString(MEDIO_DICOM_FIXTURE_DIR) + "/" + name;
+}
+
+// the volume of the tests: 4 x 3 x 2 voxels at the LPS positions (mm)
+//   x = -3 + 2 i,  y = -2 + 2.5 j,  z = 30 - 3 k
+// with the values given by the function (the default: 0.25 + i + 10 j + 100 k + 1000 f,
+// which are no whole numbers)
+const int Nx = 4, Ny = 3, Nz = 2;
+const double TestAffine[3][4] = { { 2.0, 0.0, 0.0, -3.0 }, { 0.0, 2.5, 0.0, -2.0 }, { 0.0, 0.0, -3.0, 30.0 } };
+
+double testValue(int i, int j, int k, int f)
+{
+  return 0.25 + i + 10.0 * j + 100.0 * k + 1000.0 * f;
+}
+
+CMedIOVolume testVolume(int f, double start, double duration)
+{
+  QByteArray data(Nx * Ny * Nz * int(sizeof(float)), '\0');
+  float* values = reinterpret_cast<float*>(data.data());
+  for(int k = 0; k < Nz; k++)
+    for(int j = 0; j < Ny; j++)
+      for(int i = 0; i < Nx; i++)
+        values[i + Nx * (j + Ny * k)] = float(testValue(i, j, k, f));
+
+  CMedIOVolume v;
+  if(v.setData(Nx, Ny, Nz, CMedIOVolume::Float32, data))
+  {
+    v.setAffine(TestAffine);
+    v.setFrameStart(start);
+    v.setFrameDuration(duration);
+  }
+  return v;
+}
+
+// a volume of the same geometry with the values of an array of any type
+template <typename T>
+CMedIOVolume volumeOf(CMedIOVolume::DataType type, const QVector<T>& values)
+{
+  CMedIOVolume v;
+  const QByteArray data(reinterpret_cast<const char*>(values.constData()), values.size() * int(sizeof(T)));
+  if(values.size() == Nx * Ny * Nz && v.setData(Nx, Ny, Nz, type, data))
+    v.setAffine(TestAffine);
+  return v;
+}
+
+// an image of a series: its file meta information, its data set and its stored values
+struct Image
+{
+  CDicomDataSet meta;
+  CDicomDataSet d;
+  QVector<qint16> pixels;
+};
+
+bool readImage(const QString& fileName, Image& image, QString* error)
+{
+  CDicomInstance instance;
+  QByteArray data;
+  if(instance.read(fileName) == false || instance.readPixelData(data, 2) == false)
+  {
+    *error = fileName + ": " + instance.error();
+    return false;
+  }
+  image.meta = instance.metaInformation();
+  image.d = instance.dataSet();
+  image.pixels.resize(data.size() / 2);
+  for(int i = 0; i < image.pixels.size(); i++)
+    image.pixels[i] = qFromLittleEndian<qint16>(reinterpret_cast<const uchar*>(data.constData()) + 2 * i);
+  return true;
+}
+
+// the images of a series in the order of their file names
+bool readImages(const QString& directory, QList<Image>& images, QString* error)
+{
+  images.clear();
+  foreach(const QString& name, QDir(directory).entryList(QDir::Files, QDir::Name))
+  {
+    Image image;
+    if(readImage(QDir(directory).filePath(name), image, error) == false)
+      return false;
+    images << image;
+  }
+  return true;
+}
+
+// date (DA) and time (TM) of a data set as seconds since 1970 of their digits
+bool secondsOf(const QString& date, const QString& time, double& seconds)
+{
+  const QDate day = QDate::fromString(date, "yyyyMMdd");
+  const QTime clock = QTime::fromString(time.left(6), "HHmmss");
+  if(day.isValid() == false || clock.isValid() == false || date.size() != 8 || time.size() < 6)
+    return false;
+  seconds = double(QDateTime(day, clock, Qt::UTC).toSecsSinceEpoch());
+  if(time.size() > 6)
+    seconds += ("0" + time.mid(6)).toDouble();
+  return true;
+}
+
+// a UID as libmedio makes it: "2.25." and a decimal number, at most 64 characters
+bool isNewUID(const QString& uid)
+{
+  return QRegularExpression("^2\\.25\\.[1-9][0-9]{0,38}$").match(uid).hasMatch() && uid.size() <= 64;
+}
+
+// the entries of a directory
+QStringList entries(const QString& directory)
+{
+  return QDir(directory).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDir::Name);
+}
+
+// a new series of two frames of the test volume in the directory; false if it is refused
+bool writeTestSeries(const QString& directory, QString* error = NULL)
+{
+  QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(directory, CMedIOData::DICOM));
+  CDicomFile* file = dynamic_cast<CDicomFile*>(out.data());
+  if(file == NULL)
+    return false;
+  CMedIOHeader* header = NULL;
+  bool result = file->open(QIODevice::WriteOnly) &&
+                CMedIOData::mainHeaderFromVolume(testVolume(0, 10.0, 20.0), CMedIOData::DICOM, 2, header) && header != NULL &&
+                file->writeMainHeader(*header) &&
+                file->writeVolume(testVolume(0, 10.0, 20.0), 1) && file->writeVolume(testVolume(1, 30.0, 20.0), 2) &&
+                file->finish();
+  delete header;
+  if(error)
+    *error = file->openError();
+  file->close();
+  return result;
+}
+
+} // namespace
+
+class TestDicomWriter : public QObject
+{
+  Q_OBJECT
+
+  private slots:
+    void initTestCase();
+    void factory();
+    void series();
+    void storedValues_data();
+    void storedValues();
+    void valuesThatAreNoNumbers();
+    void attributes();
+    void seriesWithoutFrameTimes();
+    void rewrittenSeries();
+    void nativeInterface();
+    void modalities();
+    void directory();
+    void incompleteSeries();
+    void replacedDirectory();
+    void refusedVolumes();
+    void shearedVolume();
+
+  private:
+    QTemporaryDir m_tmp;
+};
+
+void TestDicomWriter::initTestCase()
+{
+  QVERIFY(m_tmp.isValid());
+}
+
+// a DICOM series is a format to write; it is not known by the name of its directory
+void TestDicomWriter::factory()
+{
+  CMedIOData::Format format = CMedIOData::Unknown;
+  QVERIFY(CMedIODataFactory::formatFromName("dicom", format));
+  QCOMPARE(format, CMedIOData::DICOM);
+  QCOMPARE(CMedIODataFactory::formatOfFileName(m_tmp.filePath("series")), CMedIOData::Unknown);
+  QCOMPARE(CMedIODataFactory::formatOfFileName(m_tmp.filePath("series.dcm")), CMedIOData::Unknown);
+
+  QScopedPointer<CMedIOData> file(CMedIODataFactory::createForWriting(m_tmp.filePath("factory"), CMedIOData::DICOM));
+  QVERIFY(file.isNull() == false);
+  QCOMPARE(file->dataFormat(), CMedIOData::DICOM);
+  QVERIFY(dynamic_cast<CDicomFile*>(file.data()) != NULL);
+  QCOMPARE(file->fileName(), m_tmp.filePath("factory"));
+  // (nothing is made before the series is opened)
+  QVERIFY(QFileInfo::exists(m_tmp.filePath("factory")) == false);
+
+  // the main header of a volume: of a PET series with its frames and slices
+  CMedIOHeader* header = NULL;
+  QVERIFY(CMedIOData::mainHeaderFromVolume(testVolume(0, 0.0, 1.0), CMedIOData::DICOM, 3, header) && header != NULL);
+  QScopedPointer<CMedIOHeader> mainHeader(header);
+  const CDicomMainHeader* dicom = dynamic_cast<const CDicomMainHeader*>(header);
+  QVERIFY(dicom != NULL);
+  QCOMPARE(dicom->numFrames(), 3);
+  QCOMPARE(dicom->numSlices(), Nz);
+  QCOMPARE(CMedIOData::requiredFrames(*header), 3);
+}
+
+// The files of a new series of two frames, written with the format independent
+// interface: every element that describes the images, and the series read again.
+void TestDicomWriter::series()
+{
+  const QString name = m_tmp.filePath("series");
+  const double starts[2] = { 10.0, 30.0 };
+  const QDateTime before = QDateTime::currentDateTimeUtc().addSecs(-2);
+  QStringList names;
+  QString uid;
+  {
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, CMedIOData::DICOM));
+    QVERIFY(out.isNull() == false);
+    CDicomFile* file = static_cast<CDicomFile*>(out.data());
+    CMedIOHeader* header = NULL;
+    QVERIFY(CMedIOData::mainHeaderFromVolume(testVolume(0, starts[0], 20.0), CMedIOData::DICOM, 2, header) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    QVERIFY2(out->open(QIODevice::WriteOnly), qPrintable(file->openError()));
+    QVERIFY(out->isOpen() && out->isWritable());
+    QCOMPARE(file->numFrames(), 0);
+    QVERIFY2(out->writeMainHeader(*mainHeader), qPrintable(file->openError()));
+    QCOMPARE(file->numFrames(), 2);
+    for(int f = 0; f < 2; f++)
+    {
+      QVERIFY2(out->writeVolume(testVolume(f, starts[f], 20.0), short(f + 1)), qPrintable(file->openError()));
+      QVERIFY(out->wasResampled() == false);
+    }
+    uid = file->seriesInstanceUID();
+    QVERIFY(isNewUID(uid));
+    out->close();
+    QCOMPARE(out->errorStatus(), CMedIOData::MERR_Ok);
+    QVERIFY(file->openError().isEmpty());
+    names = out->fileNames();
+    QCOMPARE(file->seriesFileNames(), names);
+    QCOMPARE(file->seriesInstanceUID(), uid);
+  }
+  const QDateTime after = QDateTime::currentDateTimeUtc().addSecs(2);
+
+  // the files: an image per slice, frame by frame, and nothing else
+  const QStringList expectedNames = QStringList() << "IM000001.dcm" << "IM000002.dcm" << "IM000003.dcm" << "IM000004.dcm";
+  QCOMPARE(entries(name), expectedNames);
+  QCOMPARE(names.size(), 4);
+  for(int n = 0; n < 4; n++)
+    QCOMPARE(QFileInfo(names[n]).absoluteFilePath(), QFileInfo(QDir(name).filePath(expectedNames[n])).absoluteFilePath());
+  QCOMPARE(entries(m_tmp.path()).filter("series"), QStringList() << "series");
+
+  QList<Image> images;
+  QString error;
+  QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), 4);
+
+  QSet<QString> instances;
+  double seriesTime = 0.0;
+  for(int n = 0; n < 4; n++)
+  {
+    const CDicomDataSet& d = images[n].d;
+    const CDicomDataSet& meta = images[n].meta;
+    const int f = n / Nz, k = n % Nz;
+
+    // the file: a PET image in explicit VR little endian
+    QVERIFY(CDicomInstance::isDicomFile(QDir(name).filePath(expectedNames[n])));
+    QCOMPARE(meta.text(Tag::MediaStorageSOPClassUID), QString(PETImageStorage));
+    QCOMPARE(meta.text(Tag::TransferSyntaxUID), QString(ExplicitVRLittleEndian));
+    QCOMPARE(meta.text(Tag::ImplementationClassUID), QString::fromLatin1(CDicomInstance::implementationClassUID()));
+    QVERIFY(meta.text(Tag::ImplementationVersionName).startsWith("LIBMEDIO_"));
+    QVERIFY(meta.text(Tag::ImplementationVersionName).size() <= 16);
+    QCOMPARE(d.text(DicomTag::SOPClassUID), QString(PETImageStorage));
+    QCOMPARE(d.text(DicomTag::Modality), QString("PT"));
+
+    // the UIDs: new ones, the one of the series and those of the study and the frame of
+    // reference in all images, the one of the image in this image only
+    QVERIFY(isNewUID(d.text(DicomTag::SOPInstanceUID)));
+    QCOMPARE(meta.text(Tag::MediaStorageSOPInstanceUID), d.text(DicomTag::SOPInstanceUID));
+    QVERIFY(instances.contains(d.text(DicomTag::SOPInstanceUID)) == false);
+    instances.insert(d.text(DicomTag::SOPInstanceUID));
+    QCOMPARE(d.text(DicomTag::SeriesInstanceUID), uid);
+    QVERIFY(isNewUID(d.text(Tag::StudyInstanceUID)) && isNewUID(d.text(Tag::FrameOfReferenceUID)));
+    QCOMPARE(d.text(Tag::StudyInstanceUID), images[0].d.text(Tag::StudyInstanceUID));
+    QCOMPARE(d.text(Tag::FrameOfReferenceUID), images[0].d.text(Tag::FrameOfReferenceUID));
+    QVERIFY(d.text(Tag::StudyInstanceUID) != uid && d.text(Tag::FrameOfReferenceUID) != uid);
+
+    // the series: dynamic PET images without units and corrections
+    QCOMPARE(d.texts(Tag::ImageType), QStringList() << "DERIVED" << "PRIMARY");
+    QCOMPARE(d.texts(Tag::SeriesType), QStringList() << "DYNAMIC" << "IMAGE");
+    QCOMPARE(d.text(Tag::Units), QString("NONE"));
+    QCOMPARE(d.text(Tag::CountsSource), QString("EMISSION"));
+    QCOMPARE(d.text(Tag::DecayCorrection), QString("NONE"));
+    QVERIFY(d.contains(Tag::DecayFactor) == false);
+    QCOMPARE(int(d.number(DicomTag::NumberOfSlices)), Nz);
+    QCOMPARE(int(d.number(Tag::NumberOfTimeSlices)), 2);
+    QCOMPARE(int(d.number(DicomTag::ImageIndex)), n + 1);
+    QCOMPARE(int(d.number(DicomTag::InstanceNumber)), n + 1);
+    // (the elements a PET image has without value)
+    QVERIFY(d.contains(Tag::PatientName) && d.text(Tag::PatientName).isEmpty());
+    QVERIFY(d.contains(Tag::PatientID) && d.contains(Tag::AccessionNumber) && d.contains(Tag::CorrectedImage));
+    QVERIFY(d.contains(DicomTag::RadiopharmaceuticalInformationSequence) && d.contains(DicomTag::StudyDate));
+    QVERIFY(d.contains(Tag::SpecificCharacterSet) == false);
+
+    // the matrix: rows along x, columns along y, the slice at z = 30 - 3 k
+    QCOMPARE(int(d.number(DicomTag::Rows)), Ny);
+    QCOMPARE(int(d.number(DicomTag::Columns)), Nx);
+    QCOMPARE(d.text(DicomTag::PixelSpacing), QString("2.5\\2"));
+    QCOMPARE(d.text(DicomTag::ImageOrientationPatient), QString("1\\0\\0\\0\\1\\0"));
+    QCOMPARE(d.text(DicomTag::ImagePositionPatient), QString("-3\\-2\\%1").arg(30 - 3 * k));
+    QCOMPARE(d.number(Tag::SliceLocation), 30.0 - 3.0 * k);
+    QCOMPARE(d.number(DicomTag::SliceThickness), 3.0);
+
+    // the frame times (ms): the duration and the middle of the frame, and the start of
+    // the frame after the time of the series, which is the time the series was written at
+    QCOMPARE(d.text(DicomTag::ActualFrameDuration), QString("20000"));
+    QCOMPARE(d.number(DicomTag::FrameReferenceTime), (starts[f] + 10.0) * 1000.0);
+    QCOMPARE(d.text(DicomTag::TimezoneOffsetFromUTC), QString("+0000"));
+    double acquisition = 0.0;
+    QVERIFY(secondsOf(d.text(DicomTag::SeriesDate), d.text(DicomTag::SeriesTime), seriesTime));
+    QVERIFY(secondsOf(d.text(DicomTag::AcquisitionDate), d.text(DicomTag::AcquisitionTime), acquisition));
+    QCOMPARE(acquisition - seriesTime, starts[f]);
+    QVERIFY(seriesTime >= double(before.toSecsSinceEpoch()) && seriesTime <= double(after.toSecsSinceEpoch()));
+    QVERIFY(d.contains(DicomTag::AcquisitionDateTime) == false);
+
+    // the stored values: signed 16 bit integers, the largest value of the slice as 32767
+    QCOMPARE(int(d.number(DicomTag::SamplesPerPixel)), 1);
+    QCOMPARE(d.text(DicomTag::PhotometricInterpretation), QString("MONOCHROME2"));
+    QCOMPARE(int(d.number(DicomTag::BitsAllocated)), 16);
+    QCOMPARE(int(d.number(DicomTag::BitsStored)), 16);
+    QCOMPARE(int(d.number(DicomTag::HighBit)), 15);
+    QCOMPARE(int(d.number(Tag::PixelRepresentation)), 1);
+    QCOMPARE(d.text(DicomTag::RescaleIntercept), QString("0"));
+    const double largest = testValue(Nx - 1, Ny - 1, k, f);
+    const double slope = d.number(DicomTag::RescaleSlope);
+    QVERIFY2(std::fabs(slope - largest / 32767.0) <= 1e-10 * slope, qPrintable(d.text(DicomTag::RescaleSlope)));
+    QVERIFY(d.text(DicomTag::RescaleSlope).size() <= 16);
+    QCOMPARE(images[n].pixels.size(), Nx * Ny);
+    for(int j = 0; j < Ny; j++)
+      for(int i = 0; i < Nx; i++)
+      {
+        // (row j, column i of the image)
+        const int stored = images[n].pixels[i + Nx * j];
+        QCOMPARE(stored, int(std::floor(testValue(i, j, k, f) / slope + 0.5)));
+        QVERIFY(std::fabs(stored * slope - testValue(i, j, k, f)) <= 0.5 * slope * (1.0 + 1e-9));
+      }
+    QCOMPARE(int(images[n].pixels[Nx * Ny - 1]), 32767);
+  }
+
+  // read again: the frames at their positions, with their times and values
+  QCOMPARE(CMedIODataFactory::identify(name), CMedIOData::DICOM);
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(name));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  QCOMPARE(in->frameNumbers().size(), 2);
+  for(int f = 0; f < 2; f++)
+  {
+    const CMedIOVolume expected = testVolume(f, starts[f], 20.0);
+    CMedIOVolume v;
+    QVERIFY(in->readVolume(v, short(f + 1)));
+    QCOMPARE(v.dataType(), CMedIOVolume::Int16);
+    QVERIFY(v.reorient(expected.orientation()));
+    QVERIFY(v.hasSameGeometry(expected));
+    for(qint64 i = 0; i < v.voxelCount(); i++)
+      QVERIFY(std::fabs(v.value(i) - expected.value(i)) <= 0.5 / 32767.0 * testValue(Nx - 1, Ny - 1, Nz - 1, f) * (1.0 + 1e-9));
+    QCOMPARE(v.frameStart(), starts[f]);
+    QCOMPARE(v.frameDuration(), 20.0);
+  }
+  QJsonObject attributes;
+  QVERIFY(in->readAttributes(attributes));
+  QCOMPARE(attributes.value("SeriesInstanceUID").toString(), uid);
+  QCOMPARE(attributes.value("DICOM").toObject().value("Modality").toString(), QString("PT"));
+}
+
+// The stored values of the images: 16 bit integers are written as they are, with the
+// scale factors of their slices, and whole numbers that fit as well; everything else is
+// rounded to the 16 bits of an image, slice by slice.
+void TestDicomWriter::storedValues_data()
+{
+  QTest::addColumn<CMedIOVolume>("volume");
+  // the stored values of the images are those of the volume (otherwise its physical
+  // values are stored, rounded where they are no whole numbers within 16 bit)
+  QTest::addColumn<bool>("exact");
+
+  const int count = Nx * Ny * Nz;
+  {
+    QVector<qint16> values(count);
+    for(int i = 0; i < count; i++)
+      values[i] = qint16(i % 2 ? -1000 * i : 1300 * i);
+    values[0] = -32768;
+    values[count - 1] = 32767;
+    CMedIOVolume v = volumeOf(CMedIOVolume::Int16, values);
+    QTest::newRow("int16") << v << true;
+    v.setScaleFactor(0, 0.125);
+    v.setScaleFactor(1, 3.5e-7);
+    QTest::newRow("int16 with a scale factor per slice") << v << true;
+    v.setIntercept(-1024.0);
+    QTest::newRow("int16 with an intercept") << v << false;
+    v.setIntercept(0.0);
+    v.setScaleFactor(1, -2.0);
+    QTest::newRow("int16 with a negative scale factor") << v << false;
+  }
+  {
+    QVector<quint8> values(count);
+    for(int i = 0; i < count; i++)
+      values[i] = quint8(10 * i + 3);
+    QTest::newRow("uint8") << volumeOf(CMedIOVolume::UInt8, values) << true;
+  }
+  {
+    QVector<quint16> values(count);
+    for(int i = 0; i < count; i++)
+      values[i] = quint16(1400 * i);
+    CMedIOVolume v = volumeOf(CMedIOVolume::UInt16, values);
+    v.setScaleFactor(0, 2.5);
+    v.setScaleFactor(1, 2.5);
+    QTest::newRow("uint16 within 16 bit signed") << v << true;
+    for(int i = 0; i < count; i++)
+      values[i] = quint16(2800 * i + 1);
+    QTest::newRow("uint16 beyond 16 bit signed") << volumeOf(CMedIOVolume::UInt16, values) << false;
+  }
+  {
+    QVector<qint32> values(count);
+    for(int i = 0; i < count; i++)
+      values[i] = -30000 + 2600 * i;
+    QTest::newRow("int32 within 16 bit") << volumeOf(CMedIOVolume::Int32, values) << true;
+    values[5] = 100000;
+    QTest::newRow("int32 beyond 16 bit") << volumeOf(CMedIOVolume::Int32, values) << false;
+  }
+  {
+    QVector<float> values(count);
+    for(int i = 0; i < count; i++)
+      values[i] = float(i - 5);
+    QTest::newRow("float32 whole numbers") << volumeOf(CMedIOVolume::Float32, values) << true;
+    for(int i = 0; i < count; i++)
+      values[i] = float(1e-7 * (i - 5) * (i + 1));
+    QTest::newRow("float32 small values") << volumeOf(CMedIOVolume::Float32, values) << false;
+    for(int i = 0; i < count; i++)
+      values[i] = float(4.5e9 * (i + 0.5));
+    QTest::newRow("float32 large values") << volumeOf(CMedIOVolume::Float32, values) << false;
+    for(int i = 0; i < count; i++)
+      values[i] = (i < Nx * Ny) ? 0.0f : float(-2.5 * i);
+    QTest::newRow("float32 zeros and negative values") << volumeOf(CMedIOVolume::Float32, values) << false;
+  }
+  {
+    QVector<double> values(count);
+    for(int i = 0; i < count; i++)
+      values[i] = 1234.56789 * std::sin(i + 1.0);
+    QTest::newRow("float64") << volumeOf(CMedIOVolume::Float64, values) << false;
+  }
+}
+
+void TestDicomWriter::storedValues()
+{
+  QFETCH(CMedIOVolume, volume);
+  QFETCH(bool, exact);
+  QVERIFY(volume.isEmpty() == false);
+
+  const QString name = m_tmp.filePath(QString("values-%1").arg(QTest::currentDataTag()).replace(' ', '_'));
+  {
+    CMedIOHeader* header = NULL;
+    QVERIFY(CMedIOData::mainHeaderFromVolume(volume, CMedIOData::DICOM, 1, header) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    CDicomFile file(name);
+    QVERIFY2(file.open(QIODevice::WriteOnly) && file.writeMainHeader(*mainHeader) && file.writeVolume(volume, 1) && file.finish(),
+             qPrintable(file.openError()));
+  }
+
+  QList<Image> images;
+  QString error;
+  QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), Nz);
+  for(int k = 0; k < Nz; k++)
+  {
+    const CDicomDataSet& d = images[k].d;
+    QCOMPARE(d.texts(Tag::SeriesType), QStringList() << "STATIC" << "IMAGE");
+    QVERIFY(d.contains(Tag::NumberOfTimeSlices) == false);
+    QCOMPARE(d.text(DicomTag::RescaleIntercept), QString("0"));
+    const double slope = d.number(DicomTag::RescaleSlope);
+    QVERIFY(slope > 0.0);
+
+    double largest = 0.0;
+    for(int i = 0; i < Nx * Ny; i++)
+      largest = qMax(largest, std::fabs(volume.value(i + qint64(Nx) * Ny * k)));
+    if(exact)
+    {
+      // the stored values and the scale factor of the slice (1 for whole numbers)
+      const bool integers = (volume.dataType() != CMedIOVolume::Float32);
+      QVERIFY(std::fabs(slope - (integers ? volume.scaleFactor(k) : 1.0)) <= 1e-10 * slope);
+      for(int i = 0; i < Nx * Ny; i++)
+      {
+        const qint64 voxel = i + qint64(Nx) * Ny * k;
+        QCOMPARE(double(images[k].pixels[i]), integers ? volume.storedValue(voxel) : volume.value(voxel));
+      }
+    }
+    else
+    {
+      // rounded to the steps of the largest value of the slice; whole numbers within
+      // 16 bit are stored as they are (also a slice of zeros)
+      bool whole = (largest <= 32767.0);
+      for(int i = 0; i < Nx * Ny; i++)
+      {
+        const double value = volume.value(i + qint64(Nx) * Ny * k);
+        whole = whole && (value == std::floor(value));
+      }
+      QVERIFY2(std::fabs(slope - (whole ? 1.0 : largest / 32767.0)) <= 1e-10 * slope, qPrintable(d.text(DicomTag::RescaleSlope)));
+      for(int i = 0; i < Nx * Ny; i++)
+      {
+        const double value = volume.value(i + qint64(Nx) * Ny * k);
+        QCOMPARE(double(images[k].pixels[i]), std::floor(value / slope + 0.5));
+      }
+    }
+  }
+
+  // read again: the values of the volume, exactly or within half a step of the 16 bits
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(name));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  CMedIOVolume v;
+  QVERIFY(in->readVolume(v, 1) && v.reorient(volume.orientation()));
+  QVERIFY(v.hasSameGeometry(volume));
+  for(int k = 0; k < Nz; k++)
+  {
+    double largest = 0.0;
+    for(int i = 0; i < Nx * Ny; i++)
+      largest = qMax(largest, std::fabs(volume.value(i + qint64(Nx) * Ny * k)));
+    for(int i = 0; i < Nx * Ny; i++)
+    {
+      const qint64 voxel = i + qint64(Nx) * Ny * k;
+      const double tolerance = exact ? 1e-9 * largest : 0.5 / 32767.0 * largest * (1.0 + 1e-6);
+      QVERIFY2(std::fabs(v.value(voxel) - volume.value(voxel)) <= tolerance,
+               qPrintable(QString("voxel %1: %2 instead of %3").arg(voxel).arg(v.value(voxel)).arg(volume.value(voxel))));
+    }
+  }
+}
+
+// values that are no numbers are written as 0, infinite ones as the largest and the
+// smallest value of an image
+void TestDicomWriter::valuesThatAreNoNumbers()
+{
+  QVector<float> values(Nx * Ny * Nz);
+  for(int i = 0; i < values.size(); i++)
+    values[i] = float(0.5 * (i + 1));
+  values[1] = std::numeric_limits<float>::quiet_NaN();
+  values[2] = std::numeric_limits<float>::infinity();
+  values[3] = -std::numeric_limits<float>::infinity();
+  const CMedIOVolume volume = volumeOf(CMedIOVolume::Float32, values);
+  QVERIFY(volume.isEmpty() == false);
+
+  const QString name = m_tmp.filePath("no-numbers");
+  {
+    CMedIOHeader* header = NULL;
+    QVERIFY(CMedIOData::mainHeaderFromVolume(volume, CMedIOData::DICOM, 1, header) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    CDicomFile file(name);
+    QVERIFY2(file.open(QIODevice::WriteOnly) && file.writeMainHeader(*mainHeader) && file.writeVolume(volume, 1) && file.finish(),
+             qPrintable(file.openError()));
+  }
+
+  QList<Image> images;
+  QString error;
+  QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), Nz);
+  // the largest number of the first slice is 0.5 x 12
+  const double slope = images[0].d.number(DicomTag::RescaleSlope);
+  QVERIFY(std::fabs(slope - 6.0 / 32767.0) <= 1e-10 * slope);
+  QCOMPARE(int(images[0].pixels[0]), int(std::floor(0.5 / slope + 0.5)));
+  QCOMPARE(int(images[0].pixels[1]), 0);
+  QCOMPARE(int(images[0].pixels[2]), 32767);
+  QCOMPARE(int(images[0].pixels[3]), -32768);
+  QCOMPARE(int(images[0].pixels[Nx * Ny - 1]), 32767);
+}
+
+// The attributes of the image in the elements of the series: the description of the
+// patient and the tracer, the UIDs of the study and the frame of reference, the times in
+// the time zone of the image, the frame attributes; text beyond ASCII is UTF-8.
+void TestDicomWriter::attributes()
+{
+  const double halfLife = 6586.2;
+  const double lambda = std::log(2.0) / halfLife;
+  const double starts[2] = { 0.0, 90.0 };
+  const double durations[2] = { 90.0, 600.0 };
+  // the time the activity has its mean of the frame at, after the start of the frame:
+  // exp(-lambda t) = (1 - exp(-lambda T)) / (lambda T)
+  double mean[2];
+  double decay[2];
+  for(int f = 0; f < 2; f++)
+  {
+    const double x = lambda * durations[f];
+    mean[f] = std::log(x / (1.0 - std::exp(-x))) / lambda;
+    decay[f] = std::exp(lambda * starts[f]) * x / (1.0 - std::exp(-x));
+  }
+  QVERIFY(mean[1] > 290.0 && mean[1] < 300.0);   // before the middle of the frame
+
+  QJsonObject section;
+  section["Modality"] = "PT";
+  section["StationName"] = "PET 1";
+  section["SOPInstanceUID"] = "1.2.3.9";           // of an image: not taken
+  section["Rows"] = 99;                            // described by the volume: not taken
+  section["RescaleSlope"] = 99.0;
+  section["(0009,0010)"] = QJsonObject{{"vr", "LO"}, {"Value", "LIBMEDIO TEST"}};
+  section["(0009,1001)"] = QJsonObject{{"vr", "LO"}, {"Value", "private text"}};
+  QJsonObject main;
+  main["PatientName"] = QString::fromUtf8("M\xC3\xBCller^J\xC3\xB6rg");
+  main["PatientID"] = "ID 17";
+  main["PatientWeight"] = 72.5;
+  main["StudyInstanceUID"] = "1.2.826.0.1.3680043.8.498.1";
+  main["FrameOfReferenceUID"] = "1.2.826.0.1.3680043.8.498.2";
+  main["SeriesInstanceUID"] = "1.2.826.0.1.3680043.8.498.3";   // a new series gets a new one
+  main["AcquisitionDateTime"] = "2024-03-05T23:59:30.5+02:00";
+  main["Radiopharmaceutical"] = "FDG";
+  main["RadiopharmaceuticalStartDateTime"] = "2024-03-05T22:10:00+01:00";
+  main["RadionuclideTotalDose"] = 250e6;
+  main["RadionuclideHalfLife"] = halfLife;
+  main["Units"] = "BQML";
+  main["DecayCorrection"] = "START";
+  main["CorrectedImage"] = QJsonArray() << "DECY" << "ATTN";
+  main["SeriesType"] = QJsonArray() << "WHOLE BODY" << "IMAGE";   // two frames: a dynamic series
+  main["DICOM"] = section;
+
+  QJsonObject frames[2];
+  // (a Frame Reference Time that is the time of the frame within half a millisecond is
+  // kept, another one is not; a Decay Factor is kept, a missing one worked out)
+  frames[0]["FrameReferenceTime"] = std::floor(mean[0] * 1000.0 + 0.5);
+  frames[0]["DecayFactor"] = 1.25;
+  frames[0]["DeadTimeFactor"] = 1.5;
+  frames[0]["DICOM"] = QJsonObject{{"AcquisitionNumber", 7}, {"ImageIndex", 99}};
+  frames[1]["FrameReferenceTime"] = 1234.0;
+  frames[1]["ActualFrameDuration"] = 99;   // described by the volume: not taken
+
+  const QString name = m_tmp.filePath("attributes");
+  QString uid;
+  {
+    CDicomMainHeader mainHeader;
+    mainHeader.setNumFrames(2);
+    QVERIFY(mainHeader.updateAttributes(main));
+    CDicomFile file(name);
+    QVERIFY2(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader), qPrintable(file.openError()));
+    for(int f = 0; f < 2; f++)
+    {
+      CMedIOVolume v = testVolume(f, starts[f], durations[f]);
+      v.setAttributes(frames[f]);
+      QVERIFY2(file.writeVolume(v, short(f + 1)), qPrintable(file.openError()));
+    }
+    uid = file.seriesInstanceUID();
+    QVERIFY2(file.finish(), qPrintable(file.openError()));
+  }
+
+  QList<Image> images;
+  QString error;
+  QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), 4);
+  for(int n = 0; n < 4; n++)
+  {
+    const CDicomDataSet& d = images[n].d;
+    const int f = n / Nz;
+
+    // text in UTF-8
+    QCOMPARE(d.text(Tag::SpecificCharacterSet), QString("ISO_IR 192"));
+    QVERIFY(d.find(Tag::PatientName) != NULL);
+    QCOMPARE(d.find(Tag::PatientName)->value.trimmed(), QByteArray("M\xC3\xBCller^J\xC3\xB6rg"));
+    QCOMPARE(d.text(Tag::PatientName), QString::fromUtf8("M\xC3\xBCller^J\xC3\xB6rg"));
+    QCOMPARE(d.text(Tag::PatientID), QString("ID 17"));
+    QCOMPARE(d.number(0x00101030), 72.5);                 // Patient's Weight
+
+    // the UIDs of the study and the frame of reference, a new one of the series
+    QCOMPARE(d.text(Tag::StudyInstanceUID), QString("1.2.826.0.1.3680043.8.498.1"));
+    QCOMPARE(d.text(Tag::FrameOfReferenceUID), QString("1.2.826.0.1.3680043.8.498.2"));
+    QCOMPARE(d.text(DicomTag::SeriesInstanceUID), uid);
+    QVERIFY(isNewUID(uid));
+    QVERIFY(isNewUID(d.text(DicomTag::SOPInstanceUID)));
+
+    // the elements of the section, without those of the images
+    QCOMPARE(d.text(0x00081010), QString("PET 1"));        // Station Name
+    QCOMPARE(d.text(0x00090010), QString("LIBMEDIO TEST"));
+    QCOMPARE(d.text(0x00091001), QString("private text"));
+    QCOMPARE(int(d.number(DicomTag::Rows)), Ny);
+    QVERIFY(d.number(DicomTag::RescaleSlope) < 1.0);
+    QCOMPARE(int(d.number(DicomTag::ImageIndex)), n + 1);
+    QCOMPARE(d.contains(DicomTag::AcquisitionNumber), f == 0);
+    if(f == 0)
+      QCOMPARE(int(d.number(DicomTag::AcquisitionNumber)), 7);
+
+    // the series
+    QCOMPARE(d.texts(Tag::SeriesType), QStringList() << "DYNAMIC" << "IMAGE");
+    QCOMPARE(d.text(Tag::Units), QString("BQML"));
+    QCOMPARE(d.text(Tag::DecayCorrection), QString("START"));
+    QCOMPARE(d.texts(Tag::CorrectedImage), QStringList() << "DECY" << "ATTN");
+
+    // the times, in the time zone of the start of the acquisition (+02:00): the series
+    // starts with the acquisition, the second frame 90 s later on the next day, and the
+    // tracer was given at 23:10 of that zone
+    QCOMPARE(d.text(DicomTag::TimezoneOffsetFromUTC), QString("+0200"));
+    QCOMPARE(d.text(DicomTag::SeriesDate), QString("20240305"));
+    QCOMPARE(d.text(DicomTag::SeriesTime), QString("235930.5"));
+    QCOMPARE(d.text(DicomTag::StudyDate), QString("20240305"));
+    QCOMPARE(d.text(DicomTag::StudyTime), QString("235930.5"));
+    QCOMPARE(d.text(DicomTag::AcquisitionDate), QString(f == 0 ? "20240305" : "20240306"));
+    QCOMPARE(d.text(DicomTag::AcquisitionTime), QString(f == 0 ? "235930.5" : "000100.5"));
+    const CDicomDataSet::Element* sequence = d.find(DicomTag::RadiopharmaceuticalInformationSequence);
+    QVERIFY(sequence != NULL && sequence->items.size() == 1);
+    const CDicomDataSet& item = sequence->items.first();
+    QCOMPARE(item.text(DicomTag::RadiopharmaceuticalStartTime), QString("231000"));
+    QCOMPARE(item.number(DicomTag::RadionuclideHalfLife), halfLife);
+    QCOMPARE(item.text(0x00180031), QString("FDG"));        // Radiopharmaceutical
+    QCOMPARE(item.number(0x00181074), 250e6);               // Radionuclide Total Dose
+    QVERIFY(item.contains(Tag::RadionuclideCodeSequence));
+
+    // the frame: its duration, the time of its mean activity and the decay factor
+    QCOMPARE(d.text(DicomTag::ActualFrameDuration), QString::number(int(durations[f] * 1000.0)));
+    const double reference = d.number(DicomTag::FrameReferenceTime);
+    if(f == 0)
+      QCOMPARE(reference, std::floor(mean[0] * 1000.0 + 0.5));
+    else
+      QVERIFY2(std::fabs(reference - (starts[1] + mean[1]) * 1000.0) < 1e-6, qPrintable(d.text(DicomTag::FrameReferenceTime)));
+    QVERIFY2(std::fabs(d.number(Tag::DecayFactor) - (f == 0 ? 1.25 : decay[1])) < 1e-9, qPrintable(d.text(Tag::DecayFactor)));
+    QCOMPARE(d.contains(Tag::DeadTimeFactor), f == 0);
+    if(f == 0)
+      QCOMPARE(d.number(Tag::DeadTimeFactor), 1.5);
+  }
+
+  // read again: the attributes, and the frame times from the times of the images
+  CDicomFile in(name);
+  QVERIFY2(in.open(QIODevice::ReadOnly), qPrintable(in.openError()));
+  QJsonObject read;
+  QVERIFY(in.readAttributes(read));
+  const char* const kept[] = { "PatientName", "PatientID", "PatientWeight", "StudyInstanceUID", "FrameOfReferenceUID",
+                               "Radiopharmaceutical", "RadionuclideTotalDose", "RadionuclideHalfLife", "Units",
+                               "DecayCorrection", "CorrectedImage" };
+  for(unsigned k = 0; k < sizeof(kept) / sizeof(kept[0]); k++)
+    QVERIFY2(read.value(kept[k]) == main.value(kept[k]), kept[k]);
+  QCOMPARE(read.value("SeriesInstanceUID").toString(), uid);
+  QCOMPARE(read.value("SeriesType").toArray(), QJsonArray() << "DYNAMIC" << "IMAGE");
+  QCOMPARE(QDateTime::fromString(read.value("AcquisitionDateTime").toString(), Qt::ISODateWithMs),
+           QDateTime::fromString("2024-03-05T23:59:30.5+02:00", Qt::ISODateWithMs));
+  QCOMPARE(QDateTime::fromString(read.value("RadiopharmaceuticalStartDateTime").toString(), Qt::ISODateWithMs),
+           QDateTime::fromString("2024-03-05T22:10:00+01:00", Qt::ISODateWithMs));
+  const QJsonObject readSection = read.value("DICOM").toObject();
+  QCOMPARE(readSection.value("StationName").toString(), QString("PET 1"));
+  QCOMPARE(readSection.value("(0009,1001)").toObject().value("Value").toString(), QString("private text"));
+  QCOMPARE(read.value("Frames").toArray().size(), 2);
+  for(int f = 0; f < 2; f++)
+  {
+    CMedIOVolume v;
+    QVERIFY(in.readVolume(v, short(f + 1)));
+    QVERIFY(std::fabs(v.frameStart() - starts[f]) < 1e-6);
+    QVERIFY(std::fabs(v.frameDuration() - durations[f]) < 1e-9);
+    const QJsonObject frame = read.value("Frames").toArray().at(f).toObject();
+    QVERIFY(std::fabs(frame.value("DecayFactor").toDouble() - (f == 0 ? 1.25 : decay[1])) < 1e-9);
+  }
+}
+
+// a static image without frame times and without any attribute: a static series whose
+// frame has no duration
+void TestDicomWriter::seriesWithoutFrameTimes()
+{
+  const QString name = m_tmp.filePath("static");
+  const CMedIOVolume volume = testVolume(0, 0.0, 0.0);
+  {
+    CDicomMainHeader mainHeader;   // one frame
+    CDicomFile file(name);
+    QVERIFY2(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader) && file.writeVolume(volume, 1), qPrintable(file.openError()));
+    file.close();
+    QVERIFY(file.openError().isEmpty());
+    QCOMPARE(file.seriesFileNames().size(), Nz);
+  }
+
+  QList<Image> images;
+  QString error;
+  QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), Nz);
+  foreach(const Image& image, images)
+  {
+    QCOMPARE(image.d.texts(Tag::SeriesType), QStringList() << "STATIC" << "IMAGE");
+    QCOMPARE(image.d.text(DicomTag::ActualFrameDuration), QString("0"));
+    QCOMPARE(image.d.number(DicomTag::FrameReferenceTime), 0.0);
+    QCOMPARE(image.d.text(DicomTag::AcquisitionDate), image.d.text(DicomTag::SeriesDate));
+    QCOMPARE(image.d.text(DicomTag::AcquisitionTime), image.d.text(DicomTag::SeriesTime));
+    // (the time the series was written at is no date of the study)
+    QVERIFY(image.d.contains(DicomTag::StudyDate) && image.d.text(DicomTag::StudyDate).isEmpty());
+  }
+
+  CDicomFile in(name);
+  QVERIFY2(in.open(QIODevice::ReadOnly), qPrintable(in.openError()));
+  QCOMPARE(in.numFrames(), 1);
+  CMedIOVolume v;
+  QVERIFY(in.readVolume(v, 1));
+  QCOMPARE(v.frameStart(), 0.0);
+  QCOMPARE(v.frameDuration(), 0.0);
+}
+
+// A series of PET images read and written as a new series, with the format independent
+// interface: the images of the source with all of its elements, also the private ones,
+// in files of their own with new UIDs of the series and the images.
+void TestDicomWriter::rewrittenSeries()
+{
+  const QString source = fixture("series/pet-oblique");
+  const QString name = m_tmp.filePath("rewritten");
+
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(source));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  {
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, CMedIOData::DICOM));
+    QVERIFY(out.isNull() == false);
+    CMedIOHeader* header = NULL;
+    QVERIFY(in->readMainHeader(header, CMedIOData::DICOM) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
+    foreach(short frame, in->frameNumbers())
+    {
+      CMedIOVolume v;
+      QVERIFY(in->readVolume(v, frame) && out->writeVolume(v, frame));
+      QVERIFY(out->wasResampled() == false);
+    }
+    out->close();
+    QCOMPARE(out->errorStatus(), CMedIOData::MERR_Ok);
+  }
+
+  QScopedPointer<CMedIOData> written(CMedIODataFactory::create(name));
+  QVERIFY(written.isNull() == false && written->open(QIODevice::ReadOnly));
+  QCOMPARE(written->frameNumbers(), in->frameNumbers());
+  QCOMPARE(written->fileNames().size(), in->fileNames().size());
+
+  // the volumes: the stored values, their scaling, the oblique positions and the times
+  foreach(short frame, in->frameNumbers())
+  {
+    CMedIOVolume v, w;
+    QVERIFY(in->readVolume(v, frame) && written->readVolume(w, frame));
+    QVERIFY(v.hasObliqueAxes() && w.hasObliqueAxes());
+    QVERIFY(w.hasSameGeometry(v));
+    QCOMPARE(w.dataType(), v.dataType());
+    QCOMPARE(w.voxelCount(), v.voxelCount());
+    for(qint64 i = 0; i < v.voxelCount(); i++)
+    {
+      QCOMPARE(w.storedValue(i), v.storedValue(i));
+      QCOMPARE(w.value(i), v.value(i));
+    }
+    QCOMPARE(w.frameStart(), v.frameStart());
+    QCOMPARE(w.frameDuration(), v.frameDuration());
+  }
+
+  // the attributes and the other elements: those of the source, but the UID of the series
+  QJsonObject a, b;
+  QVERIFY(in->readAttributes(a) && written->readAttributes(b));
+  QVERIFY(a.value("SeriesInstanceUID").toString().isEmpty() == false);
+  QVERIFY(isNewUID(b.value("SeriesInstanceUID").toString()));
+  QVERIFY(b.value("SeriesInstanceUID") != a.value("SeriesInstanceUID"));
+  QJsonArray framesA = a.value("Frames").toArray(), framesB = b.value("Frames").toArray();
+  QCOMPARE(framesB.size(), framesA.size());
+  for(int f = 0; f < framesA.size(); f++)
+  {
+    // (with the decay factors of the decay corrected images, the Frame Reference Time in
+    // the middle of the frames and the private elements of the frames)
+    QVERIFY(framesA.at(f).toObject().contains("DecayFactor") && framesA.at(f).toObject().contains("FrameReferenceTime"));
+    QVERIFY(framesA.at(f).toObject().value("DICOM").toObject().isEmpty() == false);
+    QCOMPARE(framesB.at(f).toObject(), framesA.at(f).toObject());
+  }
+  QJsonObject sectionA = a.value("DICOM").toObject(), sectionB = b.value("DICOM").toObject();
+  // (elements a PET image has: empty ones and the defaults of what the source does not tell)
+  const QStringList added = QStringList() << "CorrectedImage" << "CountsSource" << "DecayCorrection" << "Manufacturer"
+                                           << "PatientBirthDate" << "PatientGantryRelationshipCodeSequence" << "PatientID"
+                                           << "PatientSex" << "PositionReferenceIndicator" << "ReferringPhysicianName"
+                                           << "SeriesNumber" << "StudyID";
+  foreach(const QString& key, sectionB.keys())
+  {
+    if(sectionA.contains(key) == false)
+    {
+      QVERIFY2(added.contains(key), qPrintable(key));
+      sectionB.remove(key);
+    }
+  }
+  // (every item of the Radiopharmaceutical Information Sequence has the code of the radionuclide)
+  QJsonArray tracer = sectionB.value("RadiopharmaceuticalInformationSequence").toArray();
+  QCOMPARE(tracer.size(), 1);
+  QJsonObject item = tracer.at(0).toObject();
+  QVERIFY(item.contains("RadionuclideCodeSequence"));
+  item.remove("RadionuclideCodeSequence");
+  sectionB["RadiopharmaceuticalInformationSequence"] = QJsonArray() << item;
+  QCOMPARE(sectionB, sectionA);
+  a.remove("SeriesInstanceUID"); a.remove("Frames"); a.remove("DICOM");
+  b.remove("SeriesInstanceUID"); b.remove("Frames"); b.remove("DICOM");
+  QCOMPARE(b, a);
+
+  // the files of the source are as they were
+  QScopedPointer<CMedIOData> again(CMedIODataFactory::create(source));
+  QVERIFY(again.isNull() == false && again->open(QIODevice::ReadOnly));
+  QCOMPARE(again->fileNames(), in->fileNames());
+}
+
+// The methods of CDicomFile itself: the main header and the matrices of a series, read
+// with their headers, written as a new series.
+void TestDicomWriter::nativeInterface()
+{
+  const QString source = fixture("series/pet-oblique");
+  const QString name = m_tmp.filePath("native");
+
+  CDicomFile in(source);
+  QVERIFY2(in.open(QIODevice::ReadOnly), qPrintable(in.openError()));
+  CDicomMainHeader* mainHeader = NULL;
+  QVERIFY(in.readMainHeader(mainHeader) && mainHeader != NULL);
+  QScopedPointer<CDicomMainHeader> header(mainHeader);
+  QCOMPARE(header->modality(), QString("PT"));
+  const int frames = in.numFrames();
+  QVERIFY(frames > 1);
+
+  CDicomFile out(name);
+  // (nothing is written into a series that is not open, or before its main header)
+  QByteArray* data = NULL;
+  CDicomFrameHeader* frameHeader = NULL;
+  QVERIFY(in.readMatrix(data, frameHeader, 1) && data != NULL && frameHeader != NULL);
+  QScopedPointer<QByteArray> first(data);
+  QScopedPointer<CDicomFrameHeader> firstHeader(frameHeader);
+  QVERIFY(out.writeMainHeader(*header) == false);
+  QVERIFY(out.writeMatrix(*first, *firstHeader, 1) == false);
+  QVERIFY(out.finish());   // nothing to finish
+  QVERIFY2(out.open(QIODevice::WriteOnly), qPrintable(out.openError()));
+  QVERIFY(out.writeMatrix(*first, *firstHeader, 1) == false);
+  QVERIFY(out.finish() == false);
+  QVERIFY(out.isOpen() == false);
+  QVERIFY(QFileInfo::exists(name) == false);
+
+  QVERIFY2(out.open(QIODevice::WriteOnly) && out.writeMainHeader(*header), qPrintable(out.openError()));
+  for(int f = 1; f <= frames; f++)
+  {
+    data = NULL;
+    frameHeader = NULL;
+    QVERIFY(in.readMatrix(data, frameHeader, short(f)) && data != NULL && frameHeader != NULL);
+    // (the frame of the header, if none is given)
+    const bool written = (f == 1) ? out.writeMatrix(*data, *frameHeader) : out.writeMatrix(*data, *frameHeader, short(f));
+    delete data;
+    delete frameHeader;
+    QVERIFY2(written, qPrintable(out.openError()));
+  }
+  QVERIFY2(out.finish(), qPrintable(out.openError()));
+  QCOMPARE(out.seriesFileNames().size(), in.seriesFileNames().size());
+  QVERIFY(out.seriesInstanceUID() != in.seriesInstanceUID());
+
+  CDicomFile written(name);
+  QVERIFY2(written.open(QIODevice::ReadOnly), qPrintable(written.openError()));
+  QCOMPARE(written.numFrames(), frames);
+  QCOMPARE(written.seriesInstanceUID(), out.seriesInstanceUID());
+  for(int f = 1; f <= frames; f++)
+  {
+    CMedIOVolume v, w;
+    QVERIFY(in.readVolume(v, short(f)) && written.readVolume(w, short(f)));
+    QVERIFY(w.hasSameGeometry(v));
+    for(qint64 i = 0; i < v.voxelCount(); i++)
+      QCOMPARE(w.value(i), v.value(i));
+    QCOMPARE(w.frameStart(), v.frameStart());
+    QCOMPARE(w.frameDuration(), v.frameDuration());
+  }
+}
+
+// Only PET images are written so far: a main header of another modality is refused, by
+// the modality of the header and by the one of the elements of the source, and nothing is
+// written. (Images of MR and CT are to follow.)
+void TestDicomWriter::modalities()
+{
+  const char* const refused[] = { "CT", "MR", "NM", "OT" };
+  for(unsigned m = 0; m < sizeof(refused) / sizeof(refused[0]); m++)
+  {
+    for(int how = 0; how < 2; how++)
+    {
+      const QString name = m_tmp.filePath(QString("modality-%1-%2").arg(refused[m]).arg(how));
+      CDicomMainHeader mainHeader;
+      if(how == 0)
+        mainHeader.setModality(refused[m]);
+      else
+        QVERIFY(mainHeader.updateAttributes(QJsonObject{{"DICOM", QJsonObject{{"Modality", refused[m]}}}}));
+      CDicomFile file(name);
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      QVERIFY(file.writeMainHeader(mainHeader) == false);
+      QVERIFY(file.errorStatus() != CMedIOData::MERR_Ok);
+      QVERIFY2(file.openError().contains(QString("images of the modality %1 cannot be written yet").arg(refused[m])),
+               qPrintable(file.openError()));
+      QVERIFY(file.writeVolume(testVolume(0, 0.0, 1.0), 1) == false);
+      QVERIFY(file.finish() == false);
+      QVERIFY(QFileInfo::exists(name) == false);
+    }
+  }
+  QVERIFY(entries(m_tmp.path()).filter("modality-").isEmpty());
+
+  // the series of the fixtures of other modalities, with the format independent interface
+  foreach(const QString& series, QStringList() << "ct-tilted" << "mr-temporal" << "float-timed")
+  {
+    const QString name = m_tmp.filePath("modality-" + series);
+    QScopedPointer<CMedIOData> in(CMedIODataFactory::create(fixture("series/" + series)));
+    QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+    CMedIOHeader* header = NULL;
+    QVERIFY(in->readMainHeader(header, CMedIOData::DICOM) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, CMedIOData::DICOM));
+    QVERIFY(out.isNull() == false && out->open(QIODevice::WriteOnly));
+    QVERIFY2(out->writeMainHeader(*mainHeader) == false, qPrintable(series));
+    out->close();
+    QVERIFY(QFileInfo::exists(name) == false);
+  }
+  QVERIFY(entries(m_tmp.path()).filter("modality-").isEmpty());
+
+  // PET images, by the modality or without one
+  CDicomMainHeader pet;
+  pet.setModality("PT");
+  QVERIFY(pet.updateAttributes(QJsonObject{{"DICOM", QJsonObject{{"Modality", "PT"}}}}));
+  CDicomFile file(m_tmp.filePath("modality-PT"));
+  QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(pet) && file.writeVolume(testVolume(0, 0.0, 1.0), 1));
+  QVERIFY2(file.finish(), qPrintable(file.openError()));
+  QCOMPARE(entries(m_tmp.path()).filter("modality-"), QStringList() << "modality-PT");
+}
+
+// The directory of a new series exists when the series is complete: until then its
+// files are in a temporary directory next to it.
+void TestDicomWriter::directory()
+{
+  QVERIFY(QDir(m_tmp.path()).mkpath("directory"));
+  const QDir parent(m_tmp.filePath("directory"));
+  const QString name = parent.filePath("series");
+
+  {
+    CDicomFile file(name);
+    QVERIFY(file.fileNames().isEmpty() || QFileInfo::exists(file.fileNames().first()) == false);
+    QVERIFY(file.open(QIODevice::ReadWrite) == false);
+    QVERIFY(file.openError().isEmpty() == false);
+    QVERIFY(entries(parent.path()).isEmpty());
+
+    QVERIFY2(file.open(QIODevice::WriteOnly), qPrintable(file.openError()));
+    QVERIFY(QFileInfo::exists(name) == false);
+    QCOMPARE(entries(parent.path()).size(), 1);
+    const QString temporary = entries(parent.path()).first();
+    QVERIFY2(temporary.startsWith("series.") && QFileInfo(parent.filePath(temporary)).isDir(), qPrintable(temporary));
+
+    CDicomMainHeader mainHeader;
+    mainHeader.setNumFrames(2);
+    QVERIFY(file.writeMainHeader(mainHeader));
+    QVERIFY(file.writeVolume(testVolume(0, 0.0, 10.0), 1));
+    QCOMPARE(entries(parent.path()), QStringList() << temporary);
+    QCOMPARE(entries(parent.filePath(temporary)).size(), Nz);
+    QVERIFY(file.writeVolume(testVolume(1, 10.0, 10.0), 2));
+    // (a frame can be written again)
+    QVERIFY(file.writeVolume(testVolume(0, 0.0, 10.0), 1));
+    QCOMPARE(entries(parent.filePath(temporary)).size(), 2 * Nz);
+    QVERIFY(QFileInfo::exists(name) == false);
+
+    QVERIFY2(file.finish(), qPrintable(file.openError()));
+    QVERIFY(file.isOpen() == false);
+    QCOMPARE(entries(parent.path()), QStringList() << "series");
+    QCOMPARE(entries(name).size(), 2 * Nz);
+    QCOMPARE(file.fileNames().size(), 2 * Nz);
+    foreach(const QString& image, file.fileNames())
+      QVERIFY2(QFileInfo(image).isFile(), qPrintable(image));
+
+    // the files of the series can be removed, with its directory
+    QVERIFY(file.removeFiles());
+    QVERIFY(entries(parent.path()).isEmpty());
+  }
+
+  // a series that is closed by its destructor is completed as well
+  {
+    CDicomFile file(name);
+    CDicomMainHeader mainHeader;
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader) && file.writeVolume(testVolume(0, 0.0, 10.0), 1));
+    QVERIFY(QFileInfo::exists(name) == false);
+  }
+  QCOMPARE(entries(parent.path()), QStringList() << "series");
+  QCOMPARE(entries(name).size(), Nz);
+
+  // a directory that cannot be made, and a file
+  CDicomFile missing(parent.filePath("missing/series"));
+  QVERIFY(missing.open(QIODevice::WriteOnly) == false);
+  QVERIFY2(missing.openError().contains("does not exist"), qPrintable(missing.openError()));
+  QVERIFY(missing.errorStatus() != CMedIOData::MERR_Ok);
+  const QString image = QDir(name).filePath("IM000001.dcm");
+  CDicomFile onFile(image);
+  QVERIFY(onFile.open(QIODevice::WriteOnly) == false);
+  QVERIFY2(onFile.openError().contains("is a file"), qPrintable(onFile.openError()));
+  QVERIFY(QFileInfo(image).isFile());
+  QCOMPARE(entries(parent.path()), QStringList() << "series");
+}
+
+// a series without its main header or without all of its frames, and one a frame of
+// which was refused, is not completed: nothing is left of it
+void TestDicomWriter::incompleteSeries()
+{
+  QVERIFY(QDir(m_tmp.path()).mkpath("incomplete"));
+  const QDir parent(m_tmp.filePath("incomplete"));
+  const QString name = parent.filePath("series");
+  CDicomMainHeader mainHeader;
+  mainHeader.setNumFrames(2);
+
+  // nothing written
+  {
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.finish() == false);
+    QVERIFY(file.openError().isEmpty() == false);
+    QVERIFY(file.errorStatus() != CMedIOData::MERR_Ok);
+    QVERIFY(file.fileNames().isEmpty() || QFileInfo::exists(file.fileNames().first()) == false);
+  }
+  QVERIFY(entries(parent.path()).isEmpty());
+
+  // the main header only, and one of two frames
+  for(int written = 0; written < 2; written++)
+  {
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader));
+    if(written == 1)
+      QVERIFY(file.writeVolume(testVolume(1, 10.0, 10.0), 2));
+    file.close();
+    QVERIFY2(file.openError().contains(written == 1 ? "only 1 of the 2 frames" : "no volume was written"), qPrintable(file.openError()));
+    QVERIFY(file.errorStatus() != CMedIOData::MERR_Ok);
+    QVERIFY(entries(parent.path()).isEmpty());
+  }
+
+  // a matrix that is no volume of its header: the series has failed
+  {
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader));
+    QVERIFY(file.writeVolume(testVolume(0, 0.0, 10.0), 1));
+    CDicomFrameHeader frameHeader;
+    frameHeader.setDimensions(Nx, Ny, Nz);
+    frameHeader.setDataType(CMedIOVolume::Float32);
+    QVERIFY(file.writeMatrix(QByteArray(7, '\0'), frameHeader, 2) == false);
+    QVERIFY(file.openError().isEmpty() == false);
+    QVERIFY(file.writeVolume(testVolume(1, 10.0, 10.0), 2) == false);
+    QVERIFY(file.finish() == false);
+    QVERIFY(file.openError().isEmpty() == false);
+  }
+  QVERIFY(entries(parent.path()).isEmpty());
+
+  // an incomplete series does not touch the series that is there
+  QVERIFY(writeTestSeries(name));
+  const QStringList files = entries(name);
+  QCOMPARE(files.size(), 2 * Nz);
+  QList<Image> before;
+  QString error;
+  QVERIFY2(readImages(name, before, &error), qPrintable(error));
+  {
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader) && file.writeVolume(testVolume(1, 0.0, 10.0), 1));
+    QCOMPARE(entries(parent.path()).size(), 2);
+    QVERIFY(file.finish() == false);
+  }
+  QCOMPARE(entries(parent.path()), QStringList() << "series");
+  QCOMPARE(entries(name), files);
+  QList<Image> after;
+  QVERIFY2(readImages(name, after, &error), qPrintable(error));
+  for(int n = 0; n < before.size(); n++)
+    QCOMPARE(after[n].d.text(DicomTag::SOPInstanceUID), before[n].d.text(DicomTag::SOPInstanceUID));
+}
+
+// An existing directory is replaced by the new series if it is empty or holds nothing
+// but the images of one DICOM series; any other directory is left as it is.
+void TestDicomWriter::replacedDirectory()
+{
+  QVERIFY(QDir(m_tmp.path()).mkpath("replaced"));
+  const QDir parent(m_tmp.filePath("replaced"));
+
+  // an empty directory, and a series: replaced by a series of other images
+  const QString name = parent.filePath("series");
+  QVERIFY(parent.mkdir("series"));
+  QString error;
+  QVERIFY2(writeTestSeries(name, &error), qPrintable(error));
+  QCOMPARE(entries(name).size(), 2 * Nz);
+  CDicomFile first(name);
+  QVERIFY(first.open(QIODevice::ReadOnly));
+  const QString firstUID = first.seriesInstanceUID();
+  first.close();
+  {
+    CDicomMainHeader mainHeader;
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader) && file.writeVolume(testVolume(3, 0.0, 5.0), 1));
+    // (the series that is there is kept until the new one is complete)
+    QCOMPARE(entries(name).size(), 2 * Nz);
+    QVERIFY2(file.finish(), qPrintable(file.openError()));
+    QVERIFY(file.seriesInstanceUID() != firstUID);
+  }
+  QCOMPARE(entries(parent.path()), QStringList() << "series");
+  QCOMPARE(entries(name), QStringList() << "IM000001.dcm" << "IM000002.dcm");
+  CDicomFile second(name);
+  QVERIFY(second.open(QIODevice::ReadOnly));
+  QCOMPARE(second.numFrames(), 1);
+  QVERIFY(second.seriesInstanceUID() != firstUID);
+  second.close();
+
+  // directories that are not replaced: with another file, with a directory, with the
+  // images of two series, with a file that is no image
+  struct Case { const char* name; const char* message; };
+  const Case cases[] = { { "other-file", "holds other files" }, { "sub-directory", "holds other files" },
+                         { "two-series", "images of one DICOM series" }, { "no-image", "holds other files" } };
+  for(unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++)
+  {
+    const QString other = parent.filePath(cases[c].name);
+    if(c == 2)
+      QVERIFY(QDir().mkpath(other));
+    else if(c != 3)
+      QVERIFY2(writeTestSeries(other, &error), qPrintable(error));
+    else
+      QVERIFY(QDir().mkpath(other));
+    if(c == 0 || c == 3)
+    {
+      QFile note(QDir(other).filePath("notes.txt"));
+      QVERIFY(note.open(QIODevice::WriteOnly) && note.write("notes") == 5);
+    }
+    else if(c == 1)
+      QVERIFY(QDir(other).mkdir("more"));
+    else
+    {
+      QVERIFY(QFile::copy(QDir(name).filePath("IM000001.dcm"), QDir(other).filePath("a.dcm")));
+      QVERIFY(QFile::copy(fixture("series/single-slice/image.dcm"), QDir(other).filePath("b.dcm")));
+    }
+    const QStringList content = entries(other);
+
+    // refused when the series is opened ...
+    CDicomFile file(other);
+    QVERIFY2(file.open(QIODevice::WriteOnly) == false, cases[c].name);
+    QVERIFY2(file.openError().contains(cases[c].message), qPrintable(file.openError()));
+    QVERIFY2(file.openError().contains("not replaced"), qPrintable(file.openError()));
+    QVERIFY(file.errorStatus() != CMedIOData::MERR_Ok);
+    QCOMPARE(entries(other), content);
+    QVERIFY(entries(parent.path()).filter(QString(cases[c].name) + ".").isEmpty());
+  }
+
+  // ... and when it is completed: a file put into the directory in the meantime
+  const QString late = parent.filePath("late");
+  QVERIFY2(writeTestSeries(late, &error), qPrintable(error));
+  {
+    CDicomMainHeader mainHeader;
+    CDicomFile file(late);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader) && file.writeVolume(testVolume(3, 0.0, 5.0), 1));
+    QFile note(QDir(late).filePath("notes.txt"));
+    QVERIFY(note.open(QIODevice::WriteOnly) && note.write("notes") == 5);
+    note.close();
+    QVERIFY(file.finish() == false);
+    QVERIFY2(file.openError().contains("not replaced"), qPrintable(file.openError()));
+  }
+  QCOMPARE(entries(late).size(), 2 * Nz + 1);
+  QVERIFY(entries(parent.path()).filter("late.").isEmpty());
+}
+
+// volumes a series does not take: a frame it does not have, another matrix size than
+// the one of its first volume, more images than a PET series can have
+void TestDicomWriter::refusedVolumes()
+{
+  const QString name = m_tmp.filePath("refused");
+  CDicomMainHeader mainHeader;
+  mainHeader.setNumFrames(2);
+  CDicomFile file(name);
+  QVERIFY(file.open(QIODevice::WriteOnly));
+
+  // (before the main header)
+  QVERIFY(file.writeVolume(testVolume(0, 0.0, 10.0), 1) == false);
+  QVERIFY(file.errorStatus() != CMedIOData::MERR_Ok);
+  QVERIFY(file.writeMainHeader(mainHeader));
+  QCOMPARE(file.errorStatus(), CMedIOData::MERR_Ok);
+
+  QVERIFY(file.writeVolume(testVolume(0, 0.0, 10.0), 3) == false);
+  QVERIFY2(file.openError().contains("there is no frame 3"), qPrintable(file.openError()));
+  QVERIFY(file.writeVolume(testVolume(0, 0.0, 10.0), 0) == false);
+  QVERIFY(file.writeVolume(CMedIOVolume(), 1) == false);
+  QVERIFY(file.finish() == false);
+  QVERIFY(QFileInfo::exists(name) == false);
+
+  // another matrix size
+  QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader) && file.writeVolume(testVolume(0, 0.0, 10.0), 1));
+  CMedIOVolume other;
+  QVERIFY(other.setData(Nx, Ny, 1, CMedIOVolume::Float32, QByteArray(Nx * Ny * int(sizeof(float)), '\0')));
+  other.setAffine(TestAffine);
+  QVERIFY(file.writeVolume(other, 2) == false);
+  QVERIFY2(file.openError().contains("same matrix size"), qPrintable(file.openError()));
+  QVERIFY(file.finish() == false);
+  QVERIFY(QFileInfo::exists(name) == false);
+
+  // 40000 frames of two slices are more than the 65535 images of a PET series
+  mainHeader.setNumFrames(40000);
+  QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader));
+  QVERIFY(file.writeVolume(testVolume(0, 0.0, 10.0), 1) == false);
+  QVERIFY2(file.openError().contains("at most 65535 images"), qPrintable(file.openError()));
+  file.close();
+  QVERIFY(QFileInfo::exists(name) == false);
+  QVERIFY(entries(m_tmp.path()).filter("refused").isEmpty());
+}
+
+// The images of a DICOM series have orthogonal rows and columns. A volume whose axes are
+// sheared within its slices is brought onto the patient axes as the settings of the
+// file say, like the volumes with oblique axes for the formats without rotation.
+void TestDicomWriter::shearedVolume()
+{
+  // the columns of the matrix are tilted against its rows: y = -2 + 0.5 i + 2.5 j
+  const double sheared[3][4] = { { 2.0, 0.0, 0.0, -3.0 }, { 0.5, 2.5, 0.0, -2.0 }, { 0.0, 0.0, -3.0, 30.0 } };
+  CMedIOVolume volume = testVolume(0, 0.0, 10.0);
+  volume.setAffine(sheared);
+
+  // tilted slices (the axis across the slices is not their normal) are kept as they are
+  const double tilted[3][4] = { { 2.0, 0.0, 0.0, -3.0 }, { 0.0, 2.5, 1.0, -2.0 }, { 0.0, 0.0, -3.0, 30.0 } };
+  CMedIOVolume gantry = testVolume(0, 0.0, 10.0);
+  gantry.setAffine(tilted);
+
+  CDicomMainHeader mainHeader;
+  const QString name = m_tmp.filePath("sheared");
+  {
+    CDicomFile file(name);
+    file.setObliqueHandling(CMedIOData::FailOnOblique);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader));
+    QVERIFY(file.writeVolume(volume, 1) == false);
+    QVERIFY(file.errorStatus() != CMedIOData::MERR_Ok);
+    QVERIFY(file.writeVolume(gantry, 1));
+    QVERIFY(file.wasResampled() == false);
+    QVERIFY2(file.finish(), qPrintable(file.openError()));
+  }
+  {
+    CDicomFile in(name);
+    QVERIFY(in.open(QIODevice::ReadOnly));
+    CMedIOVolume v;
+    QVERIFY(in.readVolume(v, 1) && v.reorient(gantry.orientation()));
+    QVERIFY(v.hasSameGeometry(gantry));
+  }
+
+  // with the default settings the sheared volume is resampled
+  {
+    CMedIOHeader* header = NULL;
+    QVERIFY(CMedIOData::mainHeaderFromVolume(volume, CMedIOData::DICOM, 1, header) && header != NULL);
+    QScopedPointer<CMedIOHeader> resampledHeader(header);
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(*resampledHeader));
+    QVERIFY(file.writeVolume(volume, 1));
+    QVERIFY(file.wasResampled());
+    QVERIFY2(file.finish(), qPrintable(file.openError()));
+  }
+  CMedIOVolume expected = volume;
+  QVERIFY(expected.resampleToPatientAxes());
+  CDicomFile in(name);
+  QVERIFY(in.open(QIODevice::ReadOnly));
+  CMedIOVolume v;
+  QVERIFY(in.readVolume(v, 1) && v.reorient(expected.orientation()));
+  QVERIFY(v.hasObliqueAxes() == false);
+  QVERIFY(v.hasSameGeometry(expected));
+  double largest = 0.0;
+  for(qint64 i = 0; i < expected.voxelCount(); i++)
+    largest = qMax(largest, std::fabs(expected.value(i)));
+  for(qint64 i = 0; i < expected.voxelCount(); i++)
+    QVERIFY(std::fabs(v.value(i) - expected.value(i)) <= 0.5 / 32767.0 * largest * (1.0 + 1e-6));
+}
+
+QTEST_GUILESS_MAIN(TestDicomWriter)
+#include "testDicomWriter.moc"

@@ -82,10 +82,13 @@ for(int k=0; k < frames.size(); k++) {
   Reading gives the frames of the first gate and bed position. A new file
   gets its name when it is closed.
 - DICOM series (see [dicom.md](dicom.md)) are given as their directory or one
-  of their files and can only be read. Their volumes are the frames 1..n, with
+  of their files. Their volumes are the frames 1..n, with
   the slices in the order of their positions, the scale factor of every slice
   and the affine of the series, which can have oblique axes like the one of a
-  NIfTI file.
+  NIfTI file. New series are written as PET images (modality PT; images of
+  other modalities are refused so far) into a new directory, which gets its
+  name when the series is closed with all of its frames; the values are 16 bit
+  integers with a scale factor per slice.
 - Without a format, `readMainHeader(header)` and `readMatrix(data, header, frame)`
   return the main header and frames in the format of the file itself, e.g.
   for a file created by `CMedIODataFactory` whose format is not known.
@@ -104,7 +107,8 @@ for(int k=0; k < frames.size(); k++) {
   (`CMedIOVolume::attributes()`, e.g. `DecayFactor`, `DeadTimeFactor`):
   `readVolume()` sets them and `writeVolume()` stores those the format of the
   file has a place for (ECAT7: `DecayFactor`; Philips: `DeadTimeFactor`;
-  HDF5: both and `FrameReferenceTime`; Interfile: none; NIfTI files store
+  HDF5: both and `FrameReferenceTime`; DICOM series: all of them and the
+  section `DICOM` of the frame; Interfile: none; NIfTI files store
   the frame attributes with their main header), so that frames keep them
   through a conversion. The volume itself wins: its frame duration and the
   native fields of the format written are not taken from the attributes.
@@ -127,7 +131,8 @@ for(int k=0; k < frames.size(); k++) {
   ```
 - New files of any writable format: `CMedIODataFactory::formatOfFileName()`
   gives the format of a file name (`.v`, `.nii`, `.nii.gz`, `.hdr`, `.img`,
-  `.syn`, `.hv`, `.h5`, `.hdf5`, `.hdf`, `.mnc`), `CMedIODataFactory::createForWriting()` the file object,
+  `.syn`, `.hv`, `.h5`, `.hdf5`, `.hdf`, `.mnc`; a DICOM series is a directory, whose format has to be given:
+  `createForWriting(name, CMedIOData::DICOM)`), `CMedIODataFactory::createForWriting()` the file object,
   `CMedIOData::writeMainHeader(header)` writes a main header of any format
   with the class of the file, `fileNames()` lists all files a file consists
   of (both files of a NIfTI header/image pair, header and data file of

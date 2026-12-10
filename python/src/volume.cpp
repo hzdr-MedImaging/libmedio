@@ -238,7 +238,9 @@ class MedIOFile
   public:
     MedIOFile(CMedIOData* data, const QString& fileName, bool writable)
       : m_pData(data), m_fileName(QFileInfo(fileName).absoluteFilePath()), m_writable(writable),
-        m_fileNames(writable ? absoluteFileNames(data) : QStringList()) { }
+        // (a new DICOM series has no files of its own before it is complete: its directory
+        // is made by the series itself, and one that is there is not to be removed)
+        m_fileNames(writable && data->dataFormat() != CMedIOData::DICOM ? absoluteFileNames(data) : QStringList()) { }
     ~MedIOFile() { close(); }
 
     // a file created for writing without a source file: its main header is made
@@ -268,6 +270,11 @@ class MedIOFile
     void close()
     {
       if(m_pData != nullptr) {
+        // a file without any volume has no main header either, and a NIfTI file or a
+        // DICOM series without all of its volumes is incomplete: do not leave them behind
+        const bool incomplete = (m_frames > 0 && m_written.size() < m_frames);
+        const bool series = (m_pData->dataFormat() == CMedIOData::DICOM);
+
         // an HDF5 file is completed, and gets its name, when it is closed: that can fail
         // (a file without main header and volume is handled below)
         if(m_writable && m_pData->dataFormat() == CMedIOData::HDF5) {
@@ -275,38 +282,43 @@ class MedIOFile
           if(hdf5->finish() == false && m_pending == nullptr)
             m_failure = QString("unable to complete '%1': %2").arg(m_fileName, hdf5->openError());
         }
+        // so is a DICOM series, which gets its directory now. One without its main header
+        // or without all of its frames is not completed by the series itself.
+        if(m_writable && series) {
+          CDicomFile* dicom = static_cast<CDicomFile*>(m_pData.get());
+          if(dicom->finish() == false && m_pending == nullptr && incomplete == false)
+            m_failure = QString("unable to complete '%1': %2").arg(m_fileName, dicom->openError());
+        }
         m_pData->close();
         m_pData.reset();
 
-        // a file without any volume has no main header either, and a NIfTI file
-        // without all of its volumes is incomplete: do not leave them behind
-        const bool incomplete = (m_frames > 0 && m_written.size() < m_frames);
         if(m_pending || incomplete)
           removeFiles();
         if(incomplete && m_pending == nullptr)
-          m_incomplete = QString("only %1 of the %2 frames of '%3' were written, the file was removed")
+          m_incomplete = QString(series ? "only %1 of the %2 frames of '%3' were written, the series was not completed"
+                                        : "only %1 of the %2 frames of '%3' were written, the file was removed")
                          .arg(m_written.size()).arg(m_frames).arg(m_fileName);
       }
     }
 
-    // the message of close() if it removed an incomplete NIfTI file (taken once)
+    // the message of close() if it removed an incomplete NIfTI file or did not complete a DICOM series (taken once)
     QString takeIncomplete() { const QString message = m_incomplete; m_incomplete.clear(); return message; }
 
     // the message of close() if the file could not be completed (taken once)
     QString takeFailure() { const QString message = m_failure; m_failure.clear(); return message; }
 
-    // frames written into a NIfTI file
+    // frames written into a NIfTI file or a DICOM series
     void written(short frame) { if(m_frames > 0) m_written.insert(frame == -1 ? 1 : frame); }
 
     void setPending(const Pending& pending)
     {
       m_pending.reset(new Pending(pending));
-      if(pending.format == CMedIOData::NIFTI)
+      if(pending.format == CMedIOData::NIFTI || pending.format == CMedIOData::DICOM)
         m_frames = pending.frames;
     }
     // number of frames a file created from a source file needs (CMedIOData::requiredFrames())
     void setFrames(int frames) { m_frames = frames; }
-    // number of frames of a NIfTI file, which needs all of them (0: any)
+    // number of frames of a NIfTI file or a DICOM series, which need all of them (0: any)
     int frames() const { return m_frames; }
     const Pending* pending() const { return m_pending.get(); }
     void setMainAttributes(const QJsonObject& attributes) { m_mainAttributes = attributes; m_pending.reset(); }
@@ -317,6 +329,9 @@ class MedIOFile
     {
       if(m_pData != nullptr) {
         m_pData->close();
+        // (a DICOM series that was complete when it was closed has its files)
+        if(m_writable && m_pData->dataFormat() == CMedIOData::DICOM)
+          m_pData->removeFiles();
         m_pData.reset();
       }
       m_pending.reset();
@@ -324,7 +339,8 @@ class MedIOFile
     }
 
   private:
-    // removes all files of a file created for writing (both files of a NIfTI header/image pair)
+    // removes all files of a file created for writing (both files of a NIfTI header/image
+    // pair; nothing of a DICOM series, which leaves no files behind if it is not completed)
     void removeFiles()
     {
       for(const QString& name : m_fileNames)
@@ -356,7 +372,8 @@ CMedIOData::Format createFormat(const QString& fileName, const py::object& forma
   const CMedIOData::Format result = CMedIODataFactory::formatOfFileName(fileName);
   if(result == CMedIOData::Unknown)
     raise(PyExc_ValueError, "unknown file format of '" + fileName + "' (.v: ECAT7, .nii/.nii.gz/.hdr: NIfTI, "
-                            ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give the format explicitly");
+                            ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give the format explicitly "
+                            "(a DICOM series: format=pmedio.Format.DICOM)");
   return result;
 }
 
@@ -386,6 +403,15 @@ void updateAttributes(CMedIOHeader* header, const QJsonObject& attributes)
   if(attributes.isEmpty() == false && header->updateAttributes(attributes) == false)
     raise(PyExc_ValueError, "invalid header attributes: a value does not fit its key or the format "
                             "(see pmedio.dictionary_entry() and File.attributes() of a file of the format)");
+}
+
+// why a DICOM series refused what was written last (": " and the reason), empty for other formats
+QString reasonOf(const CMedIOData* data)
+{
+  if(data == nullptr || data->dataFormat() != CMedIOData::DICOM)
+    return QString();
+  const QString reason = static_cast<const CDicomFile*>(data)->openError();
+  return reason.isEmpty() ? QString() : ": " + reason;
 }
 
 // the interpolation of resampling: "linear" or "nearest"
@@ -524,7 +550,7 @@ std::unique_ptr<MedIOFile> createFile(const py::object& path, const py::object& 
   std::unique_ptr<MedIOFile> result(new MedIOFile(data, fileName, true));
 
   if(data->open(QIODevice::WriteOnly) == false)
-    raise(PyExc_OSError, "unable to create '" + fileName + "'");
+    raise(PyExc_OSError, "unable to create '" + fileName + "'" + reasonOf(data));
 
   if(like == nullptr) {
     result->setPending(MedIOFile::Pending{ target, frames, attributes });
@@ -532,13 +558,17 @@ std::unique_ptr<MedIOFile> createFile(const py::object& path, const py::object& 
   }
 
   if(data->writeMainHeader(*mainHeader) == false) {
-    // do not leave a partial file behind
+    // do not leave a partial file behind (a DICOM series tells why it does not take the
+    // header: images of another modality than PT cannot be written)
+    const QString reason = reasonOf(data);
     result->discard();
+    if(reason.isEmpty() == false)
+      raise(PyExc_ValueError, "unable to write the main header of '" + fileName + "'" + reason);
     raise(PyExc_RuntimeError, "unable to write the main header of '" + fileName + "'");
   }
   result->setMainAttributes(mainHeader->attributes());
 
-  // a NIfTI file needs all frames of its main header (the frames of the source)
+  // a NIfTI file and a DICOM series need all frames of their main header (the frames of the source)
   result->setFrames(CMedIOData::requiredFrames(*mainHeader));
 
   return result;
@@ -570,7 +600,10 @@ void writePendingMainHeader(MedIOFile& file, const CMedIOVolume& volume)
 
   if((pending.attributes.isEmpty() == false && header->updateAttributes(pending.attributes) == false) ||
      file.data()->writeMainHeader(*header) == false) {
+    const QString reason = reasonOf(file.data());
     file.discard();
+    if(reason.isEmpty() == false)
+      raise(PyExc_ValueError, "unable to write the main header of '" + file.fileName() + "'" + reason);
     raise(PyExc_RuntimeError, "unable to write the main header of '" + file.fileName() + "'");
   }
   file.setMainAttributes(header->attributes());
@@ -586,14 +619,15 @@ void writeVolume(MedIOFile& self, const CMedIOVolume& volume, short frame)
   // is resampled by the file as its settings say; if they say that it is not to be,
   // nothing is written and the main header of a new file is not made
   const CMedIOData* target = self.data();
-  const bool rotation = (target->dataFormat() == CMedIOData::NIFTI || target->dataFormat() == CMedIOData::HDF5);
+  const bool rotation = (target->dataFormat() == CMedIOData::NIFTI || target->dataFormat() == CMedIOData::HDF5 ||
+                         target->dataFormat() == CMedIOData::DICOM);
   if(rotation == false && target->obliqueHandling() == CMedIOData::FailOnOblique && volume.hasObliqueAxes() &&
      volume.obliqueDeviation() > target->obliqueTolerance())
     raise(PyExc_ValueError, QString("the voxel axes are oblique (%1 voxels off the patient axes): '%2' cannot store a "
                                     "rotation, and resampling is switched off (oblique=\"error\")")
                             .arg(volume.obliqueDeviation()).arg(self.fileName()));
   if(self.frames() > 0 && (frame > self.frames() || frame < -1 || frame == 0))
-    raise(PyExc_ValueError, QString("frame %1 does not exist: the NIfTI file was created for %2 frame(s) (the frames "
+    raise(PyExc_ValueError, QString("frame %1 does not exist: the file was created for %2 frame(s) (the frames "
                                     "of the source file, or pmedio.create(..., frames=n))").arg(frame).arg(self.frames()));
   if(self.pending() != nullptr) {
     if(volume.isEmpty())
@@ -602,7 +636,7 @@ void writeVolume(MedIOFile& self, const CMedIOVolume& volume, short frame)
     writePendingMainHeader(self, volume);
   }
   if(self.data()->writeVolume(volume, frame) == false)
-    raise(PyExc_RuntimeError, QString("unable to write frame %1 into '%2'").arg(frame).arg(self.fileName()));
+    raise(PyExc_RuntimeError, QString("unable to write frame %1 into '%2'").arg(frame).arg(self.fileName()) + reasonOf(self.data()));
   self.written(frame);
 }
 
@@ -1276,11 +1310,13 @@ Write the volume as frame of the file (-1: frame 1). The values are converted in
 representation of the file (e.g. the datatype and scaling of a NIfTI main header); it
 fails without writing if they do not fit. The first volume written into a file created
 without a source file gives the main header: geometry, and for NIfTI the datatype and
-scaling (the physical values if the file has several frames). NIfTI and HDF5 files keep
-the affine of a volume with oblique voxel axes (a NIfTI file has to have these axes, as
-one whose main header was made from the volume); ECAT7, Philips and Interfile files cannot
-store a rotation: the volume is resampled onto axes parallel to the patient axes as
-``File.oblique`` says (``File.resampled`` tells whether it was).
+scaling (the physical values if the file has several frames). NIfTI and HDF5 files and
+DICOM series keep the affine of a volume with oblique voxel axes (a NIfTI file has to have
+these axes, as one whose main header was made from the volume); ECAT7, Philips and
+Interfile files cannot store a rotation: the volume is resampled onto axes parallel to the
+patient axes as ``File.oblique`` says (``File.resampled`` tells whether it was). The images
+of a DICOM series hold 16 bit integers with a scale factor per slice: values that are no
+whole numbers are rounded to 1/32767 of the largest value of their slice.
 )doc")
 
     .def("attributes", &fileAttributes, py::sig("def attributes(self) -> dict[str, typing.Any]"), R"doc(
@@ -1303,7 +1339,10 @@ written, without the frames.
 close the file (files created for writing are completed); a file created without a
 source file is removed if no volume was written, a NIfTI file of several frames if not
 all of them were written (ValueError). An HDF5 file gets its name now: if it cannot be
-completed, there is no new file (OSError).
+completed, there is no new file (OSError). A DICOM series gets its directory now, if all
+of its frames were written (otherwise ValueError, and nothing is written); an existing
+directory is replaced only if it is empty or holds nothing but the images of one DICOM
+series (otherwise OSError).
 )doc")
     .def("__enter__", [](py::object self) { return self; }, py::sig("def __enter__(self) -> File"))
     .def("__exit__", [](MedIOFile& self, const py::object& type, const py::object&, const py::object&) {
@@ -1384,14 +1423,23 @@ Create a file for writing. The format is taken from the file name (.v: ECAT7,
 .nii/.nii.gz/.hdr: NIfTI-1, .img/.syn: Philips image/Syntegra, .hv: Interfile as written by
 STIR, with the data file .v, .h5/.hdf5/.hdf: HDF5 and .mnc: a MINC 2 file if libmedio has HDF5 support) unless ``format`` (pmedio.Format) is given. An existing file is replaced only with ``overwrite=True``.
 
+``format=pmedio.Format.DICOM`` creates a new DICOM series of PET images in the directory
+``path`` (docs/dicom.md): one file per slice, with new UIDs of the series and its images.
+Images of another modality than PT (the attribute ``"Modality"`` of the section ``"DICOM"``,
+e.g. of a CT series given as ``like``) are not written yet (ValueError). The directory
+exists when the file is closed and all of its frames were written; with ``overwrite=True``
+an existing directory is replaced if it is empty or holds nothing but the images of one
+DICOM series.
+
 - With ``like`` (a file opened with ``pmedio.open()``) the file gets the main header of the
   source, converted into the target format: number of frames, patient and isotope data,
   calibration, and for NIfTI files the datatype, scaling and orientation.
 - Without ``like`` the main header is made from the first volume written: geometry, and for
   NIfTI files the datatype and scaling. ``frames`` is the number of frames the file will
-  hold (default 1; NIfTI files cannot hold more, the other formats take more frames
-  anyway). A NIfTI file of several frames stores the physical values (float32, float64 for
-  float64 data). A file closed without a volume is removed.
+  hold (default 1; NIfTI files cannot hold more and DICOM series need all of them, the
+  other formats take more frames anyway). A NIfTI file of several frames stores the
+  physical values (float32, float64 for float64 data). A file closed without a volume is
+  removed.
 
 ``attributes`` are header attributes to set, as returned by ``File.attributes()``: DICOM
 keywords (e.g. ``{"PatientWeight": 72.5}``) or native fields in the section of the format.
@@ -1574,8 +1622,9 @@ patient axes (see ``File.oblique``, ``File.interpolation``, ``File.oblique_toler
       py::sig("def save(path: str | os.PathLike[str], image: Image | numpy.typing.ArrayLike, like: File | None = None, "
               "format: str | None = None, overwrite: bool | None = False, layout: str | None = None, oblique: str | None = None, "
               "interpolation: str | None = None, oblique_tolerance: float | None = None) -> None"), R"doc(
-Write an image (pmedio.Image, or an array with identity affine) into an ECAT7, NIfTI, Philips or
-Interfile file; the format is taken from the file name unless ``format`` is given. The main header is
+Write an image (pmedio.Image, or an array with identity affine) into an ECAT7, NIfTI, Philips,
+Interfile or HDF5 file or, with ``format=pmedio.Format.DICOM``, as a new DICOM series of PET
+images into the directory ``path``; the format is taken from the file name unless ``format`` is given. The main header is
 made from the image (see pmedio.create()) or converted from ``like``; the attributes of the
 image are set in it. Integer data is stored as integers, float data as float (NIfTI files of
 several frames: float32/float64). Nothing is written if the image is invalid, and no file is
@@ -1583,7 +1632,7 @@ left behind if writing fails; an existing file is replaced only with ``overwrite
 ``layout="itk"`` writes an HDF5 file as image of ITK, ``layout="minc"`` or a file name that
 ends with .mnc as MINC 2 file (see pmedio.create()).
 An image with oblique voxel axes (an affine with a rotation) keeps its affine in NIfTI and
-HDF5 files. ECAT7, Philips and Interfile files cannot store a rotation: the image is
+HDF5 files and in DICOM series. ECAT7, Philips and Interfile files cannot store a rotation: the image is
 resampled onto axes parallel to the patient axes when it is saved into them, which changes
 its values and usually its shape (``oblique``, ``interpolation`` and ``oblique_tolerance``
 as for ``File.oblique``, ``File.interpolation`` and ``File.oblique_tolerance``; with

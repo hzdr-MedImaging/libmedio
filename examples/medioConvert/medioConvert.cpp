@@ -18,13 +18,13 @@
 */
 
 // medioConvert - converts an image file of any format libmedio reads into any format it
-// writes (ECAT7, NIfTI, Philips, Interfile, HDF5).
+// writes (ECAT7, NIfTI, Philips, Interfile, HDF5, DICOM).
 //
 // The program is also installed under the names <source>2<target> (links to it, or
 // copies where links are not available), e.g. ecat2nifti, ecat2hdf5, hdf52nifti or
 // philips2ecat. The name the program is called with selects the conversion: the input
 // has to be a file of the source format, and the output defaults to the input file name
-// with the extension of the target format.
+// with the extension of the target format (a DICOM series: the directory with this name).
 //
 // ECAT7 and Philips files are converted into NIfTI and back by CNIFTIConverter (see
 // CNIFTIConverter.h for the voxel values, geometry and metadata of the written file),
@@ -64,7 +64,8 @@ struct FormatName
 {
   const char* name;
   CMedIOData::Format format;
-  const char* extension;   // of a new file, NULL: the format cannot be written
+  const char* extension;   // of a new file (DICOM: of the directory of a new series),
+                           // NULL: the format cannot be written
 };
 
 const FormatName formatNames[] = {
@@ -74,7 +75,7 @@ const FormatName formatNames[] = {
   { "interfile", CMedIOData::Interfile, ".hv" },
   { "hdf5", CMedIOData::HDF5, ".h5" },
   { "micropet", CMedIOData::ConcordeMicropet, NULL },
-  { "dicom", CMedIOData::DICOM, NULL }
+  { "dicom", CMedIOData::DICOM, ".dicom" }
 };
 
 const FormatName* formatOfName(const QString& name)
@@ -144,13 +145,21 @@ const char* const resampleHelp =
   "its values are interpolated linearly onto a grid enclosing the image (float32;\n"
   "nifti2ecat and nifti2philips: 16 bit integers). A message tells when this is done.\n"
   "  --resample[=linear|nearest]\n"
-  "                  resample such images for every output format, also NIfTI and\n"
-  "                  HDF5, with linear interpolation or the value of the closest voxel\n"
+  "                  resample such images for every output format, also NIfTI, HDF5\n"
+  "                  and DICOM, with linear interpolation or the value of the closest\n"
+  "                  voxel\n"
   "  --no-resample   never resample: the conversion into a format without rotation fails\n"
   "  --oblique-tolerance=<voxels>\n"
   "                  axes that are off the patient axes by at most this distance at\n"
   "                  the corners of the image are taken as the patient axes without\n"
   "                  resampling (default 0.1)\n";
+
+const char* const dicomHelp =
+  "A DICOM series is written into the directory given as output, as PET images (one\n"
+  "file per slice, 16 bit integers with a scale factor per slice) with new series\n"
+  "and instance UIDs. Images of another modality than PT are not written. The\n"
+  "directory is created; an existing one is only replaced if it is empty or holds\n"
+  "nothing but the images of one DICOM series.\n";
 
 QByteArray local(const QString& text)
 {
@@ -222,10 +231,10 @@ void usage(const char* name)
        << "as its directory or as one of its files." << endl
        << endl
        << "Options:" << endl
-       << "  -f, --format <format>  format of the output: ecat, nifti, philips, interfile or" << endl
-       << "                         hdf5. Default: the format of the output file name (.v," << endl
-       << "                         .nii, .nii.gz, .hdr, .img, .syn, .hv, .h5, .hdf5, .hdf," << endl
-       << "                         .mnc)" << endl
+       << "  -f, --format <format>  format of the output: ecat, nifti, philips, interfile," << endl
+       << "                         hdf5 or dicom. Default: the format of the output file" << endl
+       << "                         name (.v, .nii, .nii.gz, .hdr, .img, .syn, .hv, .h5," << endl
+       << "                         .hdf5, .hdf, .mnc); a DICOM series needs --format dicom" << endl
        << "      --layout <layout>  layout of an HDF5 file: medio (MEDIO-IMAGE, the layout of" << endl
        << "                         libmedio, default), itk (an image as ITK reads and" << endl
        << "                         writes it) or minc (a MINC 2 file, default for .mnc)" << endl
@@ -243,6 +252,8 @@ void usage(const char* name)
        << "libmedio was built with HDF5 support"
        << (CHDF5File::hasSupport() ? " (this one was)." : " (this one was not).") << endl
        << endl
+       << dicomHelp
+       << endl
        << "Called as <source>2<target>, e.g. ecat2nifti, ecat2hdf5 or hdf52nifti, the program" << endl
        << "converts files of the source format into the target format, see" << endl
        << "<source>2<target> --help." << endl;
@@ -251,11 +262,22 @@ void usage(const char* name)
 void usageOfAlias(const char* name, const FormatName& source, const FormatName& target)
 {
   const bool hdf5 = (target.format == CMedIOData::HDF5);
+  const bool dicom = (target.format == CMedIOData::DICOM);
   cout << "Usage: " << name << (hdf5 ? " [--layout medio|itk|minc]" : "") << " [options] <input> [output]" << endl
        << endl
-       << "Converts an image file of the format " << source.name << " into the format " << target.name << "." << endl
-       << "The output defaults to the input file name with the extension " << target.extension << "; an" << endl
-       << "existing output file is replaced." << endl;
+       << "Converts an image file of the format " << source.name << " into the format " << target.name << "." << endl;
+  if(dicom)
+  {
+    cout << "The output is the directory of the new series. It defaults to the input file" << endl
+         << "name with the extension " << target.extension << "." << endl
+         << endl
+         << dicomHelp;
+  }
+  else
+  {
+    cout << "The output defaults to the input file name with the extension " << target.extension << "; an" << endl
+         << "existing output file is replaced." << endl;
+  }
   if(source.format == CMedIOData::DICOM)
   {
     cout << "The input is the directory of a DICOM series or one of its files; the files of" << endl
@@ -499,7 +521,7 @@ double obliqueDeviation(const QString& input)
 bool isResampled(const QString& input, CMedIOData::Format target)
 {
   const CMedIOData::ObliqueHandling handling = CMedIOData::defaultObliqueHandling();
-  const bool rotation = (target == CMedIOData::NIFTI || target == CMedIOData::HDF5);
+  const bool rotation = (target == CMedIOData::NIFTI || target == CMedIOData::HDF5 || target == CMedIOData::DICOM);
   return (handling == CMedIOData::ResampleAlways || (handling == CMedIOData::ResampleIfNeeded && rotation == false)) &&
          obliqueDeviation(input) > CMedIOData::defaultObliqueTolerance();
 }
@@ -561,7 +583,9 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
     static_cast<CHDF5File*>(out.data())->setNewFileLayout(newFileLayout);
 
   // the output must not be one of the files of the input (e.g. the data file .v of an
-  // Interfile header .hv)
+  // Interfile header .hv), and a new DICOM series, which replaces its directory, not be
+  // written into the directory of the input
+  const bool series = (out->dataFormat() == CMedIOData::DICOM);
   foreach(const QString& written, out->fileNames())
   {
     foreach(const QString& read, in->fileNames())
@@ -569,6 +593,11 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
       if(sameFile(written, read))
       {
         error = QString("the output '%1' is a file of the input").arg(written);
+        return false;
+      }
+      if(series && sameFile(written, QFileInfo(read).absolutePath()))
+      {
+        error = QString("the output '%1' is the directory of the input").arg(written);
         return false;
       }
     }
@@ -590,7 +619,7 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
      obliqueDeviation(input) > CMedIOData::defaultObliqueTolerance())
   {
     error = QString("'%1' has oblique voxel axes (an affine with a rotation), which %2 files cannot store: "
-                    "write a NIfTI or HDF5 file, or let the image be resampled (without --no-resample)")
+                    "write a NIfTI or HDF5 file or a DICOM series, or let the image be resampled (without --no-resample)")
             .arg(input, nameOfFormat(target) ? nameOfFormat(target)->name : "these");
     return false;
   }
@@ -607,16 +636,20 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
   const QScopedPointer<CMedIOHeader> mainHeader(header);
 
   CHDF5File* const hdf5 = (out->dataFormat() == CMedIOData::HDF5) ? static_cast<CHDF5File*>(out.data()) : NULL;
+  CDicomFile* const dicom = series ? static_cast<CDicomFile*>(out.data()) : NULL;
   if(out->open(QIODevice::WriteOnly) == false)
   {
     error = hdf5 ? QString("unable to create '%1': %2").arg(output, hdf5->openError())
-                 : QString("unable to create '%1'").arg(output);
+                 : (dicom ? QString("unable to create '%1': %2").arg(output, dicom->openError())
+                          : QString("unable to create '%1'").arg(output));
     return false;
   }
 
+  // (a DICOM series tells why it cannot be written, e.g. images of another modality than PT)
   bool result = out->writeMainHeader(*mainHeader);
   if(result == false)
-    error = QString("unable to write the main header of '%1'").arg(output);
+    error = QString("unable to write the main header of '%1'").arg(output) +
+            (dicom && dicom->openError().isEmpty() == false ? ": " + dicom->openError() : QString());
 
   // every frame as volume (values, positions of the voxels, frame timing), numbered 1..n
   for(int k = 0; result && k < frames.size(); k++)
@@ -629,7 +662,8 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
     }
     else if(out->writeVolume(volume, static_cast<short>(k + 1)) == false)
     {
-      error = QString("unable to write frame %1 into '%2'").arg(k + 1).arg(output);
+      error = QString("unable to write frame %1 into '%2'").arg(k + 1).arg(output) +
+              (dicom && dicom->openError().isEmpty() == false ? ": " + dicom->openError() : QString());
       result = false;
     }
   }
@@ -644,6 +678,18 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
       result = false;
     }
     hdf5->close();
+  }
+  else if(dicom != NULL)
+  {
+    // a DICOM series gets its directory when it is complete; otherwise there is no new
+    // directory, and an existing one is left as it is (a series without all of its
+    // frames is not completed)
+    if(result && dicom->finish() == false)
+    {
+      error = QString("unable to complete '%1': %2").arg(output, dicom->openError());
+      result = false;
+    }
+    dicom->close();
   }
   else
   {
@@ -841,7 +887,7 @@ int main(int argc, char* argv[])
       if(given == NULL || given->extension == NULL)
       {
         cerr << "Error: '" << local(value).constData() << "' is no format to write (ecat, nifti, philips, "
-             << "interfile, hdf5)" << endl;
+             << "interfile, hdf5, dicom)" << endl;
         return 1;
       }
       format = given->format;
@@ -871,7 +917,7 @@ int main(int argc, char* argv[])
   {
     cerr << "Error: unknown file format of '" << local(files[1]).constData()
          << "' (.v: ECAT7, .nii/.nii.gz/.hdr: NIfTI, .img/.syn: Philips, .hv: Interfile, "
-         << ".h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give it with --format" << endl;
+         << ".h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give it with --format (a DICOM series: --format dicom)" << endl;
     return 1;
   }
 

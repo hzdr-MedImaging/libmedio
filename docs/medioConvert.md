@@ -1,9 +1,10 @@
 # Converting between all formats: medioConvert
 The command line tool `medioConvert` converts a complete image file of any
 format libmedio reads (ECAT7, NIfTI, Philips, Interfile, microPET, HDF5, DICOM
-series) into any format it writes (ECAT7, NIfTI, Philips, Interfile, HDF5):
+series) into any format it writes (ECAT7, NIfTI, Philips, Interfile, HDF5, DICOM
+series of PET images):
 ```bash
-medioConvert [-f|--format ecat|nifti|philips|interfile|hdf5] [--layout medio|itk|minc]
+medioConvert [-f|--format ecat|nifti|philips|interfile|hdf5|dicom] [--layout medio|itk|minc]
              [--resample[=linear|nearest] | --no-resample] [--oblique-tolerance=<voxels>]
              [-2] [--float] [--sidecar] [--no-extension] <input> <output>
 ```
@@ -21,6 +22,16 @@ NIfTI, see [NIfTI](nifti.md); other conversions refuse them.
 A DICOM series is given as its directory or as one of its files, see
 [DICOM](dicom.md): `medioConvert study/pet/ pet.nii.gz`.
 
+A DICOM series is written with `--format dicom` (or by `<source>2dicom`) into
+the directory given as output, as the name of a directory tells no format:
+`medioConvert --format dicom pet.v study/pet-new/`. Written are PET images
+(modality PT), one file per slice (`IM000001.dcm`, ...); a source of another
+modality, e.g. a CT or MR series, is refused, see
+[Writing series](dicom.md#writing-series). The directory gets its name when
+the series is complete. An existing directory is replaced if it is empty or
+holds nothing but the images of one DICOM series; a series is not written into
+a directory with other files, and not into the directory of its input.
+
 ## One program per conversion
 The same program is installed under a name per conversion,
 `<source>2<target>`, as symbolic link to `medioConvert` (as copy on Windows):
@@ -30,14 +41,19 @@ ecat2hdf5 pet.v                # writes pet.h5
 hdf52nifti pet.h5 pet.nii.gz
 interfile2ecat pet.hv out.v
 dicom2nifti study/pet/         # writes study/pet.nii
+ecat2dicom pet.v               # writes the series into the directory pet.dicom
+nifti2dicom pet.nii.gz study/pet-new/
 ```
 - Called as `<source>2<target>` the program takes `<input> [output]` (and the
   options for images with oblique voxel axes, see below). The
   input has to be a file of the source format, and the output is written in
   the target format whatever its name is; it defaults to the name of the input
-  with the extension of the target (`.v`, `.nii`, `.img`, `.hv`, `.h5`).
+  with the extension of the target (`.v`, `.nii`, `.img`, `.hv`, `.h5`; the
+  directory of a DICOM series gets the suffix `.dicom`).
 - Sources are `ecat`, `nifti`, `philips`, `interfile`, `micropet`, `dicom` and
-  `hdf5`, targets `ecat`, `nifti`, `philips`, `interfile` and `hdf5`. The names
+  `hdf5`, targets `ecat`, `nifti`, `philips`, `interfile`, `hdf5` and `dicom`
+  (there is no `dicom2dicom`: `medioConvert --format dicom` writes a PET series
+  as a new one). The names
   with `hdf5` are only installed if libmedio has HDF5 support.
 - The default output of a DICOM series given as directory is named after the
   directory (`study/pet/` gives `study/pet.nii`), the one of a file of the
@@ -60,15 +76,18 @@ is converted into the one of the target format:
 - the physical values, the position of every voxel, the start and duration
   of every frame and the header attributes the target format stores are kept;
 - the values are stored as the target writes volumes (e.g. float32 in HDF5
-  files and in NIfTI files of several frames);
+  files and in NIfTI files of several frames; 16 bit integers with a scale
+  factor per slice in DICOM series, which rounds other values to 1.5e-5 of the
+  largest value of their slice);
 - the attributes of the frames are kept as far as the target has a place
-  for them (`DecayFactor`: ECAT7, NIfTI, HDF5; `DeadTimeFactor`: Philips,
-  NIfTI, HDF5), and Philips files store no unit;
+  for them (`DecayFactor`: ECAT7, NIfTI, HDF5, DICOM series of decay corrected
+  images; `DeadTimeFactor`: Philips, NIfTI, HDF5, DICOM), and Philips files
+  store no unit;
 - of files with several gates or bed positions, the frames of the first gate
   and bed are converted.
 - an image with oblique voxel axes (e.g. an HDF5 or NIfTI file with a rotated
-  affine) keeps its affine in NIfTI and HDF5 files, and is resampled for the
-  formats without rotation, see below.
+  affine) keeps its affine in NIfTI and HDF5 files and in DICOM series, and is
+  resampled for the formats without rotation, see below.
 
 ## Images with oblique voxel axes
 ECAT7, Philips and Interfile files cannot store a rotation. An image with

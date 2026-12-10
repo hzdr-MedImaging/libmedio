@@ -196,11 +196,26 @@ class CDicomDataSet
     //! @brief true if the element has at least count numbers
     bool hasNumbers(quint32 tag, int count = 1) const;
 
-    //! @brief text of a string value in Latin-1 (ISO_IR 100), shortened to maxLength()
-    //!        of the VR; a backslash, which separates values in DICOM, is replaced by a
-    //!        space unless the text holds several values
+    //! @brief text of a string value in Latin-1 (ISO_IR 100) or UTF-8 (ISO_IR 192),
+    //!        shortened to the maxLength() characters of the VR; a backslash, which
+    //!        separates values in DICOM, is replaced by a space unless the text holds
+    //!        several values
     //! @param nonAscii set to true if the text has characters beyond ASCII (not changed otherwise)
-    static QByteArray encodeText(const QString& text, const QByteArray& vr, bool multiple = false, bool* nonAscii = NULL);
+    static QByteArray encodeText(const QString& text, const QByteArray& vr, bool multiple = false, bool* nonAscii = NULL,
+                                 bool utf8 = false);
+
+    //! @brief a number as value of DS: the shortest decimal string giving the number
+    //!        again, rounded to the 16 characters of DS if it needs more; empty for a
+    //!        number that is not finite
+    static QByteArray encodeDecimal(double value);
+
+    //! @brief set an element with text, encoded as setUtf8() says (several values are
+    //!        separated by a backslash)
+    void setText(quint32 tag, const QByteArray& vr, const QString& text);
+    //! @brief set an element of the VR DS with the numbers (see encodeDecimal())
+    void setDecimals(quint32 tag, const QList<double>& values);
+    //! @brief set an element of the VR US with one number
+    void setUnsigned(quint32 tag, quint16 value);
 
     //! @brief FD values of an element as numbers multiplied by factor; empty if the value
     //!        is no array of finite doubles
@@ -213,7 +228,10 @@ class CDicomDataSet
     // attributes of CMedIOHeaderDictionary
 
     //! @brief set the element of an attribute from its JSON value; attributes DICOM
-    //!        stores in a sequence are set in the first item of that sequence
+    //!        stores in a sequence are set in the first item of that sequence. A code
+    //!        is set in the first item of its code sequence, whose other elements and
+    //!        the other items of the sequence are kept. Text is encoded in Latin-1 or
+    //!        UTF-8 (see setUtf8()).
     //! @return false (nothing changed) if the value cannot be encoded
     bool setAttribute(const CMedIOHeaderDictionary::Entry& entry, const QJsonValue& value);
 
@@ -233,8 +251,8 @@ class CDicomDataSet
     //!        ISO_IR 192 if its text is UTF-8)
     bool hasNonAscii() const;
 
-    //! @brief encode the text set by setAttribute() and fromJson() in UTF-8 (ISO_IR 192)
-    //!        instead of Latin-1 (ISO_IR 100), which is the default
+    //! @brief encode the text set by setAttribute(), setText() and fromJson() in UTF-8
+    //!        (ISO_IR 192) instead of Latin-1 (ISO_IR 100), which is the default
     void setUtf8(bool utf8);
     bool isUtf8() const;
 

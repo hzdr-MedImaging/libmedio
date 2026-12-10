@@ -38,7 +38,10 @@
 #include "CHDF5File.h"
 #include "CHDF5MainHeader.h"
 #include "CDicomFile.h"
+#include "CDicomMainHeader.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QString>
 
 #include <climits>
@@ -463,6 +466,7 @@ bool CMedIOData::writeMainHeader(CMedIOHeader& mainHeader)
     case CMedIOData::Philips: expected = CMedIOHeader::PhilipsMainHeader; break;
     case CMedIOData::Interfile: expected = CMedIOHeader::InterfileMainHeader; break;
     case CMedIOData::HDF5:    expected = CMedIOHeader::HDF5MainHeader;    break;
+    case CMedIOData::DICOM:   expected = CMedIOHeader::DicomMainHeader;   break;
     default:                  break;
   }
 
@@ -503,6 +507,10 @@ bool CMedIOData::writeMainHeader(CMedIOHeader& mainHeader)
 
       case CMedIOData::HDF5:
         result = static_cast<CHDF5File*>(this)->writeMainHeader(static_cast<const CHDF5MainHeader&>(mainHeader));
+      break;
+
+      case CMedIOData::DICOM:
+        result = static_cast<CDicomFile*>(this)->writeMainHeader(static_cast<const CDicomMainHeader&>(mainHeader));
       break;
 
       default:
@@ -547,7 +555,8 @@ QStringList CMedIOData::fileNames() const
     break;
 
     case CMedIOData::DICOM:
-      // the files of the open series; a series that is not open: the directory or file given
+      // the files of the open series, or of the new series written; a series that is not
+      // open: the directory or file given
       names = static_cast<const CDicomFile*>(this)->seriesFileNames();
       if(names.isEmpty())
         names << fileName();
@@ -570,11 +579,22 @@ bool CMedIOData::removeFiles()
   const QStringList names = fileNames();
   for(int i=0; i < names.size(); i++)
   {
+    // (the directory of a DICOM series is no file of it)
+    if(QFileInfo(names[i]).isDir())
+      continue;
     if(QFile::exists(names[i]) && QFile::remove(names[i]) == false)
     {
       W("unable to remove %s", names[i].toLocal8Bit().constData());
       result = false;
     }
+  }
+
+  // the directory of a DICOM series, if nothing else is in it
+  if(dataFormat() == CMedIOData::DICOM && names.isEmpty() == false && QFileInfo(names.first()).isDir() == false)
+  {
+    const QDir directory = QFileInfo(names.first()).absoluteDir();
+    if(QFileInfo(fileName()).isDir() && QDir(fileName()).absolutePath() == directory.absolutePath())
+      QDir().rmdir(directory.absolutePath());
   }
 
   RETURN(result);
@@ -614,6 +634,8 @@ int CMedIOData::requiredFrames(const CMedIOHeader& mainHeader)
     result = (nifti1->dim(0) > 3) ? nifti1->dim(4) : 1;
   else if(const CNIFTI2MainHeader* nifti2 = dynamic_cast<const CNIFTI2MainHeader*>(&mainHeader))
     result = (nifti2->dim(0) > 3) ? static_cast<int>(nifti2->dim(4)) : 1;
+  else if(const CDicomMainHeader* dicom = dynamic_cast<const CDicomMainHeader*>(&mainHeader))
+    result = qMax(dicom->numFrames(), 1);
 
   RETURN(result);
   return result;

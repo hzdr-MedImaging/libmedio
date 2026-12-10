@@ -15,6 +15,7 @@ image$attributes$PatientWeight       # header attributes (named list)
 image$data <- image$data * 2
 writeMedio(image, "image.nii.gz")    # format from the file name (.v, .nii, .nii.gz, .hdr, .img, .syn, .hv, .h5)
 writeMedio(image, "image.v", like = "source.v", overwrite = TRUE)  # main header of a source file
+writeMedio(image, "series", format = "dicom")  # a DICOM series of PET images, one file per slice in the directory
 ```
 
 - `readMedio(fname, frames = c(3, 1), orientation = ...)` selects frames by

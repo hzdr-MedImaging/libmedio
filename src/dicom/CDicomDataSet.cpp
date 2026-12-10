@@ -311,6 +311,8 @@ class Decoder
     bool m_stopped;
 };
 
+QByteArray decimalString(double d);
+
 //---------------------------------------------------------------------------------------------
 // values of the attributes of CMedIOHeaderDictionary
 
@@ -322,13 +324,13 @@ const struct { const char* key; quint32 tag; const char* vr; } codeFields[] = {
 };
 
 // value of an attribute in the encoding of its VR, empty if not possible
-QByteArray encodedValue(const CMedIOHeaderDictionary::Entry& entry, const QJsonValue& v, bool* nonAscii)
+QByteArray encodedValue(const CMedIOHeaderDictionary::Entry& entry, const QJsonValue& v, bool* nonAscii, bool utf8)
 {
   const QByteArray vr(entry.vr);
 
   switch(entry.type) {
     case CMedIOHeaderDictionary::String:
-      return CDicomDataSet::encodeText(v.toString(), vr, false, nonAscii);
+      return CDicomDataSet::encodeText(v.toString(), vr, false, nonAscii, utf8);
 
     case CMedIOHeaderDictionary::Number: {
       const double d = v.toDouble();
@@ -374,29 +376,37 @@ QByteArray encodedValue(const CMedIOHeaderDictionary::Entry& entry, const QJsonV
       for(int i=0; i < array.size(); i++) {
         if(i > 0)
           joined.append('\\');
-        joined.append(CDicomDataSet::encodeText(array[i].toString().replace(QChar('\\'), QChar(' ')), vr, true, nonAscii));
+        joined.append(CDicomDataSet::encodeText(array[i].toString().replace(QChar('\\'), QChar(' ')), vr, true, nonAscii, utf8));
       }
       return joined;
     }
 
     case CMedIOHeaderDictionary::Code:
-      break; // a sequence, see codeItem()
+      break; // a sequence, see setCode()
   }
 
   return QByteArray();
 }
 
-// data set of a code sequence item
-CDicomDataSet codeItem(const QJsonObject& code, bool* nonAscii)
+// set the code of a code sequence item: its other elements are kept
+// @return false (item not changed) if the code has none of the fields
+bool setCode(CDicomDataSet& item, const QJsonObject& code, bool* nonAscii, bool utf8)
 {
-  CDicomDataSet item;
+  CDicomDataSet fields;
   for(unsigned i=0; i < sizeof(codeFields) / sizeof(codeFields[0]); i++) {
     const QString s = code.value(QLatin1String(codeFields[i].key)).toString();
     if(s.isEmpty() == false)
-      item.insert(CDicomDataSet::Element(codeFields[i].tag, codeFields[i].vr,
-                                         CDicomDataSet::encodeText(s, codeFields[i].vr, false, nonAscii)));
+      fields.insert(CDicomDataSet::Element(codeFields[i].tag, codeFields[i].vr,
+                                           CDicomDataSet::encodeText(s, codeFields[i].vr, false, nonAscii, utf8)));
   }
-  return item;
+  if(fields.isEmpty())
+    return false;
+
+  for(unsigned i=0; i < sizeof(codeFields) / sizeof(codeFields[0]); i++)
+    item.remove(codeFields[i].tag);
+  foreach(const CDicomDataSet::Element& field, fields.elements())
+    item.insert(field);
+  return true;
 }
 
 // JSON value of a DICOM value, Undefined if it cannot be converted
@@ -792,20 +802,61 @@ bool CDicomDataSet::hasNumbers(quint32 tag, int count) const
   return numbers(tag, values) && values.size() >= count;
 }
 
-QByteArray CDicomDataSet::encodeText(const QString& text, const QByteArray& vr, bool multiple, bool* nonAscii)
+QByteArray CDicomDataSet::encodeText(const QString& text, const QByteArray& vr, bool multiple, bool* nonAscii, bool utf8)
 {
   QString s = text;
   if(multiple == false)
     s.replace(QChar('\\'), QChar(' '));
+
+  // (the lengths of the value representations count characters)
+  const int max = maxLength(vr);
+  if(max > 0 && s.size() > max) {
+    s.truncate(max);
+    if(s.isEmpty() == false && s.at(s.size() - 1).isHighSurrogate())
+      s.chop(1);
+  }
   for(int i=0; i < s.size(); i++) {
     if(s[i].unicode() > 127 && nonAscii != NULL)
       *nonAscii = true;
   }
-  QByteArray b = s.toLatin1();
-  const int max = maxLength(vr);
-  if(max > 0 && b.size() > max)
-    b = b.left(max);
-  return b;
+  return utf8 ? s.toUtf8() : s.toLatin1();
+}
+
+QByteArray CDicomDataSet::encodeDecimal(double value)
+{
+  return std::isfinite(value) ? decimalString(value) : QByteArray();
+}
+
+void CDicomDataSet::setText(quint32 tag, const QByteArray& vr, const QString& text)
+{
+  // (the length of every value is limited)
+  QByteArray value;
+  const bool single = (vr == "LT" || vr == "ST" || vr == "UT" || vr == "UR");
+  const QStringList parts = single ? QStringList(text) : text.split(QChar('\\'));
+  for(int i=0; i < parts.size(); i++) {
+    if(i > 0)
+      value.append('\\');
+    value.append(encodeText(parts[i], vr, true, &m_bNonAscii, m_bUtf8));
+  }
+  insert(Element(tag, vr, value));
+}
+
+void CDicomDataSet::setDecimals(quint32 tag, const QList<double>& values)
+{
+  QByteArray value;
+  for(int i=0; i < values.size(); i++) {
+    if(i > 0)
+      value.append('\\');
+    value.append(encodeDecimal(values[i]));
+  }
+  insert(Element(tag, "DS", value));
+}
+
+void CDicomDataSet::setUnsigned(quint32 tag, quint16 value)
+{
+  QByteArray bytes;
+  append16(bytes, value);
+  insert(Element(tag, "US", bytes));
 }
 
 QJsonArray CDicomDataSet::decodeDoubles(const QByteArray& value, bool bigEndian, double factor)
@@ -848,30 +899,39 @@ bool CDicomDataSet::setAttribute(const CMedIOHeaderDictionary::Entry& entry, con
   e.tag = entry.tag;
   e.vr = entry.vr;
 
-  if(entry.type == CMedIOHeaderDictionary::Code) {
-    const CDicomDataSet item = codeItem(value.toObject(), &m_bNonAscii);
-    if(item.isEmpty())
-      return false;
-    e.vr = "SQ";
-    e.items.append(item);
-  } else {
-    e.value = encodedValue(entry, value, &m_bNonAscii);
-    if(e.value.isEmpty() || encodeElement(e.tag, e.vr, e.value).isEmpty())
-      return false;
-  }
-
-  if(entry.sequence == 0) {
-    insert(e);
-  } else {
-    // the first item of the sequence holding the attribute
-    Element sequence(entry.sequence, "SQ", QByteArray());
-    if(const Element* existing = find(entry.sequence))
+  // the data set holding the element: this one, or the first item of a sequence
+  Element sequence(entry.sequence, "SQ", QByteArray());
+  if(entry.sequence != 0) {
+    const Element* existing = find(entry.sequence);
+    if(existing != NULL && existing->vr == "SQ")
       sequence = *existing;
     if(sequence.items.isEmpty())
       sequence.items.append(CDicomDataSet());
-    sequence.items[0].insert(e);
-    insert(sequence);
   }
+  CDicomDataSet& target = (entry.sequence != 0) ? sequence.items[0] : *this;
+
+  if(entry.type == CMedIOHeaderDictionary::Code) {
+    // the code of the first item of the code sequence, whose other elements and the
+    // other items of the sequence are kept
+    e.vr = "SQ";
+    const Element* existing = target.find(entry.tag);
+    if(existing != NULL && existing->vr == "SQ")
+      e.items = existing->items;
+    if(e.items.isEmpty())
+      e.items.append(CDicomDataSet());
+    if(setCode(e.items[0], value.toObject(), &m_bNonAscii, m_bUtf8) == false)
+      return false;
+  } else {
+    bool nonAscii = false;
+    e.value = encodedValue(entry, value, &nonAscii, m_bUtf8);
+    if(e.value.isEmpty() || encodeElement(e.tag, e.vr, e.value).isEmpty())
+      return false;
+    m_bNonAscii = m_bNonAscii || nonAscii;
+  }
+
+  target.insert(e);
+  if(entry.sequence != 0)
+    insert(sequence);
 
   return true;
 }

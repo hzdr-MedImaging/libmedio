@@ -43,6 +43,7 @@
 #include "CDicomFile.h"
 #include "CDicomFrameHeader.h"
 #include "CDicomMainHeader.h"
+#include "CDicomSeriesWriter.h"
 #include "MedIOLimits.h"
 
 #include <QJsonArray>
@@ -349,7 +350,13 @@ bool storesObliqueAxes(CMedIOData::Format format)
 
 bool needsPatientAxes(const CMedIOVolume& volume, CMedIOData::Format format, const ObliqueOptions& options)
 {
-  return (storesObliqueAxes(format) == false || options.handling == CMedIOData::ResampleAlways) && volume.hasObliqueAxes();
+  if(volume.hasObliqueAxes() == false)
+    return false;
+  if(storesObliqueAxes(format) == false || options.handling == CMedIOData::ResampleAlways)
+    return true;
+  // DICOM gives the directions of the rows and columns of an image, which are orthogonal:
+  // it stores a rotation, but no shear within the slices
+  return format == CMedIOData::DICOM && CDicomSeriesWriter::hasImageAxes(volume) == false;
 }
 
 bool alignVolume(CMedIOVolume& volume, const ObliqueOptions& options, bool* resampled)
@@ -766,6 +773,10 @@ bool matrixFromFrame(const CMedIOFrame& f, CMedIOData::Format format, QByteArray
       result = hdf5MatrixFromFrame(f, data, header);
     break;
 
+    case CMedIOData::DICOM:
+      result = dicomMatrixFromFrame(f, data, header);
+    break;
+
     default:
       result = unsupported(format, "converting matrices into this format");
     break;
@@ -800,6 +811,10 @@ bool mainHeaderFromFrame(const CMedIOFrame& f, CMedIOData::Format format, CMedIO
 
     case CMedIOData::HDF5:
       result = hdf5MainHeaderFromFrame(f, source, header);
+    break;
+
+    case CMedIOData::DICOM:
+      result = dicomMainHeaderFromFrame(f, header);
     break;
 
     default:
@@ -865,6 +880,10 @@ bool writeFrame(CMedIOData* file, short frame, const CMedIOFrame& source, bool* 
 
     case CMedIOData::HDF5:
       result = writeHdf5Frame(static_cast<CHDF5File*>(file), frame, f);
+    break;
+
+    case CMedIOData::DICOM:
+      result = writeDicomFrame(static_cast<CDicomFile*>(file), frame, f);
     break;
 
     default:

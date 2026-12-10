@@ -137,19 +137,6 @@ QString withoutFractionZeros(const QString& text)
   return text.left(pos) + (digits.isEmpty() ? QString() : "." + digits) + text.mid(pos + fraction.matchedLength());
 }
 
-// the time within a frame that its Frame Reference Time gives if it is weighted with
-// the decay: the time the activity equals its mean of the frame at (the middle of the
-// frame without a half life)
-double meanTime(double duration, double halfLife)
-{
-  if(halfLife > 0.0 && duration > 0.0) {
-    const double x = std::log(2.0) * duration / halfLife;
-    if(x > 1e-9)
-      return duration / x * std::log(x / (1.0 - std::exp(-x)));
-  }
-  return duration / 2.0;
-}
-
 CMedIOVolume::DataType storedType(quint32 pixelTag, int bitsAllocated, bool isSigned)
 {
   if(pixelTag == DicomTag::FloatPixelData)
@@ -227,51 +214,6 @@ qint64 valueSize(const CDicomDataSet::Element& e)
   return size;
 }
 
-// elements that are no part of the section: group lengths, the pixels with their overlays
-// and curves, the character set the text is decoded with, and what the volumes give: the
-// matrix, the stored values, their scaling and the position of an image
-bool isLayoutElement(quint32 tag)
-{
-  const quint32 group = tag >> 16;
-  if((tag & 0xFFFF) == 0 || group == 0x0002 || group == 0x7FE0 || (group & 0xFF01) == 0x5000 ||
-     (group & 0xFF01) == 0x6000)
-    return true;
-
-  switch(tag) {
-    case DicomTag::SpecificCharacterSet:
-    case DicomTag::SOPInstanceUID:
-    case DicomTag::InstanceNumber:
-    case DicomTag::ImagePositionPatient:
-    case DicomTag::ImageOrientationPatient:
-    case 0x00201041:   // Slice Location
-    case DicomTag::SpacingBetweenSlices:
-    case 0x00200105:   // Number of Temporal Positions
-    case DicomTag::SamplesPerPixel:
-    case DicomTag::PhotometricInterpretation:
-    case 0x00280006:   // Planar Configuration
-    case DicomTag::NumberOfFrames:
-    case DicomTag::Rows:
-    case DicomTag::Columns:
-    case DicomTag::PixelSpacing:
-    case DicomTag::BitsAllocated:
-    case DicomTag::BitsStored:
-    case DicomTag::HighBit:
-    case DicomTag::PixelRepresentation:
-    case 0x00280106:   // Smallest Image Pixel Value
-    case 0x00280107:   // Largest Image Pixel Value
-    case DicomTag::RescaleIntercept:
-    case DicomTag::RescaleSlope:
-    case DicomTag::NumberOfSlices:
-    case 0x00540101:   // Number of Time Slices
-    case DicomTag::ImageIndex:
-    case DicomTag::DataSetTrailingPadding:
-      return true;
-    default:
-      break;
-  }
-  return false;
-}
-
 // true if the element has text that is not the same in every character set
 bool dependsOnCharacterSet(const CDicomDataSet::Element& e)
 {
@@ -334,6 +276,61 @@ QJsonObject sectionOf(CDicomDataSet elements, bool main)
 }
 
 } // namespace
+
+// elements that are no part of the section: group lengths, the pixels with their overlays
+// and curves, the character set the text is decoded with, and what the volumes give: the
+// matrix, the stored values, their scaling and the position of an image
+bool CDicomSeries::isLayoutElement(quint32 tag)
+{
+  const quint32 group = tag >> 16;
+  if((tag & 0xFFFF) == 0 || group == 0x0002 || group == 0x7FE0 || (group & 0xFF01) == 0x5000 ||
+     (group & 0xFF01) == 0x6000)
+    return true;
+
+  switch(tag) {
+    case DicomTag::SpecificCharacterSet:
+    case DicomTag::SOPInstanceUID:
+    case DicomTag::InstanceNumber:
+    case DicomTag::ImagePositionPatient:
+    case DicomTag::ImageOrientationPatient:
+    case 0x00201041:   // Slice Location
+    case DicomTag::SpacingBetweenSlices:
+    case 0x00200105:   // Number of Temporal Positions
+    case DicomTag::SamplesPerPixel:
+    case DicomTag::PhotometricInterpretation:
+    case 0x00280006:   // Planar Configuration
+    case DicomTag::NumberOfFrames:
+    case DicomTag::Rows:
+    case DicomTag::Columns:
+    case DicomTag::PixelSpacing:
+    case DicomTag::BitsAllocated:
+    case DicomTag::BitsStored:
+    case DicomTag::HighBit:
+    case DicomTag::PixelRepresentation:
+    case 0x00280106:   // Smallest Image Pixel Value
+    case 0x00280107:   // Largest Image Pixel Value
+    case DicomTag::RescaleIntercept:
+    case DicomTag::RescaleSlope:
+    case DicomTag::NumberOfSlices:
+    case 0x00540101:   // Number of Time Slices
+    case DicomTag::ImageIndex:
+    case DicomTag::DataSetTrailingPadding:
+      return true;
+    default:
+      break;
+  }
+  return false;
+}
+
+double CDicomSeries::meanTime(double duration, double halfLife)
+{
+  if(halfLife > 0.0 && duration > 0.0) {
+    const double x = std::log(2.0) * duration / halfLife;
+    if(x > 1e-9)
+      return duration / x * std::log(x / (1.0 - std::exp(-x)));
+  }
+  return duration / 2.0;
+}
 
 CDicomSeries::Image::Image()
   : seriesNumber(0), encapsulated(false), pixelLength(0), complete(true), pixelTag(0), rows(0), columns(0), samples(1),

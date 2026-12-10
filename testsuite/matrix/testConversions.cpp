@@ -18,15 +18,15 @@
 */
 
 // Conversions between all writable formats with the format independent interface:
-// every image test file (also the DICOM series, which are only read) is written into
-// every other writable format (ECAT7, NIfTI, Philips, Interfile) and read again, with
-// readVolume()/writeVolume() and with readMatrix()/writeMatrix(). The physical values,
-// the positions of the voxels,
+// every image test file is written into every other writable format (ECAT7, NIfTI,
+// Philips, Interfile, HDF5, DICOM) and read again, with readVolume()/writeVolume() and
+// with readMatrix()/writeMatrix(). The physical values, the positions of the voxels,
 // the frame timing, the stored data type and the attributes have to be those of the
 // source, except where a format cannot store them (see the exceptions below). Chains
 // of conversions through all formats keep them as well. A volume with oblique voxel
-// axes keeps its affine in the formats that store one (NIfTI, HDF5) and is brought onto
-// the patient axes for the others (ECAT7, Philips, Interfile), as the settings say.
+// axes keeps its affine in the formats that store one (NIfTI, HDF5, DICOM) and is
+// brought onto the patient axes for the others (ECAT7, Philips, Interfile), as the
+// settings say.
 
 #include <QtTest/QtTest>
 #include <QJsonArray>
@@ -63,8 +63,15 @@ const Target Targets[] = {
   { "NIfTI", ".nii", CMedIOData::NIFTI },
   { "Philips", ".img", CMedIOData::Philips },
   { "Interfile", ".hv", CMedIOData::Interfile },
-  { "HDF5", ".h5", CMedIOData::HDF5 }   // only with HDF5 support
+  { "HDF5", ".h5", CMedIOData::HDF5 },  // only with HDF5 support
+  { "DICOM", ".dicom", CMedIOData::DICOM } // a series: the directory of its images
 };
+
+// A DICOM series stores 16 bit integers with a scale factor per image (Rescale Slope).
+// 16 bit integers and whole numbers are stored as they are; other values are rounded to
+// the 65535 steps of the largest value of their slice, i.e. by at most half a step:
+// 0.5 / 32767 = 1.53e-5 of that value.
+const double DicomRounding = 1.6e-5;
 
 // the attributes compared, and those a format cannot store (they are not in its files)
 const char* const AttributeKeys[] = {
@@ -220,18 +227,22 @@ void compareFiles(const QString& sourceName, const QString& targetName, CMedIODa
       maxDifference = qMax(maxDifference, std::fabs(v.value(i) - w.value(i)));
       maxValue = qMax(maxValue, std::fabs(v.value(i)));
     }
-    QVERIFY2(maxDifference <= 1e-6 * maxValue,
+    const double tolerance = through.contains(CMedIOData::DICOM) ? DicomRounding : 1e-6;
+    QVERIFY2(maxDifference <= tolerance * maxValue,
              qPrintable(QString("frame %1: max. difference %2 (max. value %3)").arg(f + 1).arg(maxDifference).arg(maxValue)));
 
     // 16 bit integers stay integers (NIfTI files of several frames: the physical values);
     // HDF5 files always hold the physical values as float32 (docs/hdf5.md), so an image
-    // that was stored as HDF5 on its way has no integers anymore
+    // that was stored as HDF5 on its way has no integers anymore; the images of a DICOM
+    // series always hold 16 bit integers
     const bool niftiFrames = (format == CMedIOData::NIFTI && numbers.size() > 1);
     if(format == CMedIOData::HDF5)
     {
       QCOMPARE(w.dataType(), v.dataType() == CMedIOVolume::Float64 ? CMedIOVolume::Float64 : CMedIOVolume::Float32);
       QCOMPARE(w.scaleFactor(), 1.0);
     }
+    else if(format == CMedIOData::DICOM)
+      QCOMPARE(w.dataType(), CMedIOVolume::Int16);
     else if(v.dataType() == CMedIOVolume::Int16 && niftiFrames == false && through.contains(CMedIOData::HDF5) == false)
       QCOMPARE(w.dataType(), CMedIOVolume::Int16);
 
@@ -428,6 +439,10 @@ void TestConversions::chains_data()
   QTest::newRow("ECAT7 dynamic through HDF5") << "ecat/pet-dynamic.v" << (QStringList() << ".h5" << ".nii" << ".hdf5" << ".v");
   QTest::newRow("Siemens Interfile through HDF5")
       << "interfile/pet-bladder-dynamic.siemens/pet-bladder-dynamic.mhdr" << (QStringList() << ".h5" << ".hv" << ".hdf");
+  // (a DICOM series is not known by its name: the suffix of this test stands for it)
+  QTest::newRow("ECAT7 dynamic through DICOM") << "ecat/pet-dynamic.v" << (QStringList() << ".dicom" << ".hv" << ".v");
+  QTest::newRow("Siemens Interfile through DICOM")
+      << "interfile/pet-bladder-dynamic.siemens/pet-bladder-dynamic.mhdr" << (QStringList() << ".dicom" << ".hv");
 }
 
 void TestConversions::chains()
@@ -448,7 +463,7 @@ void TestConversions::chains()
   {
     const QString next = m_tmp.filePath(QString("chain-%1-%2%3").arg(QTest::currentDataTag()).arg(s).arg(suffixes[s])
                                             .replace(' ', '_'));
-    const CMedIOData::Format format = CMedIODataFactory::formatOfFileName(next);
+    const CMedIOData::Format format = next.endsWith(".dicom") ? CMedIOData::DICOM : CMedIODataFactory::formatOfFileName(next);
     QString error;
     QVERIFY2(convert(current, next, format, &error), qPrintable(error));
     through << format;
@@ -470,11 +485,15 @@ void TestConversions::volumeAttributes_data()
   // header (deadtimefac); HDF5: datasets per volume for both and FrameReferenceTime.
   // Interfile headers have keys of libmedio for the three, as STIR has none, and NIfTI
   // files store the frame attributes with their main header, not with the volumes written.
+  // The images of a DICOM series have the Dead Time Factor; a Decay Factor only if they
+  // are decay corrected (these are not), and as Frame Reference Time the time of the
+  // frame (its middle, 20 s and 40 s, without a half life), not another one.
   QTest::newRow("ECAT7") << 0 << (QStringList() << "DecayFactor");
   QTest::newRow("NIfTI") << 1 << QStringList();
   QTest::newRow("Philips") << 2 << (QStringList() << "DeadTimeFactor");
   QTest::newRow("Interfile") << 3 << (QStringList() << "DecayFactor" << "DeadTimeFactor" << "FrameReferenceTime");
   QTest::newRow("HDF5") << 4 << (QStringList() << "DecayFactor" << "DeadTimeFactor" << "FrameReferenceTime");
+  QTest::newRow("DICOM") << 5 << (QStringList() << "DeadTimeFactor");
 }
 
 void TestConversions::volumeAttributes()
@@ -620,9 +639,11 @@ void TestConversions::volumeAttributesOfFiles()
     // the attributes of the frame as readAttributes() gives them
     QCOMPARE(v.attributes(), f < sourceFrames.size() ? sourceFrames.at(f).toObject() : QJsonObject());
 
-    // ECAT7 and HDF5 files store the decay factor, Philips and HDF5 files the dead time factor
+    // ECAT7 and HDF5 files store the decay factor, Philips and HDF5 files and DICOM
+    // series the dead time factor
     const bool decay = (t.format == CMedIOData::ECAT || t.format == CMedIOData::NIFTI || t.format == CMedIOData::HDF5);
-    const bool deadTime = (t.format == CMedIOData::Philips || t.format == CMedIOData::NIFTI || t.format == CMedIOData::HDF5);
+    const bool deadTime = (t.format == CMedIOData::Philips || t.format == CMedIOData::NIFTI || t.format == CMedIOData::HDF5 ||
+                           t.format == CMedIOData::DICOM);
     if(decay && v.attributes().contains("DecayFactor"))
       QCOMPARE(w.attributes().value("DecayFactor"), v.attributes().value("DecayFactor"));
     if(deadTime && v.attributes().contains("DeadTimeFactor"))
@@ -713,6 +734,14 @@ QStringList existingFiles(const CMedIOData* file)
 // keeps its center: x = -5.1 + 2 i, y = -1.2 + 2.5 j, z = 10 - 3 k.
 namespace {
 
+// the difference allowed between the values of the test volume (1 to 24) read from a file
+// and the expected ones. Resampled values are no whole numbers, so the images of a DICOM
+// series hold them rounded (see DicomRounding)
+double valueTolerance(CMedIOData::Format format)
+{
+  return format == CMedIOData::DICOM ? 1e-4 + 24.0 * DicomRounding : 1e-4;
+}
+
 const double ResampledAffine[3][4] = { { 2.0, 0.0, 0.0, -6.1 }, { 0.0, 2.5, 0.0, -3.7 }, { 0.0, 0.0, -3.0, 10.0 } };
 const double CenteredAffine[3][4] = { { 2.0, 0.0, 0.0, -5.1 }, { 0.0, 2.5, 0.0, -1.2 }, { 0.0, 0.0, -3.0, 10.0 } };
 
@@ -766,14 +795,15 @@ void TestConversions::obliqueVolumes_data()
   QTest::addColumn<int>("target");
   QTest::addColumn<bool>("stored");
 
-  // NIfTI (qform/sform) and HDF5 (affine) store the directions of the voxel axes; ECAT7
-  // and Philips headers and Interfile headers as STIR writes them have voxel sizes and
-  // offsets only
+  // NIfTI (qform/sform), HDF5 (affine) and DICOM (Image Orientation (Patient)) store the
+  // directions of the voxel axes; ECAT7 and Philips headers and Interfile headers as STIR
+  // writes them have voxel sizes and offsets only
   QTest::newRow("ECAT7") << 0 << false;
   QTest::newRow("NIfTI") << 1 << true;
   QTest::newRow("Philips") << 2 << false;
   QTest::newRow("Interfile") << 3 << false;
   QTest::newRow("HDF5") << 4 << true;
+  QTest::newRow("DICOM") << 5 << true;
 }
 
 // Volumes with oblique axes written with writeVolume(): kept by the formats that store
@@ -909,7 +939,7 @@ void TestConversions::obliqueVolumes()
       if(QTest::currentTestFailed())
         QFAIL(c.name);
       for(qint64 i = 0; i < w.voxelCount(); i++)
-        QVERIFY2(std::fabs(w.value(i) - expected.value(i)) < 1e-4, c.name);
+        QVERIFY2(std::fabs(w.value(i) - expected.value(i)) < valueTolerance(t.format), c.name);
       QCOMPARE(w.frameStart(), 10.0 + 20.0 * f);
       QCOMPARE(w.frameDuration(), 20.0);
     }
@@ -927,7 +957,7 @@ void TestConversions::obliqueVolumes()
     const Target& next = Targets[k];
     if(next.format == CMedIOData::HDF5 && CHDF5File::hasSupport() == false)
       continue;
-    const bool keeps = (next.format == CMedIOData::NIFTI || next.format == CMedIOData::HDF5);
+    const bool keeps = (next.format == CMedIOData::NIFTI || next.format == CMedIOData::HDF5 || next.format == CMedIOData::DICOM);
     const QString converted = m_tmp.filePath(QString("oblique-%1-to-%2%3").arg(t.name, next.name, next.suffix));
     QString error;
     QVERIFY2(convert(name, converted, next.format, &error), qPrintable(QString(next.name) + ": " + error));
@@ -966,7 +996,7 @@ void TestConversions::obliqueVolumes()
     compareAffine(w, ResampledAffine, t.format);
     QCOMPARE(w.voxelCount(), expected.voxelCount());
     for(qint64 i = 0; i < w.voxelCount(); i++)
-      QVERIFY(std::fabs(w.value(i) - expected.value(i)) < 1e-4);
+      QVERIFY(std::fabs(w.value(i) - expected.value(i)) < valueTolerance(t.format));
     QCOMPARE(w.frameStart(), 30.0);
 
     // with a tolerance above the deviation: the voxels of the file on the closest axes
@@ -1002,7 +1032,7 @@ void TestConversions::obliqueVolumes()
   }
 }
 
-// An oblique NIfTI or HDF5 file read with readMatrix() and readMainHeader(): in the
+// An oblique NIfTI or HDF5 file or DICOM series read with readMatrix() and readMainHeader(): in the
 // representation of the formats without rotation the frames are on the patient axes (as
 // the settings of the file say), with headers describing them; written with
 // writeMatrix(), the matrix of the file itself is brought onto the patient axes by the
@@ -1012,9 +1042,10 @@ void TestConversions::obliqueMatrices_data()
   QTest::addColumn<int>("source");
   QTest::addColumn<int>("target");
 
-  for(int source = 1; source <= 4; source += 3)
-    for(int target = 0; target < 5; target++)
-      QTest::newRow(qPrintable(QString("%1 -> %2").arg(Targets[source].name, Targets[target].name))) << source << target;
+  const int sources[] = { 1, 4, 5 };
+  for(unsigned s = 0; s < sizeof(sources) / sizeof(sources[0]); s++)
+    for(int target = 0; target < int(sizeof(Targets) / sizeof(Targets[0])); target++)
+      QTest::newRow(qPrintable(QString("%1 -> %2").arg(Targets[sources[s]].name, Targets[target].name))) << sources[s] << target;
 }
 
 void TestConversions::obliqueMatrices()
@@ -1025,7 +1056,7 @@ void TestConversions::obliqueMatrices()
   const Target& t = Targets[target];
   if((s.format == CMedIOData::HDF5 || t.format == CMedIOData::HDF5) && CHDF5File::hasSupport() == false)
     QSKIP("no HDF5 support");
-  const bool stored = (t.format == CMedIOData::NIFTI || t.format == CMedIOData::HDF5);
+  const bool stored = (t.format == CMedIOData::NIFTI || t.format == CMedIOData::HDF5 || t.format == CMedIOData::DICOM);
 
   // the source: a file of the oblique volume
   const CMedIOVolume frames[2] = { testVolume(ObliqueAffine, 10.0), testVolume(ObliqueAffine, 30.0) };
@@ -1083,7 +1114,10 @@ void TestConversions::obliqueMatrices()
       QVERIFY(ecatMain != NULL);
       QCOMPARE(int(ecatMain->num_Planes()), 2);
       QCOMPARE(int(ecatMain->num_Frames()), 2);
-      QCOMPARE(matrix->size(), (resamples ? 50 : 24) * int(sizeof(float)));
+      // (the whole numbers of the volume are 16 bit integers in the images of a DICOM
+      // series; resampled values are float32)
+      const int bytes = (s.format == CMedIOData::DICOM) ? int(sizeof(qint16)) : int(sizeof(float));
+      QCOMPARE(matrix->size(), resamples ? 50 * int(sizeof(float)) : 24 * bytes);
     }
 
     // written into a file of the target with writeMatrix(): the frames of the source, on
@@ -1119,7 +1153,7 @@ void TestConversions::obliqueMatrices()
         compareAffine(w, ResampledAffine, t.format);
         QCOMPARE(w.voxelCount(), expected.voxelCount());
         for(qint64 i = 0; i < w.voxelCount(); i++)
-          QVERIFY2(std::fabs(w.value(i) - expected.value(i)) < 1e-4, c.name);
+          QVERIFY2(std::fabs(w.value(i) - expected.value(i)) < valueTolerance(t.format), c.name);
       }
       else if(stored)
         compareObliquePositions(w);
@@ -1174,7 +1208,7 @@ void TestConversions::obliqueMatrices()
     QVERIFY(w.hasObliqueAxes() == false && w.reorient("LPI"));
     compareAffine(w, ResampledAffine, t.format);
     for(qint64 i = 0; i < w.voxelCount(); i++)
-      QVERIFY(std::fabs(w.value(i) - expected.value(i)) < 1e-4);
+      QVERIFY(std::fabs(w.value(i) - expected.value(i)) < valueTolerance(t.format));
   }
 }
 

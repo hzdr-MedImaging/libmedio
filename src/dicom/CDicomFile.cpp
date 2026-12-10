@@ -26,7 +26,9 @@
 #include "CDicomInstance.h"
 #include "CDicomMainHeader.h"
 #include "CDicomSeries.h"
+#include "CDicomSeriesWriter.h"
 #include "CMedIOHeaderMapping.h"
+#include "MedIOLimits.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -36,9 +38,16 @@
 class CDicomFilePrivate
 {
   public:
+    CDicomFilePrivate() : writing(false), failed(false) { }
+
     QString seriesInstanceUID;   // the series chosen
     QString error;
     CDicomSeries series;
+
+    // a new series
+    bool writing;
+    bool failed;                 // a write failed: the series is not completed
+    CDicomSeriesWriter writer;
 };
 
 namespace {
@@ -134,7 +143,11 @@ void CDicomFile::setSeriesInstanceUID(const QString& uid)
 
 QString CDicomFile::seriesInstanceUID() const
 {
-  return m_pData->series.isEmpty() ? m_pData->seriesInstanceUID : m_pData->series.seriesInstanceUID();
+  // the series read; otherwise the new series, while it is written and when it is finished
+  if(m_pData->series.isEmpty() == false)
+    return m_pData->series.seriesInstanceUID();
+  const QString written = m_pData->writer.seriesInstanceUID();
+  return written.isEmpty() ? m_pData->seriesInstanceUID : written;
 }
 
 bool CDicomFile::open(QIODevice::OpenModeFlag mode)
@@ -145,12 +158,24 @@ bool CDicomFile::open(QIODevice::OpenModeFlag mode)
   m_pData->error.clear();
   bool result = false;
 
-  if(mode != QIODevice::ReadOnly) {
-    m_pData->error = QString("DICOM series can only be read");
+  // The series is read from and written into its files by their names. The QFile of this
+  // object, whose name is a directory or a file of the series, is not opened: only its
+  // open state is set, unbuffered and after exists() has made its file engine, so that
+  // its own read and write methods fail.
+  if(mode == QIODevice::WriteOnly) {
+    if(m_pData->writer.begin(fileName(), m_pData->error)) {
+      exists();
+      result = QIODevice::open(QIODevice::WriteOnly | QIODevice::Unbuffered);
+      if(result) {
+        m_pData->writing = true;
+      } else {
+        m_pData->writer.abort();
+        m_pData->error = QString("cannot open the series");
+      }
+    }
+  } else if(mode != QIODevice::ReadOnly) {
+    m_pData->error = QString("DICOM series are opened for reading or as new series for writing");
   } else if(m_pData->series.load(fileName(), m_pData->seriesInstanceUID, m_pData->error)) {
-    // The series is read from its files by their names. The QFile of this object, whose
-    // name can be a directory, is not opened: only its open state is set, unbuffered and
-    // after exists() has made its file engine, so that its own read methods fail.
     exists();
     result = QIODevice::open(QIODevice::ReadOnly | QIODevice::Unbuffered);
     if(result == false) {
@@ -171,12 +196,42 @@ void CDicomFile::close()
 {
   ENTER();
 
+  finish();
+
+  LEAVE();
+}
+
+bool CDicomFile::finish()
+{
+  ENTER();
+  bool result = true;
+
+  if(m_pData->writing) {
+    // a new series is complete with its main header and all of its frames
+    QString error = m_pData->error;
+    if(m_pData->failed) {
+      m_pData->writer.abort();
+      result = false;
+      if(error.isEmpty())
+        error = QString("writing the series failed");
+    } else {
+      result = m_pData->writer.finish(error);
+    }
+    m_pData->error = result ? QString() : error;
+    if(result == false)
+      E("%s: %s", qPrintable(fileName()), qPrintable(m_pData->error));
+    m_pData->writing = false;
+    m_pData->failed = false;
+    m_iErrStatus = result ? MERR_Ok : MERR_Unspecified;
+  }
+
   m_pData->series.clear();
   // only the open state of the QFile is set (see open())
   if(isOpen())
     QIODevice::close();
 
-  LEAVE();
+  RETURN(result);
+  return result;
 }
 
 CMedIOData::Format CDicomFile::dataFormat() const
@@ -191,12 +246,12 @@ QString CDicomFile::openError() const
 
 int CDicomFile::numFrames() const
 {
-  return m_pData->series.numVolumes();
+  return m_pData->writing ? m_pData->writer.numFrames() : m_pData->series.numVolumes();
 }
 
 QStringList CDicomFile::seriesFileNames() const
 {
-  return m_pData->series.fileNames();
+  return m_pData->series.isEmpty() ? m_pData->writer.fileNames() : m_pData->series.fileNames();
 }
 
 bool CDicomFile::readMainHeader(CDicomMainHeader*& mainHeader)
@@ -268,6 +323,79 @@ bool CDicomFile::readMatrix(QByteArray*& data, CDicomFrameHeader*& frameHeader, 
       delete frameHeader;
       data = NULL;
       frameHeader = NULL;
+    }
+  }
+
+  m_iErrStatus = result ? MERR_Ok : MERR_Unspecified;
+  RETURN(result);
+  return result;
+}
+
+bool CDicomFile::writeMainHeader(const CDicomMainHeader& mainHeader)
+{
+  ENTER();
+  bool result = false;
+
+  if(isOpen() == false || m_pData->writing == false) {
+    E("the series %s is not open for writing", qPrintable(fileName()));
+  } else if(mainHeader.modality().isEmpty() == false && mainHeader.modality() != "PT") {
+    // (images of MR and CT are to follow)
+    m_pData->error = QString("images of the modality %1 cannot be written yet: only PET images (modality PT)")
+                     .arg(mainHeader.modality());
+    E("%s: %s", qPrintable(fileName()), qPrintable(m_pData->error));
+  } else {
+    QString error;
+    result = m_pData->writer.setSeries(qMax(mainHeader.numFrames(), 1), mainHeader.attributes(), error);
+    if(result == false) {
+      m_pData->error = error;
+      E("%s: %s", qPrintable(fileName()), qPrintable(error));
+    }
+  }
+
+  m_iErrStatus = result ? MERR_Ok : MERR_Unspecified;
+  RETURN(result);
+  return result;
+}
+
+bool CDicomFile::writeMatrix(const QByteArray& data, const CDicomFrameHeader& frameHeader, short frame)
+{
+  ENTER();
+  bool result = false;
+
+  const CMedIOVolume::DataType type = frameHeader.dataType();
+  const int nx = frameHeader.dimension(0), ny = frameHeader.dimension(1), nz = frameHeader.dimension(2);
+  const qint64 bytes = static_cast<qint64>(nx) * ny * nz * CMedIOVolume::bytesPerVoxel(type);
+  if(frame == -1)
+    frame = frameHeader.frame() > 0 ? frameHeader.frame() : short(1);
+
+  CMedIOVolume volume;
+  if(isOpen() == false || m_pData->writing == false || m_pData->writer.hasSeries() == false) {
+    E("the series %s is not open for writing, or its main header was not written", qPrintable(fileName()));
+  } else if(m_pData->failed) {
+    E("writing the series %s failed before", qPrintable(fileName()));
+  } else if(type == CMedIOVolume::UnknownDataType || nx < 1 || ny < 1 || nz < 1 ||
+            MedIOLimits::fitsByteArray(bytes) == false || data.size() != bytes ||
+            volume.setData(nx, ny, nz, type, data) == false) {
+    m_pData->error = QString("the matrix (%1 bytes) is no volume of %2 x %3 x %4 values").arg(data.size()).arg(nx).arg(ny).arg(nz);
+    m_pData->failed = true;
+    E("%s: %s", qPrintable(fileName()), qPrintable(m_pData->error));
+  } else {
+    for(int k=0; k < nz; k++)
+      volume.setScaleFactor(k, frameHeader.scaleFactor(k));
+    volume.setIntercept(frameHeader.intercept());
+    double m[3][4];
+    frameHeader.affine(m);
+    volume.setAffine(m);
+    volume.setFrameStart(frameHeader.frameStart());
+    volume.setFrameDuration(frameHeader.frameDuration());
+
+    QString error;
+    result = m_pData->writer.writeVolume(frame, volume, frameHeader.attributes(), error);
+    if(result == false) {
+      // (a series with a frame that could not be written is not completed)
+      m_pData->error = error;
+      m_pData->failed = true;
+      E("cannot write frame %d of the series %s: %s", frame, qPrintable(fileName()), qPrintable(error));
     }
   }
 

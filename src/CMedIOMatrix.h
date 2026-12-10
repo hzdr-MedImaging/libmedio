@@ -299,6 +299,9 @@ QList<short> dicomFrameNumbers(CDicomFile* file);
 bool readDicomVolume(CDicomFile* file, short frame, CMedIOVolume& v);
 bool readDicomFrame(CDicomFile* file, short frame, CMedIOFrame& f);
 bool dicomFrameFromMatrix(const QByteArray& data, const CDicomFrameHeader& header, CMedIOFrame& f);
+bool dicomMatrixFromFrame(const CMedIOFrame& f, QByteArray& data, CMedIOHeader*& header);
+bool dicomMainHeaderFromFrame(const CMedIOFrame& f, CMedIOHeader*& header);
+bool writeDicomFrame(CDicomFile* file, short frame, const CMedIOFrame& f);
 
 } // namespace MedIOMatrix
 
