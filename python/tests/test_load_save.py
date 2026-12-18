@@ -844,9 +844,9 @@ def test_image_errors():
 def test_access_rights_of_saved_files(tmp_path, mask):
     """Files and directories save() writes have the access rights every new file and directory
     gets, those of the umask of the process (0666 & ~umask, 0777 & ~umask): also the directory
-    of a DICOM series, which is made under a temporary name and must not keep the rights of a
-    temporary directory (0700). A series or multi-frame image that replaces an existing one
-    takes its rights."""
+    of a DICOM series and HDF5 and MINC 2 files, which are made under a temporary name and
+    must not keep the rights of a temporary file (0600, 0700). One of these that replaces an
+    existing directory or file takes its rights."""
     def mode(path):
         return stat.S_IMODE(os.stat(path).st_mode)
 
@@ -854,6 +854,8 @@ def test_access_rights_of_saved_files(tmp_path, mask):
                          frame_start=[0.0], frame_duration=[60.0])
     targets = [("series", {"format": pmedio.Format.DICOM}), ("image.dcm", {}), ("image.nii", {}), ("image.nii.gz", {}),
                ("image.v", {}), ("header.hv", {})]
+    if pmedio.hdf5_version() is not None:
+        targets += [("image.h5", {}), ("itk.h5", {"layout": "itk"}), ("image.mnc", {})]
 
     previous = os.umask(mask)
     try:
@@ -870,7 +872,7 @@ def test_access_rights_of_saved_files(tmp_path, mask):
 
         # replaced: the rights of the directory or file that was there
         for name, arguments in targets:
-            if name in ("series", "image.dcm"):
+            if name in ("series", "image.dcm", "image.h5", "itk.h5", "image.mnc"):
                 os.chmod(directory / name, 0o750 if name == "series" else 0o640)
                 image.save(directory / name, overwrite=True, **arguments)
                 assert mode(directory / name) == (0o750 if name == "series" else 0o640), name

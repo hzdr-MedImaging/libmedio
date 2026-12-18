@@ -21,10 +21,10 @@
 // and directory gets, i.e. the ones the umask of the process gives (0666 & ~umask for
 // files, 0777 & ~umask for directories). The writers that make their result under a
 // temporary name next to the target (the directory of a DICOM series, the file of a
-// multi-frame image) must not hand on the rights of a temporary file or directory, which
-// is one for the user alone (0600, 0700): the members of a group could not read results
-// in a directory they share. What replaces an existing directory or file of these formats
-// takes its access rights.
+// multi-frame image, HDF5 and MINC 2 files) must not hand on the rights of a temporary
+// file or directory, which is one for the user alone (0600, 0700): the members of a group
+// could not read results in a directory they share. What replaces an existing directory
+// or file of these formats takes its access rights.
 //
 // The expected modes are those of a directory made with mkdir and of a file made with
 // open in the same test, under the same umask. Only on systems with a umask (Unix); the
@@ -68,6 +68,9 @@ struct Target
 const Target Targets[] = {
   { "DICOM series", "series", NULL, CMedIOData::DICOM, CHDF5File::NoLayout, true },
   { "DICOM multi-frame image", "image.dcm", NULL, CMedIOData::DICOM, CHDF5File::NoLayout, true },
+  { "HDF5", "image.h5", NULL, CMedIOData::HDF5, CHDF5File::MedioImage, true },
+  { "HDF5 image of ITK", "itk.h5", NULL, CMedIOData::HDF5, CHDF5File::ITKImage, true },
+  { "MINC 2", "image.mnc", NULL, CMedIOData::HDF5, CHDF5File::MINC2Image, true },
   { "NIfTI", "image.nii", NULL, CMedIOData::NIFTI, CHDF5File::NoLayout, false },
   { "NIfTI compressed", "image.nii.gz", NULL, CMedIOData::NIFTI, CHDF5File::NoLayout, false },
   { "ECAT7", "image.v", NULL, CMedIOData::ECAT, CHDF5File::NoLayout, false },

@@ -25,6 +25,7 @@
 #include "CHDF5MainHeader.h"
 #include "CMedIOHeaderDictionary.h"
 #include "CMedIOHeaderMapping.h"
+#include "MedIOFileMode.h"
 #include "MedIOLimits.h"
 #include "config.h"
 
@@ -38,7 +39,6 @@
 #include <QMutexLocker>
 #include <QSet>
 #include <QStringList>
-#include <QTemporaryFile>
 #include <QVector>
 
 #include <cmath>
@@ -1555,18 +1555,6 @@ bool CHDF5FilePrivate::readMincVolume(int volume, char* values)
 // create the new file under a temporary name in the directory of fileName (the lock is held)
 bool CHDF5FilePrivate::create(const QString& fileName, QString& reason)
 {
-  // a unique name: the HDF5 library creates the file by its name
-  {
-    QTemporaryFile temporary(fileName + ".XXXXXX.tmp");
-    temporary.setAutoRemove(false);
-    if(temporary.open() == false)
-    {
-      reason = QString("cannot create a file in the directory of %1: %2").arg(fileName, temporary.errorString());
-      return false;
-    }
-    temporaryName = temporary.fileName();
-  }
-
   // the lowest file format versions, so that every HDF5 library reads the file
   const hid_t properties = H5Pcreate(H5P_FILE_ACCESS);
   if(properties >= 0)
@@ -1575,12 +1563,26 @@ bool CHDF5FilePrivate::create(const QString& fileName, QString& reason)
     if(H5Pset_libver_bounds(properties, H5F_LIBVER_EARLIEST, H5F_LIBVER_V18) < 0)
       H5Pset_libver_bounds(properties, H5F_LIBVER_V18, H5F_LIBVER_V18);
 #endif
-    file = H5Fcreate(QFile::encodeName(temporaryName).constData(), H5F_ACC_TRUNC, H5P_DEFAULT, properties);
+    // A unique name: the HDF5 library creates the file by its name, and only if there is
+    // no file of that name (another name is tried if one appeared in the meantime). So
+    // the file has the access rights of every new file, those the umask gives; a file
+    // reserved with QTemporaryFile would be one for the user alone (mode 0600).
+    for(int attempt = 0; attempt < 100 && file < 0; attempt++)
+    {
+      const QString name = MedIOFileMode::unusedName(fileName, ".tmp");
+      if(name.isEmpty())
+        break;
+      file = H5Fcreate(QFile::encodeName(name).constData(), H5F_ACC_EXCL, H5P_DEFAULT, properties);
+      if(file >= 0)
+        temporaryName = name;
+      else if(QFileInfo::exists(name) == false)
+        break;
+    }
     H5Pclose(properties);
   }
   if(file < 0)
   {
-    reason = "the HDF5 library cannot create the file";
+    reason = QString("the HDF5 library cannot create a file in the directory of %1").arg(fileName);
     return false;
   }
 
@@ -2461,7 +2463,12 @@ bool CHDF5File::finish()
 
   if(writing)
   {
-    // the complete file gets its name, replacing an existing file; otherwise nothing is left
+    // the complete file gets its name, replacing an existing file, whose access rights it
+    // takes; otherwise nothing is left
+    quint32 mode = 0;
+    if(result && QFile::exists(fileName()) && MedIOFileMode::read(fileName(), mode) &&
+       MedIOFileMode::apply(temporaryName, mode) == false)
+      W("cannot give %s the access rights of the file it replaces", qPrintable(fileName()));
     if(result && QFile::exists(fileName()) && QFile::remove(fileName()) == false)
     {
       error = QString("cannot replace the existing file");
