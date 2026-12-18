@@ -128,9 +128,14 @@ def pixel_positions(d):
             rows[..., None] * row_spacing * orientation[3:])
 
 
-def assert_values(images, data, affine, frames, exact=False):
+def assert_values(images, data, affine, frames, exact=False, float32=False):
     """Every pixel of every image has the value of the voxel of the array (x, y, z, frame)
-    that lies at its position: the voxel is found by the inverse of the affine."""
+    that lies at its position: the voxel is found by the inverse of the affine.
+    float32: the affine holds the 32 bit values of a NIfTI file. The series has the sizes and
+    positions of the voxels with the seven significant digits of such values (a voxel size of
+    1.65 for the 32 bit value 1.64999986), so that a pixel is at the position of its voxel
+    within 5e-7 of the size and of the position, i.e. within 1e-6 voxels per voxel from the
+    first one, not within 1e-6 voxels."""
     data = np.asarray(data, dtype=np.float64)
     if data.ndim == 3:
         data = data[..., None]
@@ -143,7 +148,7 @@ def assert_values(images, data, affine, frames, exact=False):
         positions = pixel_positions(d)
         index = positions @ inverse[:3, :3].T + inverse[:3, 3]
         voxel = np.rint(index).astype(int)
-        assert np.abs(index - voxel).max() < 1e-6
+        assert np.abs(index - voxel).max() < (1e-6 * (1 + max(data.shape[:3])) if float32 else 1e-6)
         expected = data[voxel[..., 0], voxel[..., 1], voxel[..., 2], frame]
         seen[voxel[..., 0], voxel[..., 1], voxel[..., 2], frame] = True
         values = d.pixel_array.astype(np.float64) * float(d.RescaleSlope) + float(d.RescaleIntercept)
@@ -475,7 +480,13 @@ def test_nifti_as_series(tmp_path, name):
 
     images = read_series(tmp_path / "series")
     assert_series(images, data.shape[3])
-    assert_values(images, data, affine, data.shape[3])
+    assert_values(images, data, affine, data.shape[3], float32=True)
+    # the voxel sizes with the seven significant digits of the 32 bit values of the file
+    # (pet-static: 1.65 for 1.64999986)
+    sizes = np.linalg.norm(np.asarray(affine)[:3, :3], axis=0)
+    assert [str(v) for v in images[0].PixelSpacing] == ["%.7g" % sizes[1], "%.7g" % sizes[0]]
+    if name == "pet-static":
+        assert [str(v) for v in images[0].PixelSpacing] == ["1.65", "1.65"]
 
 
 @needs_data
@@ -738,6 +749,53 @@ def test_gated_series_as_series(tmp_path):
         assert f.frame_numbers() == [1, 2, 3]
         assert f.attributes()["SeriesType"] == ["GATED", "IMAGE"]
         assert [(f.read_volume(n).frame_start, f.read_volume(n).frame_duration) for n in (1, 2, 3)] == [(0.0, 300.0)] * 3
+
+
+@pytest.mark.parametrize("through", [None, "image.nii", "image.v"])
+@pytest.mark.parametrize("step", [2.0, -1.64557])
+def test_decimal_values_of_the_geometry(tmp_path, through, step):
+    """NIfTI and ECAT7 files store the sizes and positions of the voxels as 32 bit floating
+    point values. A series written from such a file has them with the seven significant
+    digits of these values, which are the decimal values of the series the file was made
+    of (Pixel Spacing 3.3, not 3.30000019073486), and not with the digits of the 64 bit
+    values they are read into. A series written from a series keeps its values as they are."""
+    affine = np.array([[3.3, 0.0, 0.0, -362.142], [0.0, 3.3, 0.0, -462.255], [0.0, 0.0, step, -647.502]])
+    data = np.arange(4 * 3 * 5, dtype=np.float32).reshape((4, 3, 5), order="F")
+    pmedio.save(tmp_path / "source", pmedio.Image(data, affine=affine), format=pmedio.Format.DICOM)
+
+    def by_position(directory):
+        return sorted(read_series(directory), key=lambda d: float(d.ImagePositionPatient[2]))
+
+    originals = by_position(tmp_path / "source")
+    assert [str(v) for v in originals[0].PixelSpacing] == ["3.3", "3.3"]
+    assert [str(v) for v in originals[0].ImagePositionPatient][:2] == ["-362.142", "-462.255"]
+    assert "-647.502" in {str(d.ImagePositionPatient[2]) for d in originals}
+
+    image = pmedio.load(tmp_path / "source")
+    if through is not None:
+        pmedio.save(tmp_path / through, image)
+        image = pmedio.load(tmp_path / through)
+        # (the 32 bit values next to the decimal ones)
+        assert float(np.asarray(image.affine)[1, 3]) != -462.255
+    pmedio.save(tmp_path / "series", image, format=pmedio.Format.DICOM)
+
+    images = by_position(tmp_path / "series")
+    assert len(images) == len(originals)
+    for d, o in zip(images, originals):
+        assert [str(v) for v in d.PixelSpacing] == [str(v) for v in o.PixelSpacing]
+        assert [str(v) for v in d.ImageOrientationPatient] == [str(v) for v in o.ImageOrientationPatient]
+        assert str(d.SliceThickness) == str(o.SliceThickness)
+        assert [str(v) for v in d.ImagePositionPatient][:2] == [str(v) for v in o.ImagePositionPatient][:2]
+        if through is None or step == 2.0:
+            assert str(d.ImagePositionPatient[2]) == str(o.ImagePositionPatient[2])
+            assert str(d.SliceLocation) == str(o.SliceLocation)
+        else:
+            # positions with more digits than a 32 bit value has: its seven digits
+            assert len(str(o.ImagePositionPatient[2]).lstrip("-").replace(".", "")) in (6, 8)
+            assert len(str(d.ImagePositionPatient[2]).lstrip("-").replace(".", "")) <= 7
+            assert float(d.ImagePositionPatient[2]) == pytest.approx(float(o.ImagePositionPatient[2]), abs=6e-5)
+            assert float(d.SliceLocation) == pytest.approx(float(o.SliceLocation), abs=6e-5)
+        assert np.array_equal(d.pixel_array * float(d.RescaleSlope), o.pixel_array * float(o.RescaleSlope))
 
 
 @needs_fixtures

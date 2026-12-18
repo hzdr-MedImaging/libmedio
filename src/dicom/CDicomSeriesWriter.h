@@ -88,6 +88,10 @@
 //!   none). They are left out if
 //!   the slices of the volume are not at these positions (a volume that was resampled
 //!   or cut),
+//! - the geometry of an image read from a NIfTI or ECAT7 file (its attributes have the
+//!   section of the native fields of the format), whose sizes and positions are 32 bit
+//!   floating point values: with the seven significant digits of such values, which are
+//!   the decimal values they were made of (3.3 instead of 3.30000019073486),
 //! - the time zone: with the attribute TimezoneOffsetFromUTC all times of the series
 //!   are written in that zone (the times of the day, and the dates with times, which
 //!   have an offset of their own),
@@ -174,6 +178,7 @@ class CDicomSeriesWriter
     double m_halfLife;         //!< s, 0 if unknown
     bool m_bDecayCorrected;    //!< Decay Correction is START
     bool m_bDecayNone;         //!< Decay Correction is NONE
+    bool m_bFloatGeometry;     //!< the positions and sizes of the voxels come from 32 bit floating point values
     int m_dimensions[3];       //!< of the volumes, 0 before the first one
     QSet<int> m_written;       //!< the frames written
     QStringList m_fileNames;   //!< of the series finished last

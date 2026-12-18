@@ -279,6 +279,22 @@ QVector<int> slicesOfVolume(const QJsonArray& slices, const double m[3][4], int 
   return indices;
 }
 
+// A length or position (mm) that comes from 32 bit floating point values, with the 7
+// significant digits these have: of the value itself, or of the largest value it
+// belongs to (scale, e.g. the positions of all slices of a volume, so that a position
+// near 0 has no more decimals than the other ones). The decimal value of the source is
+// the result: 3.30000019073486, the 32 bit value next to 3.3, is 3.3 again.
+double floatPrecision(double value, double scale = 0.0)
+{
+  const double magnitude = std::fabs(scale > 0.0 ? scale : value);
+  if(std::isfinite(value) == false || (magnitude > 0.0) == false || std::isfinite(magnitude) == false)
+    return value;
+
+  const double decimals = qBound(0.0, 6.0 - std::floor(std::log10(magnitude)), 15.0);
+  const double factor = std::pow(10.0, decimals);
+  return std::floor(value * factor + 0.5) / factor;
+}
+
 //---------------------------------------------------------------------------------------------
 // the stored values
 
@@ -372,7 +388,8 @@ QString unusedName(const QString& directory)
 //=============================================================================================
 
 CDicomSeriesWriter::CDicomSeriesWriter()
-  : m_bSeries(false), m_frames(0), m_reference(0), m_bReferenceKnown(false), m_halfLife(0.0), m_bDecayCorrected(false), m_bDecayNone(false)
+  : m_bSeries(false), m_frames(0), m_reference(0), m_bReferenceKnown(false), m_halfLife(0.0), m_bDecayCorrected(false), m_bDecayNone(false),
+    m_bFloatGeometry(false)
 {
   m_dimensions[0] = m_dimensions[1] = m_dimensions[2] = 0;
 }
@@ -743,6 +760,11 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
   m_bDecayCorrected = (d.text(Tag::DecayCorrection) == "START");
   m_bDecayNone = (d.text(Tag::DecayCorrection) == "NONE");
 
+  // NIfTI and ECAT7 files store the positions and sizes of their voxels as 32 bit
+  // floating point values: an image read from one (its attributes have the section of
+  // the native fields of the format) has them with that precision
+  m_bFloatGeometry = attributes.value("NIfTI").isObject() || attributes.value("ECAT7").isObject();
+
   // the elements a PET image has, with or without value
   require(d, DicomTag::StudyDate, "DA");
   require(d, DicomTag::StudyTime, "TM");
@@ -890,13 +912,29 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
 
   d.setUnsigned(DicomTag::Rows, static_cast<quint16>(ny));
   d.setUnsigned(DicomTag::Columns, static_cast<quint16>(nx));
-  d.setDecimals(DicomTag::PixelSpacing, QList<double>() << length[1] << length[0]);
+  // (values of 32 bit floating point numbers are written with their precision, see
+  // floatPrecision(): not with the digits of the double they are held in)
+  double spacing[2] = { length[1], length[0] };
+  double positionScale[3] = { 0.0, 0.0, 0.0 };
+  double locationScale = 0.0;
+  if(m_bFloatGeometry) {
+    for(int i=0; i < 2; i++)
+      spacing[i] = floatPrecision(spacing[i]);
+    for(int i=0; i < 6; i++)
+      orientation[i] = floatPrecision(orientation[i], 0.1);   // (7 decimals)
+    const double first = m[0][3] * normal[0] + m[1][3] * normal[1] + m[2][3] * normal[2];
+    const double step = m[0][2] * normal[0] + m[1][2] * normal[1] + m[2][2] * normal[2];
+    locationScale = qMax(std::fabs(first), std::fabs(first + (nz - 1) * step));
+    for(int i=0; i < 3; i++)
+      positionScale[i] = qMax(std::fabs(m[i][3]), std::fabs(m[i][3] + (nz - 1) * m[i][2]));
+  }
+  d.setDecimals(DicomTag::PixelSpacing, QList<double>() << spacing[0] << spacing[1]);
   d.setDecimals(DicomTag::ImageOrientationPatient, orientation);
   d.setUnsigned(DicomTag::NumberOfSlices, static_cast<quint16>(nz));
   if(d.hasNumbers(DicomTag::SliceThickness) == false) {
     const double distance = std::fabs(m[0][2] * normal[0] + m[1][2] * normal[1] + m[2][2] * normal[2]);
     if(nz > 1 || distance > 0.0)
-      d.setDecimals(DicomTag::SliceThickness, QList<double>() << distance);
+      d.setDecimals(DicomTag::SliceThickness, QList<double>() << (m_bFloatGeometry ? floatPrecision(distance) : distance));
     else
       require(d, DicomTag::SliceThickness, "DS");
   }
@@ -969,6 +1007,11 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
     image.insert(CDicomDataSet::Element(DicomTag::SOPInstanceUID, "UI", createUID()));
     image.insert(CDicomDataSet::Element(DicomTag::InstanceNumber, "IS", QByteArray::number(index)));
     image.setUnsigned(DicomTag::ImageIndex, static_cast<quint16>(index));
+    if(m_bFloatGeometry) {
+      for(int i=0; i < 3; i++)
+        position[i] = floatPrecision(position[i], positionScale[i]);
+      location = floatPrecision(location, locationScale);
+    }
     image.setDecimals(DicomTag::ImagePositionPatient, position);
     image.setDecimals(Tag::SliceLocation, QList<double>() << location);
     image.setDecimals(DicomTag::RescaleSlope, QList<double>() << slope);
@@ -1060,6 +1103,7 @@ void CDicomSeriesWriter::abort()
   m_halfLife = 0.0;
   m_bDecayCorrected = false;
   m_bDecayNone = false;
+  m_bFloatGeometry = false;
   m_dimensions[0] = m_dimensions[1] = m_dimensions[2] = 0;
   m_written.clear();
 

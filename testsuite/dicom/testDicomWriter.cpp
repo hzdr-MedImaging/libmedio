@@ -261,6 +261,8 @@ class TestDicomWriter : public QObject
     void radionuclideCode_data();
     void radionuclideCode();
     void elementsWithDefaults();
+    void floatGeometry_data();
+    void floatGeometry();
     void seriesWithoutFrameTimes();
     void rewrittenSeries();
     void multiFrameSource_data();
@@ -1169,6 +1171,85 @@ void TestDicomWriter::elementsWithDefaults()
       QCOMPARE(d.contains(DicomTag::AcquisitionNumber), variant == 1);
       QCOMPARE(d.texts(Tag::SeriesType), QStringList() << "STATIC" << "IMAGE");
       QVERIFY(d.contains(NumberOfTimeSlices) == false);
+    }
+  }
+}
+
+//-----------------------------------------------------------------------------------------
+// The sizes and positions of the voxels of an image read from a NIfTI or an ECAT7 file
+// are 32 bit floating point values (its attributes have the section of the native fields
+// of the format). They are written with the seven significant digits such values have:
+// 3.3000001907348633, the 32 bit value a pixel spacing of 3.3 mm is read as from a NIfTI
+// file, is 3.3 again. The values of other images are written as they are.
+// Expected values: the decimal values the 32 bit values were made of.
+
+void TestDicomWriter::floatGeometry_data()
+{
+  QTest::addColumn<QString>("section");   // of the native fields of the source, empty: none
+  QTest::addColumn<bool>("rounded");
+  QTest::newRow("NIfTI") << "NIfTI" << true;
+  QTest::newRow("ECAT7") << "ECAT7" << true;
+  QTest::newRow("DICOM") << "DICOM" << false;
+  QTest::newRow("no section") << "" << false;
+}
+
+void TestDicomWriter::floatGeometry()
+{
+  QFETCH(QString, section);
+  QFETCH(bool, rounded);
+
+  // the 32 bit values next to 3.3, 2.5 and 2 mm and to the position (-362.142, -462.255,
+  // 0.004) mm, of slices that cross z = 0
+  const float values[6] = { 3.3f, 2.5f, 2.0f, -362.142f, -462.255f, 0.004f };
+  const double spacingX = double(std::nextafter(values[0], 4.0f));   // (as read from a NIfTI file: 3.3000001907...)
+  const double affine[3][4] = { { spacingX, 0.0, 0.0, double(values[3]) },
+                                { 0.0, double(values[1]), 0.0, double(values[4]) },
+                                { 0.0, 0.0, -double(values[2]), double(values[5]) } };
+  QVERIFY(spacingX != 3.3 && affine[0][3] != -362.142);
+
+  QJsonObject main;
+  if(section.isEmpty() == false)
+    main[section] = QJsonObject{{"Modality", "PT"}};
+  const QString name = m_tmp.filePath("float-" + QString(QTest::currentDataTag()).replace(' ', '_'));
+  {
+    CDicomMainHeader mainHeader;
+    mainHeader.setNumFrames(1);
+    QVERIFY(mainHeader.updateAttributes(main));
+    CDicomFile file(name);
+    QVERIFY2(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader), qPrintable(file.openError()));
+    CMedIOVolume v = testVolume(0, 0.0, 10.0);
+    v.setAffine(affine);
+    QVERIFY2(file.writeVolume(v, 1) && file.finish(), qPrintable(file.openError()));
+  }
+
+  QList<Image> images;
+  QString error;
+  QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), Nz);
+  for(int k = 0; k < Nz; k++)
+  {
+    const CDicomDataSet& d = images[k].d;
+    const QStringList spacing = d.texts(DicomTag::PixelSpacing);         // between the rows, between the columns
+    const QStringList position = d.texts(DicomTag::ImagePositionPatient);
+    QCOMPARE(spacing.size(), 2);
+    QCOMPARE(position.size(), 3);
+    QCOMPARE(spacing.at(0), QString("2.5"));
+    QCOMPARE(d.text(DicomTag::SliceThickness), QString("2"));
+    QCOMPARE(d.texts(DicomTag::ImageOrientationPatient), QStringList() << "1" << "0" << "0" << "0" << "1" << "0");
+    if(rounded)
+    {
+      QCOMPARE(spacing.at(1), QString("3.3"));
+      QCOMPARE(position.at(0), QString("-362.142"));
+      QCOMPARE(position.at(1), QString("-462.255"));
+      // (a position near 0 has the decimals of the positions of the volume, not seven digits of its own)
+      QCOMPARE(position.at(2), QString(k == 0 ? "0.004" : "-1.996"));
+      QCOMPARE(d.text(Tag::SliceLocation), position.at(2));
+    }
+    else
+    {
+      QCOMPARE(spacing.at(1), QString("3.30000019073486"));
+      QVERIFY(position.at(0).startsWith("-362.1419982") && position.at(1).startsWith("-462.2550048"));
+      QVERIFY(std::fabs(position.at(2).toDouble() - (double(values[5]) - 2.0 * k)) < 1e-12);
     }
   }
 }

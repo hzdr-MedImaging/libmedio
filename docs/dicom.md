@@ -527,7 +527,17 @@ slice:
   columns is resampled onto the patient axes like for the formats without
   rotation (or refused, see
   [Images with oblique voxel axes](format-independent-access.md#images-with-oblique-voxel-axes)).
-  All frames have the same matrix size.
+  All frames have the same matrix size. NIfTI and ECAT7 files store the sizes
+  and positions of their voxels as 32 bit floating point values: an image read
+  from one of them (its attributes have the section `NIfTI` or `ECAT7`) is
+  written with the seven significant digits such values have, so that a series
+  that went through a NIfTI file has its decimal values again (Pixel Spacing
+  `3.3` and the position `-362.142`, not `3.30000019073486` and
+  `-362.14202880859`, the digits of the 64 bit values they are read into). The
+  positions of the slices have the decimals of the largest one. A pixel is
+  then at the position the file gives within 5e-7 of the sizes and positions
+  (some nanometres). The values of other images (DICOM, Interfile, images made
+  in a program) are written as they are.
 - **Identifiers**: the series and every image get new UIDs (Series Instance
   UID, SOP Instance UID: `2.25.` and the number of a UUID), as the new images
   are not those of another series; a `SeriesInstanceUID` of the attributes is
