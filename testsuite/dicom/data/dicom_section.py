@@ -89,9 +89,9 @@ MAIN_ATTRIBUTES = [
     'ReferringPhysicianName', 'RequestingPhysician', 'OperatorsName', 'Manufacturer', 'ManufacturerModelName',
     'DeviceSerialNumber', 'SoftwareVersions', 'SeriesType', 'Units', 'DecayCorrection', 'DecayCorrectionDateTime',
     'CorrectedImage', 'ReconstructionMethod', 'ReconstructionDiameter', 'AttenuationCorrectionMethod',
-    'ScatterCorrectionMethod',
+    'ScatterCorrectionMethod', 'RandomsCorrectionMethod', 'ConvolutionKernel', 'AxialAcceptance',
 ]
-FRAME_ATTRIBUTES = ['ActualFrameDuration', 'FrameReferenceTime', 'DecayFactor', 'DeadTimeFactor']
+FRAME_ATTRIBUTES = ['ActualFrameDuration', 'FrameReferenceTime', 'DecayFactor', 'DeadTimeFactor', 'ScatterFractionFactor']
 SEQUENCE_ATTRIBUTES = {
     'RadiopharmaceuticalInformationSequence': [
         'Radiopharmaceutical', 'RadiopharmaceuticalRoute', 'RadiopharmaceuticalStartDateTime',

@@ -1173,7 +1173,6 @@
      ],
      "RescaleType": "US",
      "SOPClassUID": "1.2.840.10008.5.1.4.1.1.130",
-     "ScatterFractionFactor": 0.3,
      "SeriesDate": "20260603",
      "SeriesTime": "170456.000000",
      "SliceSensitivityFactor": 1.0,
@@ -1185,12 +1184,14 @@
      {
       "ActualFrameDuration": 10000,
       "DeadTimeFactor": 1.05,
-      "DecayFactor": 1.01
+      "DecayFactor": 1.01,
+      "ScatterFractionFactor": 0.3
      },
      {
       "ActualFrameDuration": 30000,
       "DeadTimeFactor": 1.06,
-      "DecayFactor": 1.03
+      "DecayFactor": 1.03,
+      "ScatterFractionFactor": 0.3
      }
     ],
     "frame_dicom_sections": [
@@ -7994,12 +7995,14 @@
      {
       "ActualFrameDuration": 10000,
       "DecayFactor": 1.001,
-      "FrameReferenceTime": 5000
+      "FrameReferenceTime": 5000,
+      "ScatterFractionFactor": 0.25
      },
      {
       "ActualFrameDuration": 30000,
       "DecayFactor": 1.002,
-      "FrameReferenceTime": 25000
+      "FrameReferenceTime": 25000,
+      "ScatterFractionFactor": 0.375
      }
     ],
     "frame_dicom_sections": [
@@ -8025,8 +8028,7 @@
        "vr": "OB"
       },
       "AcquisitionNumber": 2,
-      "DoseCalibrationFactor": 31924500.5,
-      "ScatterFractionFactor": 0.375
+      "DoseCalibrationFactor": 31924500.5
      }
     ],
     "frame_duration_s": [

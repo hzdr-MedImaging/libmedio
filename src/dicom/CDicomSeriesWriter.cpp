@@ -611,8 +611,31 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
   if(d.text(Tag::CountsSource).isEmpty())
     d.insert(CDicomDataSet::Element(Tag::CountsSource, "CS", "EMISSION"));
   const QString correction = d.text(Tag::DecayCorrection);
-  if(correction != "NONE" && correction != "START" && correction != "ADMIN")
-    d.insert(CDicomDataSet::Element(Tag::DecayCorrection, "CS", d.texts(Tag::CorrectedImage).contains("DECY") ? "START" : "NONE"));
+  if(correction != "NONE" && correction != "START" && correction != "ADMIN") {
+    // decay corrected values without a term of their correction: to the start of the
+    // series, or to the start of the administration if that is the time they are
+    // corrected to. DICOM has no term for another time (it is written as Decay
+    // Correction DateTime).
+    QByteArray term = d.texts(Tag::CorrectedImage).contains("DECY") ? "START" : "NONE";
+    qint64 corrected = 0, administration = 0;
+    bool correctedZone = false, administrationZone = false;
+    int correctedOffset = 0, administrationOffset = 0;
+    if(term == "START" &&
+       parseAttribute(attributes.value("DecayCorrectionDateTime").toString(), corrected, correctedZone, correctedOffset)) {
+      const QString time = attributes.value("DecayCorrectionDateTime").toString();
+      if(parseAttribute(attributes.value("RadiopharmaceuticalStartDateTime").toString(), administration, administrationZone,
+                        administrationOffset) &&
+         correctedZone == administrationZone &&
+         qAbs((corrected - correctedOffset * 60 * Second) - (administration - administrationOffset * 60 * Second)) < Second) {
+        term = "ADMIN";
+      } else if(m_bReferenceKnown && (correctedZone == false || zoneKnown) &&
+                qAbs(corrected + (correctedZone ? (zone - correctedOffset) * 60 * Second : 0) - reference) >= Second) {
+        W("the values are decay corrected to %s, which is neither the start of the series nor of the administration: "
+          "Decay Correction START is written", qPrintable(time));
+      }
+    }
+    d.insert(CDicomDataSet::Element(Tag::DecayCorrection, "CS", term));
+  }
   m_bDecayCorrected = (d.text(Tag::DecayCorrection) == "START");
   m_bDecayNone = (d.text(Tag::DecayCorrection) == "NONE");
 

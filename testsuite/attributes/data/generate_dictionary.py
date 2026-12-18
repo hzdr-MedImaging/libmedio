@@ -50,7 +50,8 @@ KEYWORDS = [
     "SeriesType", "Units", "DecayCorrection", "DecayCorrectionDateTime", "CorrectedImage", "ReconstructionMethod",
     "ReconstructionDiameter",
     "AttenuationCorrectionMethod", "ScatterCorrectionMethod",
-    "ActualFrameDuration", "FrameReferenceTime", "DecayFactor", "DeadTimeFactor",
+    "RandomsCorrectionMethod", "ConvolutionKernel", "AxialAcceptance",
+    "ActualFrameDuration", "FrameReferenceTime", "DecayFactor", "DeadTimeFactor", "ScatterFractionFactor",
 ]
 
 SEQUENCES = ["RadiopharmaceuticalInformationSequence", "EnergyWindowRangeSequence"]

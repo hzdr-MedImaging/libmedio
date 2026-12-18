@@ -53,6 +53,18 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
   is only given by formats that store it (the reference date and time of
   Siemens Interfile headers, `ImageDecayCorrectionTime` of BIDS sidecars) and
   never derived from other values.
+- `CorrectedImage` and `DecayCorrection` say which corrections the values have,
+  with the terms of DICOM (`NORM`, `DTIM`, `ATTN`, `SCAT`, `DECY`, `RAN`, ...;
+  `NONE`, `START`, `ADMIN`). Siemens Interfile headers give them with their
+  list of applied corrections and the reference time of the decay correction
+  (see [Interfile](interfile.md)); a DICOM series is written with them, so that
+  a program reading it knows that and to which time the values are decay
+  corrected (see [DICOM](dicom.md#writing-series)).
+- `RandomsCorrectionMethod`, `ConvolutionKernel`, `AxialAcceptance` and, for
+  every frame, `ScatterFractionFactor` describe the reconstruction as the DICOM
+  series of Siemens reconstructions do (`DLYD`, `GAUSSIAN 2 2`, the largest
+  ring difference, the scatter fraction in percent); Siemens Interfile headers
+  give the same values.
 - `RadionuclideCodeSequence`: ECAT7 and Interfile only have the name of the
   isotope (`Isotope_Name`, `isotope name`, e.g. `F-18`, `Tc-99m`, `La-133`).
   It is the code meaning of the attribute (`^18^Fluorine`, `^99m^Technetium`,

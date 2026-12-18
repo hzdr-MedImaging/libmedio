@@ -48,7 +48,12 @@ bool isLayoutKey(const QString& name);
 //!        written, repeated keys as array of their values (empty values are left out)
 QJsonObject section(const CInterfileKeys& keys, int begin, int end);
 
-//! @brief attributes of a main header
+//! @brief attributes of a main header: patient, study, equipment, radiopharmaceutical,
+//!        energy window, units, reconstruction, and what the header says about the
+//!        corrections of the values with the terms of DICOM (CorrectedImage of "applied
+//!        corrections", DecayCorrection of "%decay correction" and its reference time,
+//!        RandomsCorrectionMethod, ConvolutionKernel of the filter keys, AxialAcceptance
+//!        of "%maximum ring difference"), see docs/interfile.md
 //! @param keys the keys of the main header and the range of its general keys
 //! @param dataSet the image header of the first data set of a Siemens main header
 //!        (keys not given by the main header are taken from it), or NULL
@@ -58,7 +63,8 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
 
 //! @brief attributes of a frame: ActualFrameDuration (ms), DecayFactor (the decay
 //!        correction factor of the planes of a decay corrected Siemens image, 10th value
-//!        of "%image info[n]") and the keys [begin, end) as section "Interfile"; the data set of a sinogram has its type ("scan data type",
+//!        of "%image info[n]"), ScatterFractionFactor (their scatter fraction, 11th
+//!        value) and the keys [begin, end) as section "Interfile"; the data set of a sinogram has its type ("scan data type",
 //!        e.g. "prompts", "randoms") and TOF bin ("TOF bin", counted from 1 in the order
 //!        of the file) in this section
 //!        Files written by libmedio give the attributes of frame number index (counted
@@ -68,14 +74,16 @@ QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, doub
 
 //! @brief the keys of a header written by libmedio for the attributes of a main header
 //!        (key as written, value), read again by mainAttributes(): patient, study,
-//!        equipment, radiopharmaceutical (with the name of the isotope), energy window, units and reconstruction;
+//!        equipment, radiopharmaceutical (with the name of the isotope), energy window, units, reconstruction
+//!        and corrections;
 //!        times with a zone are written in UTC ("GMT+00:00" in the name of the key)
 QList<QPair<QString, QString> > keysOfAttributes(const QJsonObject& attributes);
 
 //! @brief the keys of a header written by libmedio for the attributes of frame number
 //!        index (key with the index, value), read again by frameAttributes():
 //!        "decay correction factor[f]" (DecayFactor), "dead time correction factor[f]"
-//!        (DeadTimeFactor) and "frame reference time (sec)[f]" (FrameReferenceTime, ms).
+//!        (DeadTimeFactor), "frame reference time (sec)[f]" (FrameReferenceTime, ms) and
+//!        "scatter fraction factor[f]" (ScatterFractionFactor).
 //!        They are no keys of STIR, which has none for these values; the duration and
 //!        start time of the frame are written with the layout of the data
 QList<QPair<QString, QString> > keysOfFrameAttributes(const QJsonObject& attributes, int index);

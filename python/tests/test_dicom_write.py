@@ -530,6 +530,41 @@ def test_series_as_new_series(tmp_path, name):
     assert len(matched) == len(originals)
 
 
+@needs_data
+@pytest.mark.parametrize("name", ["pet-bladder-static", "pet-bladder-dynamic"])
+def test_siemens_interfile_as_series(tmp_path, name):
+    """The Interfile images of Siemens reconstructions written as DICOM series say what the
+    DICOM series IF2Dicom made of the same reconstructions say about them: the corrections,
+    the decay correction and its factor, the filter, the randoms correction, the largest
+    ring difference and the scatter fraction of every frame."""
+    source = DATA_DIR / "interfile" / (name + ".siemens") / (name + ".mhdr")
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        frames = f.frame_numbers()
+        for n in frames:
+            out.write_volume(f.read_volume(n), n)
+
+    originals = sorted((pydicom.dcmread(p, stop_before_pixels=True) for p in (DATA_DIR / "dicom" / name).iterdir()),
+                       key=lambda d: int(d.ImageIndex))
+    images = read_series(tmp_path / "series")
+    assert_series(images, len(frames))
+    assert len(images) == len(originals)
+    assert list(originals[0].CorrectedImage) == ["NORM", "DTIM", "ATTN", "SCAT", "DECY", "RAN"]
+    assert originals[0].DecayCorrection == "START"
+
+    # (the images of both series are in the order of the frames)
+    for d, o in zip(images, originals):
+        assert list(d.CorrectedImage) == list(o.CorrectedImage)
+        assert d.DecayCorrection == o.DecayCorrection
+        assert float(d.DecayFactor) == pytest.approx(float(o.DecayFactor), rel=1e-9)
+        assert d.ConvolutionKernel == o.ConvolutionKernel == "GAUSSIAN 2 2"
+        assert d.RandomsCorrectionMethod == o.RandomsCorrectionMethod == "DLYD"
+        assert float(d.AxialAcceptance) == float(o.AxialAcceptance) == 79.0
+        assert float(d.ScatterFractionFactor) == pytest.approx(float(o.ScatterFractionFactor), rel=1e-9)
+        assert int(d.ActualFrameDuration) == int(o.ActualFrameDuration)
+        assert d.Units == o.Units == "BQML"
+    assert len({float(d.ScatterFractionFactor) for d in images}) == len(frames)
+
+
 @needs_fixtures
 @pytest.mark.parametrize("name", ["enhanced-pet", "legacy-pet"])
 def test_multi_frame_image_as_series(tmp_path, name):

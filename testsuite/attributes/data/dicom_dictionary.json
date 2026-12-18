@@ -221,6 +221,21 @@
       "vr": "LO",
       "vm": "1"
     },
+    "RandomsCorrectionMethod": {
+      "tag": "(0054,1100)",
+      "vr": "CS",
+      "vm": "1"
+    },
+    "ConvolutionKernel": {
+      "tag": "(0018,1210)",
+      "vr": "SH",
+      "vm": "1-n"
+    },
+    "AxialAcceptance": {
+      "tag": "(0054,1200)",
+      "vr": "DS",
+      "vm": "1"
+    },
     "ActualFrameDuration": {
       "tag": "(0018,1242)",
       "vr": "IS",
@@ -238,6 +253,11 @@
     },
     "DeadTimeFactor": {
       "tag": "(0054,1324)",
+      "vr": "DS",
+      "vm": "1"
+    },
+    "ScatterFractionFactor": {
+      "tag": "(0054,1323)",
       "vr": "DS",
       "vm": "1"
     }

@@ -107,6 +107,7 @@
       "ReconstructionMethod": "TOF-PSF-OP-OSEM 6i 5s",
       "AttenuationCorrectionMethod": "xxxxxxxxxx",
       "ScatterCorrectionMethod": "MODEL-BASED",
+      "RandomsCorrectionMethod": "DLYD",
       "PatientBirthDate": "1926-06-03",
       "PatientSize": 1.0,
       "PatientWeight": 8.63,
@@ -122,6 +123,10 @@
         "DECY",
         "RAN"
       ],
+      "ConvolutionKernel": [
+        "ALL_PASS 0.0 0.0"
+      ],
+      "AxialAcceptance": 79.0,
       "AcquisitionDateTime": "2026-06-03T19:04:56.837",
       "Radiopharmaceutical": "FDG",
       "RadionuclideTotalDose": 60780000.0,
@@ -139,15 +144,18 @@
     "frames": [
       {
         "ActualFrameDuration": 30000.0,
-        "DecayFactor": 1.00158
+        "DecayFactor": 1.00158,
+        "ScatterFractionFactor": 31.8197
       },
       {
         "ActualFrameDuration": 60000.0,
-        "DecayFactor": 1.00633
+        "DecayFactor": 1.00633,
+        "ScatterFractionFactor": 31.824
       },
       {
         "ActualFrameDuration": 90000.0,
-        "DecayFactor": 1.01431
+        "DecayFactor": 1.01431,
+        "ScatterFractionFactor": 31.8052
       }
     ]
   },
@@ -157,13 +165,9 @@
       "AcquisitionDate": "20260603",
       "AcquisitionNumber": 101001,
       "AcquisitionTime": "190456.837",
-      "AxialAcceptance": 79.0,
       "CollimatorType": "NONE",
       "ContentDate": "20260603",
       "ContentTime": "190456.837",
-      "ConvolutionKernel": [
-        "ALL_PASS 0.0 0.0"
-      ],
       "CountsSource": "EMISSION",
       "DateOfLastCalibration": [
         "20260603",
@@ -194,7 +198,6 @@
           ]
         }
       ],
-      "RandomsCorrectionMethod": "DLYD",
       "ReferringPhysicianName": null,
       "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
       "SeriesDate": "20260603",
@@ -209,7 +212,6 @@
     },
     "frames": [
       {
-        "ScatterFractionFactor": 31.8197,
         "WindowCenter": [
           8321.0
         ],
@@ -218,7 +220,6 @@
         ]
       },
       {
-        "ScatterFractionFactor": 31.824,
         "WindowCenter": [
           8276.0
         ],
@@ -227,7 +228,6 @@
         ]
       },
       {
-        "ScatterFractionFactor": 31.8052,
         "WindowCenter": [
           8226.0
         ],

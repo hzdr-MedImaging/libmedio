@@ -499,7 +499,8 @@ slice:
   default (Series Type `DYNAMIC\IMAGE` with several frames, if the series is
   not gated, and `STATIC\IMAGE` with one, Units `NONE`, Counts Source
   `EMISSION`, Decay
-  Correction `START` if Corrected Image has `DECY`, otherwise `NONE`, Image
+  Correction `NONE` if Corrected Image has no `DECY`, otherwise `START`, or
+  `ADMIN` if `DecayCorrectionDateTime` is the start of the administration, Image
   Type `DERIVED\PRIMARY`) or are written without a value where DICOM allows
   that (patient, study, the radiopharmaceutical). Decay Factor is written for
   decay corrected images: the one of the attributes, or the factor of the half
@@ -516,6 +517,14 @@ Limits of what is written, known from checking the series with `dciodvfy`
 - Images of ECAT7 files have no `DecayCorrection` attribute: they are written
   with Decay Correction `NONE` and without Decay Factor unless the attributes
   are set.
+- DICOM has a term for values that are decay corrected to the start of the
+  series (`START`) and to the start of the administration (`ADMIN`) only. If the
+  attributes give no `DecayCorrection` and the values are decay corrected to
+  another time (`DecayCorrectionDateTime`, e.g. of a Siemens Interfile image
+  reconstructed with a reference time of its own), `START` is written with the
+  Decay Factor of the source, that time is written as Decay Correction DateTime
+  (0018,9701), and a warning is logged: set `DecayCorrection` (and the values)
+  as the series is to say it.
 
 ## Classes
 

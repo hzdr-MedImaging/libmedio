@@ -347,8 +347,30 @@ private.
   | `Units` | see scaling |
   | `ReconstructionMethod` | `method of reconstruction` (Siemens: with ` <n>i <m>s` of `number of iterations` and `%number of subsets`, as in the DICOM series) |
   | `AttenuationCorrectionMethod`, `ScatterCorrectionMethod` | `method of attenuation correction`, `method of scatter correction` |
+  | `CorrectedImage` | the corrections of `applied corrections` DICOM has a term for (see below), `DECY` also for a `%decay correction` other than `none`, `RAN` for a `%method of random correction` other than `none` |
+  | `DecayCorrection` | `START` if the values are decay corrected to the start of the acquisition (`%decay correction reference date`/`time` is `%study date`/`time`), `ADMIN` if to the start of the administration (`%tracer injection date`/`time`); `NONE` if the header says that they are not decay corrected (`%decay correction:=none`, or `applied corrections` without decay correction); not set otherwise |
+  | `RandomsCorrectionMethod` | `%method of random correction` in upper case (`dlyd` is `DLYD`, `sing` `SING`, `none` `NONE`) |
+  | `ConvolutionKernel` | `filter name` with `%xy-filter (mm)` and `%z-filter (mm)`, as in the DICOM series of Siemens reconstructions (`GAUSSIAN 2 2`) |
+  | `AxialAcceptance` | `%maximum ring difference`, which the DICOM series of Siemens reconstructions give with this element (DICOM defines it as an angle) |
   | `ActualFrameDuration` (frames) | the duration of the frame |
   | `DecayFactor` (frames) | Siemens: element 10 of `%image info[n]`, if the header says that the values are decay corrected (`%decay correction` other than `none`, or `decay correction` in `applied corrections`) and all planes have the same readable factor; otherwise not set |
+  | `ScatterFractionFactor` (frames) | Siemens: element 11 of `%image info[n]`, if all planes have the same readable value above 0; as Siemens gives it, in percent (`41.9496`), also in the DICOM series |
+
+  The corrections of `applied corrections` and their terms of DICOM Corrected
+  Image (0028,0051): `normalization` is `NORM`, `deadtime` `DTIM`, an entry that
+  ends with `attenuation correction` (`measured attenuation correction`) `ATTN`,
+  one that ends with `scatter correction` (`3d scatter correction`) `SCAT`,
+  `decay correction` `DECY`. The list has no entry for the randoms correction
+  (`randoms smoothing` is none): it is told by `%method of random correction`.
+  The other entries (`relative scatter scaling`, `frame-length correction`,
+  `xy-smoothing`, `bed removal`, ...) have no term in DICOM and are left out, so
+  that an image without attenuation or scatter correction and an attenuation
+  map say only what was done. For the headers of the test datasets this gives
+  `NORM`, `DTIM`, `ATTN`, `SCAT`, `DECY`, `RAN` and `START`, which is what the
+  DICOM series of the same reconstructions say. Values that are decay corrected
+  to another time than the start of the acquisition or of the administration
+  have no `DecayCorrection`, as DICOM has no term for it; their time is
+  `DecayCorrectionDateTime`.
 
   The section `"Interfile"` holds the keys as written that do not describe the
   layout, geometry, scaling or timing of the image data (repeated keys as
@@ -407,16 +429,26 @@ with their positions:
   reconstruction`, `method of attenuation correction`, `method of scatter
   correction`, and with the keys of the Siemens headers `%decay correction
   reference date (yyyy:mm:dd)` + `%decay correction reference time (hh:mm:ss
-  GMT+00:00)` (`DecayCorrectionDateTime`) and `%reconstruction diameter (mm)`
+  GMT+00:00)` (`DecayCorrectionDateTime`), `%reconstruction diameter (mm)`
   (`ReconstructionDiameter`; read from a Siemens header, a diameter of 0, as
-  of an attenuation map, is none). STIR reads the radionuclide, energy window and
+  of an attenuation map, is none), `applied corrections` (`CorrectedImage`:
+  `{normalization,deadtime,attenuation correction,scatter correction,decay
+  correction}`, and the other terms of DICOM with entries of libmedio),
+  `%method of random correction` (`RandomsCorrectionMethod`; a randoms
+  correction without method is the entry `randoms correction`), `%decay
+  correction` (`none` for `DecayCorrection` `NONE`, `reftime` for values that
+  are decay corrected; without `DecayCorrectionDateTime` the reference date
+  and time are those `START` or `ADMIN` name), `filter name`, `%xy-filter (mm)`
+  and `%z-filter (mm)` (`ConvolutionKernel`), and with a key of libmedio
+  `axial acceptance` (`AxialAcceptance`). STIR reads the radionuclide, energy window and
   patient position and ignores the others (with a warning). There is no key
   for the manufacturer in STIR or the Siemens headers: `Manufacturer` is not
   written.
 - The attributes of the frames, with keys of libmedio (STIR has none for
   them): `decay correction factor[f]` (`DecayFactor`), `dead time correction
-  factor[f]` (`DeadTimeFactor`) and `frame reference time (sec)[f]`
-  (`FrameReferenceTime`). They are read again as attributes of the frames.
+  factor[f]` (`DeadTimeFactor`), `frame reference time (sec)[f]`
+  (`FrameReferenceTime`) and `scatter fraction factor[f]`
+  (`ScatterFractionFactor`). They are read again as attributes of the frames.
   If the main header has no `ReconstructionMethod` and all frames written
   have the same (the frames of an ECAT7 file, which gives the method of its
   reconstruction type with every frame), it is written as `method of

@@ -475,8 +475,10 @@ def make_series(out):
                        'RadiopharmaceuticalStartDateTime': '2026-06-02T23:50:00+02:00',
                        'Radiopharmaceutical': 'FDG', 'RadionuclideTotalDose': 250000000, 'Units': 'BQML',
                        'PatientName': 'Series^Test', 'ManufacturerModelName': 'Synthetic'},
-        'frame_attributes': [{'ActualFrameDuration': 10000, 'FrameReferenceTime': 5000, 'DecayFactor': 1.001},
-                             {'ActualFrameDuration': 30000, 'FrameReferenceTime': 25000, 'DecayFactor': 1.002}]}
+        'frame_attributes': [{'ActualFrameDuration': 10000, 'FrameReferenceTime': 5000, 'DecayFactor': 1.001,
+                              'ScatterFractionFactor': 0.25},
+                             {'ActualFrameDuration': 30000, 'FrameReferenceTime': 25000, 'DecayFactor': 1.002,
+                              'ScatterFractionFactor': 0.375}]}
 
     # CT with a tilted gantry: the slices are tilted, the table moves along z. Unsigned 12 bit
     # values with other bits above them, which are no part of the values.
@@ -667,8 +669,10 @@ def make_multiframe_series(out, made):
         'attributes': {'AcquisitionDateTime': '2026-06-03T17:04:56.25', 'Units': 'BQML', 'Radiopharmaceutical': 'FDG',
                        'RadiopharmaceuticalStartDateTime': '2026-06-03T16:20:00', 'RadionuclideHalfLife': 6586.2,
                        'PatientName': 'Series^Test'},
-        'frame_attributes': [{'ActualFrameDuration': 10000, 'DecayFactor': 1.01, 'DeadTimeFactor': 1.05},
-                             {'ActualFrameDuration': 30000, 'DecayFactor': 1.03, 'DeadTimeFactor': 1.06}]}
+        'frame_attributes': [{'ActualFrameDuration': 10000, 'DecayFactor': 1.01, 'DeadTimeFactor': 1.05,
+                              'ScatterFractionFactor': 0.3},
+                             {'ActualFrameDuration': 30000, 'DecayFactor': 1.03, 'DeadTimeFactor': 1.06,
+                              'ScatterFractionFactor': 0.3}]}
 
     # Enhanced MR: a volume of 4 coronal slices in two files of two frames, implicit VR.
     # Unsigned 12 bit values; the values have a real world value mapping, but no pixel value

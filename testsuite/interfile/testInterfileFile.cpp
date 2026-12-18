@@ -163,6 +163,9 @@ const char* const ReferenceTimeKeys = "%decay correction:=reftime\r\n"
 
 } // namespace
 
+// converts a file with the format independent API (see below)
+static bool convertFile(const QString& sourceName, const QString& targetName, CMedIOData::Format format);
+
 class TestInterfileFile : public QObject
 {
   Q_OBJECT
@@ -192,6 +195,8 @@ class TestInterfileFile : public QObject
     void siemensPlaneOrder();
     void siemensRadionuclide_data();
     void siemensRadionuclide();
+    void siemensCorrections_data();
+    void siemensCorrections();
     void radionuclideToOtherFormats_data();
     void radionuclideToOtherFormats();
     void ecatFields_data();
@@ -542,7 +547,15 @@ void TestInterfileFile::attributes()
     reference = dicom->expected.value("attributes").toObject().value("main").toObject();
     referenceFrames = dicom->expected.value("attributes").toObject().value("frames").toArray();
     keys << "Manufacturer" << "ManufacturerModelName" << "PatientPosition" << "ReconstructionMethod"
-         << "RadionuclidePositronFraction";
+         << "RadionuclidePositronFraction"
+         // the corrections ("applied corrections", "%decay correction", "%method of random
+         // correction"), the filter ("filter name", "%xy-filter (mm)", "%z-filter (mm)") and
+         // "%maximum ring difference", as IF2Dicom writes them into the DICOM series
+         << "CorrectedImage" << "DecayCorrection" << "RandomsCorrectionMethod" << "ConvolutionKernel"
+         << "AxialAcceptance";
+    foreach(const QString& key, QStringList() << "CorrectedImage" << "DecayCorrection" << "RandomsCorrectionMethod"
+                                              << "ConvolutionKernel" << "AxialAcceptance")
+      QVERIFY2(reference.contains(key), qPrintable(key));
     siemens = true;
 
     // the Siemens headers give the times in UTC, the DICOM series in the local time of the
@@ -616,6 +629,10 @@ void TestInterfileFile::attributes()
       QVERIFY(referenceFrames.at(f).toObject().value("DecayFactor").toDouble() > 1.0);
       QCOMPARE(frames.at(f).toObject().value("DecayFactor").toDouble(),
                referenceFrames.at(f).toObject().value("DecayFactor").toDouble());
+      // and their scatter fraction (11th value) its ScatterFractionFactor
+      const double scatter = referenceFrames.at(f).toObject().value("ScatterFractionFactor").toDouble();
+      QVERIFY(scatter > 0.0);
+      QVERIFY(std::fabs(frames.at(f).toObject().value("ScatterFractionFactor").toDouble() - scatter) < 1e-9 * scatter);
     }
   }
 }
@@ -849,6 +866,185 @@ void TestInterfileFile::siemensRadionuclide()
   {
     const double lambdaT = std::log(2.0) / 14083.2 * 900.0;
     QVERIFY(std::fabs(decayFactor - lambdaT / (1.0 - std::exp(-lambdaT))) < 5e-6);
+  }
+}
+
+//-----------------------------------------------------------------------------------------
+// Siemens (e7_tools): the corrections of an image as CorrectedImage, DecayCorrection and
+// RandomsCorrectionMethod, the filter as ConvolutionKernel, the largest ring difference
+// as AxialAcceptance and the scatter fraction of the planes ("%image info[n]", 11th value,
+// 26.9159 in these images) as ScatterFractionFactor of the frame.
+// Expected values: the terms of DICOM Corrected Image (PS3.3 C.8.9.1) for the entries of
+// "applied corrections", and what IF2Dicom writes for the headers of the test datasets
+// (see attributes()): NORM\DTIM\ATTN\SCAT\DECY\RAN, START, DLYD, "GAUSSIAN 2 2", 79.
+// The images are also written as DICOM series, as Interfile and as NIfTI, and have to
+// keep what they say.
+
+void TestInterfileFile::siemensCorrections_data()
+{
+  QTest::addColumn<QByteArray>("injection");
+  QTest::addColumn<QByteArray>("keys");
+  QTest::addColumn<QStringList>("corrected");
+  QTest::addColumn<QString>("decayCorrection");   // empty: no attribute
+  QTest::addColumn<QString>("randoms");
+  QTest::addColumn<QString>("kernel");
+  QTest::addColumn<double>("ringDifference");
+
+  const QByteArray lanthanum(LanthanumKeys);
+  const QByteArray reference(ReferenceTimeKeys);
+  const QByteArray injected = lanthanum + "%tracer injection date (yyyy:mm:dd):=2026:03:10\r\n"
+                                          "%tracer injection time (hh:mm:ss GMT+00:00):=16:01:30\r\n";
+  // the list of an image with all corrections, as in the headers of the test datasets
+  const QByteArray all = "applied corrections:={normalization,deadtime,measured attenuation correction,"
+                         "3d scatter correction,relative scatter scaling,decay correction,frame-length correction,"
+                         "randoms smoothing,xy-smoothing,z-smoothing,bed removal}\r\n";
+  const QStringList none;
+
+  QTest::newRow("all corrections")
+      << injected << (reference + "%method of random correction:=dlyd\r\n" + all + "filter name:=GAUSSIAN\r\n"
+                      "%xy-filter (mm):=2\r\n%z-filter (mm):=2\r\n%maximum ring difference:=79\r\n")
+      << (QStringList() << "NORM" << "DTIM" << "ATTN" << "SCAT" << "DECY" << "RAN") << "START" << "DLYD"
+      << "GAUSSIAN 2 2" << 79.0;
+  // an image without attenuation and scatter correction says only what was done
+  QTest::newRow("no attenuation correction")
+      << injected << (reference + "%method of random correction:=dlyd\r\napplied corrections:={normalization,deadtime,"
+                      "decay correction,frame-length correction,randoms smoothing}\r\nfilter name:=ALL-PASS\r\n")
+      << (QStringList() << "NORM" << "DTIM" << "DECY" << "RAN") << "START" << "DLYD" << "ALL-PASS" << 0.0;
+  // smoothing the randoms is no randoms correction
+  QTest::newRow("no randoms correction")
+      << injected << (reference + "%method of random correction:=none\r\napplied corrections:={normalization,"
+                      "randoms smoothing,decay correction}\r\n%xy-filter (mm):=2\r\n")
+      << (QStringList() << "NORM" << "DECY") << "START" << "NONE" << "" << 0.0;
+  QTest::newRow("no decay correction")
+      << injected << QByteArray("%decay correction:=none\r\n%method of random correction:=sing\r\n"
+                                "applied corrections:={normalization,deadtime,CT-based attenuation correction,"
+                                "2d scatter correction}\r\nfilter name:=HANN\r\n%xy-filter (mm):=4.0\r\n"
+                                "%z-filter (mm):=2.50\r\n")
+      << (QStringList() << "NORM" << "DTIM" << "ATTN" << "SCAT" << "RAN") << "NONE" << "SING" << "HANN 4 2.5" << 0.0;
+  // the list of the corrections without decay correction
+  QTest::newRow("corrections without decay correction")
+      << injected << QByteArray("applied corrections:={normalization}\r\n") << (QStringList() << "NORM") << "NONE"
+      << "" << "" << 0.0;
+  // the values are corrected to the start of the administration
+  QTest::newRow("decay corrected to the administration")
+      << injected << QByteArray("%decay correction:=reftime\r\n"
+                                "%decay correction reference time (hh:mm:ss GMT+00:00):=16:01:30\r\n"
+                                "%decay correction reference date (yyyy:mm:dd):=2026:03:10\r\n" + all)
+      << (QStringList() << "NORM" << "DTIM" << "ATTN" << "SCAT" << "DECY") << "ADMIN" << "" << "" << 0.0;
+  // ... or to another time, which DICOM has no term for
+  QTest::newRow("decay corrected to another time")
+      << injected << QByteArray("%decay correction:=reftime\r\n"
+                                "%decay correction reference time (hh:mm:ss GMT+00:00):=17:00:00\r\n"
+                                "%decay correction reference date (yyyy:mm:dd):=2026:03:10\r\n" + all)
+      << (QStringList() << "NORM" << "DTIM" << "ATTN" << "SCAT" << "DECY") << "" << "" << "" << 0.0;
+  // only the list says that the values are decay corrected: no time they are corrected to
+  QTest::newRow("no reference time") << lanthanum << all << (QStringList() << "NORM" << "DTIM" << "ATTN" << "SCAT" << "DECY")
+                                     << "" << "" << "" << 0.0;
+  // an attenuation map says nothing about corrections
+  QTest::newRow("no corrections") << QByteArray("isotope name:=\r\n") << QByteArray() << none << "" << "" << "" << 0.0;
+}
+
+void TestInterfileFile::siemensCorrections()
+{
+  QFETCH(QByteArray, injection);
+  QFETCH(QByteArray, keys);
+  QFETCH(QStringList, corrected);
+  QFETCH(QString, decayCorrection);
+  QFETCH(QString, randoms);
+  QFETCH(QString, kernel);
+  QFETCH(double, ringDifference);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_');
+  const QStringList scatter = QStringList() << "1.02231" << "1.02231" << "1.02231" << "1.02231";
+  const QString source = writeSiemensImage(m_tmp.path(), "corrections-" + tag, injection, keys, scatter);
+  QVERIFY(source.isEmpty() == false);
+  const bool decayCorrected = corrected.contains("DECY");
+
+  // what a file says about its corrections; frames: the format stores the scatter fraction
+  const auto check = [&](const QString& name, bool frames, bool ring) {
+    QScopedPointer<CMedIOData> file(openFile(name));
+    QVERIFY2(file.isNull() == false, qPrintable(name));
+    QJsonObject attributes;
+    QVERIFY(file->readAttributes(attributes));
+
+    QCOMPARE(attributes.contains("CorrectedImage"), corrected.isEmpty() == false);
+    QStringList terms;
+    foreach(const QJsonValue& term, attributes.value("CorrectedImage").toArray())
+      terms << term.toString();
+    QCOMPARE(terms, corrected);
+    QCOMPARE(attributes.contains("DecayCorrection"), decayCorrection.isEmpty() == false);
+    QCOMPARE(attributes.value("DecayCorrection").toString(), decayCorrection);
+    QCOMPARE(attributes.contains("RandomsCorrectionMethod"), randoms.isEmpty() == false);
+    QCOMPARE(attributes.value("RandomsCorrectionMethod").toString(), randoms);
+    QCOMPARE(attributes.contains("ConvolutionKernel"), kernel.isEmpty() == false);
+    if(kernel.isEmpty() == false)
+      QCOMPARE(attributes.value("ConvolutionKernel").toArray(), QJsonArray() << kernel);
+    if(ring)
+    {
+      QCOMPARE(attributes.contains("AxialAcceptance"), ringDifference != 0.0);
+      QCOMPARE(attributes.value("AxialAcceptance").toDouble(), ringDifference);
+    }
+
+    const QJsonObject frame = attributes.value("Frames").toArray().at(0).toObject();
+    if(frames)
+      QCOMPARE(frame.value("ScatterFractionFactor").toDouble(), 26.9159);
+    // the decay correction factor belongs to decay corrected values only
+    QCOMPARE(frame.contains("DecayFactor"), decayCorrected);
+  };
+
+  check(source, true, true);
+  if(QTest::currentTestFailed())
+    return;
+
+  // Interfile and NIfTI keep the attributes
+  const QString interfileName = m_tmp.filePath("corrections-" + tag + ".hv");
+  QVERIFY(convertFile(source, interfileName, CMedIOData::Interfile));
+  check(interfileName, true, true);
+  if(QTest::currentTestFailed())
+    return;
+  const QString niftiName = m_tmp.filePath("corrections-" + tag + ".nii");
+  QVERIFY(convertFile(source, niftiName, CMedIOData::NIFTI));
+  check(niftiName, true, true);
+  if(QTest::currentTestFailed())
+    return;
+  // ... and so does the Interfile file written from the Interfile file libmedio wrote
+  const QString againName = m_tmp.filePath("corrections-" + tag + "-again.hv");
+  QVERIFY(convertFile(interfileName, againName, CMedIOData::Interfile));
+  check(againName, true, true);
+  if(QTest::currentTestFailed())
+    return;
+
+  // A DICOM series: an attenuation map is no PET image with a radiopharmaceutical, but
+  // it is written as one. Decay Correction is an element every PET image has: without
+  // attribute it is START for decay corrected values (the values of "decay corrected to
+  // another time" are written this way, DecayCorrectionDateTime tells their time),
+  // otherwise NONE.
+  const QString seriesName = m_tmp.filePath("corrections-" + tag + "-dicom");
+  QVERIFY(convertFile(source, seriesName, CMedIOData::DICOM));
+  {
+    QScopedPointer<CMedIOData> series(openFile(seriesName));
+    QVERIFY(series.isNull() == false);
+    QJsonObject attributes;
+    QVERIFY(series->readAttributes(attributes));
+    QStringList terms;
+    foreach(const QJsonValue& term, attributes.value("CorrectedImage").toArray())
+      terms << term.toString();
+    QCOMPARE(terms, corrected);
+    QCOMPARE(attributes.value("DecayCorrection").toString(),
+             decayCorrection.isEmpty() ? QString(decayCorrected ? "START" : "NONE") : decayCorrection);
+    QCOMPARE(attributes.value("RandomsCorrectionMethod").toString(), randoms);
+    QCOMPARE(attributes.contains("ConvolutionKernel"), kernel.isEmpty() == false);
+    if(kernel.isEmpty() == false)
+      QCOMPARE(attributes.value("ConvolutionKernel").toArray(), QJsonArray() << kernel);
+    QCOMPARE(attributes.value("AxialAcceptance").toDouble(), ringDifference);
+    const QJsonObject frame = attributes.value("Frames").toArray().at(0).toObject();
+    QCOMPARE(frame.value("ScatterFractionFactor").toDouble(), 26.9159);
+    // the factor of the image info, the decay within the frame of 900 s
+    QCOMPARE(frame.contains("DecayFactor"), decayCorrected);
+    if(decayCorrected)
+      QCOMPARE(frame.value("DecayFactor").toDouble(), 1.02231);
+    if(QByteArray(QTest::currentDataTag()) == "decay corrected to another time")
+      QCOMPARE(attributes.value("DecayCorrectionDateTime").toString(), QString("2026-03-10T17:00:00Z"));
   }
 }
 

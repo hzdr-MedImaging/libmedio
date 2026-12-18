@@ -87,6 +87,7 @@
       "ReconstructionMethod": "TOF-PSF-OP-OSEM 2i 5s",
       "AttenuationCorrectionMethod": "xxxxxxxxxx",
       "ScatterCorrectionMethod": "MODEL-BASED",
+      "RandomsCorrectionMethod": "DLYD",
       "PatientBirthDate": "1926-06-03",
       "PatientSize": 1.0,
       "PatientWeight": 9.58,
@@ -102,6 +103,10 @@
         "DECY",
         "RAN"
       ],
+      "ConvolutionKernel": [
+        "GAUSSIAN 2 2"
+      ],
+      "AxialAcceptance": 79.0,
       "AcquisitionDateTime": "2026-06-03T17:13:16.347",
       "Radiopharmaceutical": "FDG",
       "RadionuclideTotalDose": 40080000.0,
@@ -119,11 +124,13 @@
     "frames": [
       {
         "ActualFrameDuration": 60000.0,
-        "DecayFactor": 1.00316
+        "DecayFactor": 1.00316,
+        "ScatterFractionFactor": 41.949600000000004
       },
       {
         "ActualFrameDuration": 60000.0,
-        "DecayFactor": 1.00952
+        "DecayFactor": 1.00952,
+        "ScatterFractionFactor": 42.1187
       }
     ]
   },
@@ -133,13 +140,9 @@
       "AcquisitionDate": "20260603",
       "AcquisitionNumber": 101001,
       "AcquisitionTime": "171316.347",
-      "AxialAcceptance": 79.0,
       "CollimatorType": "NONE",
       "ContentDate": "20260603",
       "ContentTime": "171316.347",
-      "ConvolutionKernel": [
-        "GAUSSIAN 2 2"
-      ],
       "CountsSource": "EMISSION",
       "DateOfLastCalibration": [
         "20260603",
@@ -170,7 +173,6 @@
           ]
         }
       ],
-      "RandomsCorrectionMethod": "DLYD",
       "ReferringPhysicianName": null,
       "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
       "SeriesDate": "20260603",
@@ -185,7 +187,6 @@
     },
     "frames": [
       {
-        "ScatterFractionFactor": 41.949600000000004,
         "WindowCenter": [
           8204.0
         ],
@@ -194,7 +195,6 @@
         ]
       },
       {
-        "ScatterFractionFactor": 42.1187,
         "WindowCenter": [
           8209.0
         ],

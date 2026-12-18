@@ -67,6 +67,7 @@
       "ReconstructionMethod": "TOF-PSF-OP-OSEM 6i 5s",
       "AttenuationCorrectionMethod": "xxxxxxxxxx",
       "ScatterCorrectionMethod": "MODEL-BASED",
+      "RandomsCorrectionMethod": "DLYD",
       "PatientBirthDate": "1926-06-03",
       "PatientSize": 1.0,
       "PatientWeight": 9.555,
@@ -82,6 +83,10 @@
         "DECY",
         "RAN"
       ],
+      "ConvolutionKernel": [
+        "ALL_PASS 0.0 0.0"
+      ],
+      "AxialAcceptance": 79.0,
       "AcquisitionDateTime": "2026-06-03T19:04:56.837",
       "Radiopharmaceutical": "Cu-61",
       "RadionuclideTotalDose": 60780000.0,
@@ -99,7 +104,8 @@
     "frames": [
       {
         "ActualFrameDuration": 1800000.0,
-        "DecayFactor": 1.0528
+        "DecayFactor": 1.0528,
+        "ScatterFractionFactor": 31.8078
       }
     ]
   },
@@ -109,13 +115,9 @@
       "AcquisitionDate": "20260603",
       "AcquisitionNumber": 101001,
       "AcquisitionTime": "190456.837",
-      "AxialAcceptance": 79.0,
       "CollimatorType": "NONE",
       "ContentDate": "20260603",
       "ContentTime": "190456.837",
-      "ConvolutionKernel": [
-        "ALL_PASS 0.0 0.0"
-      ],
       "CountsSource": "EMISSION",
       "DateOfLastCalibration": [
         "20260603",
@@ -146,10 +148,8 @@
           ]
         }
       ],
-      "RandomsCorrectionMethod": "DLYD",
       "ReferringPhysicianName": null,
       "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
-      "ScatterFractionFactor": 31.8078,
       "SeriesDate": "20260603",
       "SeriesTime": "190456.837",
       "SliceThickness": 2.0,

@@ -214,6 +214,28 @@ bool writeTestSeries(const QString& directory, QString* error = NULL)
   return result;
 }
 
+// a new series of the test volume (frames of 300 s) with the attributes of its main
+// header and of its frames, as the series of a main header of the format independent
+// interface; false if it is refused
+bool writeSeriesOf(const QString& directory, const QJsonObject& main, const QList<QJsonObject>& frames, QString* error)
+{
+  CDicomMainHeader mainHeader;
+  mainHeader.setNumFrames(frames.size());
+  CDicomFile file(directory);
+  bool result = mainHeader.updateAttributes(main) && file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader);
+  for(int f = 0; f < frames.size() && result; f++)
+  {
+    CMedIOVolume v = testVolume(f, 300.0 * f, 300.0);
+    v.setAttributes(frames.at(f));
+    result = file.writeVolume(v, short(f + 1));
+  }
+  result = result && file.finish();
+  if(error)
+    *error = file.openError();
+  file.close();
+  return result;
+}
+
 } // namespace
 
 class TestDicomWriter : public QObject
@@ -228,6 +250,8 @@ class TestDicomWriter : public QObject
     void storedValues();
     void valuesThatAreNoNumbers();
     void attributes();
+    void decayCorrection_data();
+    void decayCorrection();
     void seriesWithoutFrameTimes();
     void rewrittenSeries();
     void multiFrameSource_data();
@@ -823,6 +847,94 @@ void TestDicomWriter::attributes()
 
 // a static image without frame times and without any attribute: a static series whose
 // frame has no duration
+//-----------------------------------------------------------------------------------------
+// Decay Correction (0054,1102), which every PET image has: the term of the attributes,
+// and without one what the attributes say about the correction. Its terms (PS3.3
+// C.8.9.1): NONE, START (corrected to the start of the series) and ADMIN (to the start
+// of the administration).
+
+void TestDicomWriter::decayCorrection_data()
+{
+  QTest::addColumn<QString>("term");               // the attribute DecayCorrection
+  QTest::addColumn<QStringList>("corrected");      // CorrectedImage
+  QTest::addColumn<QString>("correctedTo");        // DecayCorrectionDateTime
+  QTest::addColumn<QString>("expected");
+  QTest::addColumn<bool>("factor");                // a Decay Factor is written
+
+  const QStringList decay = QStringList() << "NORM" << "DECY";
+  // the series starts at 17:00:00+01:00, the administration at 15:30:00+01:00
+  QTest::newRow("not decay corrected") << "" << (QStringList() << "NORM" << "ATTN") << "" << "NONE" << false;
+  QTest::newRow("no corrections") << "" << QStringList() << "" << "NONE" << false;
+  QTest::newRow("decay corrected") << "" << decay << "" << "START" << true;
+  QTest::newRow("to the start of the series") << "" << decay << "2026-03-10T16:00:00Z" << "START" << true;
+  QTest::newRow("to the start of the administration") << "" << decay << "2026-03-10T14:30:00Z" << "ADMIN" << false;
+  QTest::newRow("to the administration, another zone") << "" << decay << "2026-03-10T09:30:00-05:00" << "ADMIN" << false;
+  // (no term of DICOM: START, with the time as Decay Correction DateTime)
+  QTest::newRow("to another time") << "" << decay << "2026-03-10T16:20:00Z" << "START" << true;
+  // the term of the attributes is taken as it is
+  QTest::newRow("term START") << "START" << decay << "2026-03-10T14:30:00Z" << "START" << true;
+  QTest::newRow("term ADMIN") << "ADMIN" << decay << "" << "ADMIN" << false;
+  QTest::newRow("term NONE") << "NONE" << QStringList() << "" << "NONE" << false;
+}
+
+void TestDicomWriter::decayCorrection()
+{
+  QFETCH(QString, term);
+  QFETCH(QStringList, corrected);
+  QFETCH(QString, correctedTo);
+  QFETCH(QString, expected);
+  QFETCH(bool, factor);
+
+  QJsonObject main;
+  main["AcquisitionDateTime"] = "2026-03-10T17:00:00+01:00";
+  main["RadiopharmaceuticalStartDateTime"] = "2026-03-10T15:30:00+01:00";
+  main["Radiopharmaceutical"] = "FDG";
+  main["RadionuclideHalfLife"] = 6586.2;
+  main["Units"] = "BQML";
+  if(term.isEmpty() == false)
+    main["DecayCorrection"] = term;
+  if(corrected.isEmpty() == false)
+    main["CorrectedImage"] = QJsonArray::fromStringList(corrected);
+  if(correctedTo.isEmpty() == false)
+    main["DecayCorrectionDateTime"] = correctedTo;
+
+  const QString name = m_tmp.filePath(QString("decay-%1").arg(QTest::currentDataTag()).replace(' ', '_').replace(',', ""));
+  QString error;
+  QVERIFY2(writeSeriesOf(name, main, QList<QJsonObject>() << QJsonObject() << QJsonObject(), &error), qPrintable(error));
+
+  QList<Image> images;
+  QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), 2 * Nz);
+  const double lambda = std::log(2.0) / 6586.2;
+  for(int n = 0; n < images.size(); n++)
+  {
+    const CDicomDataSet& d = images[n].d;
+    QCOMPARE(d.text(Tag::DecayCorrection), expected);
+    QCOMPARE(d.texts(Tag::CorrectedImage), corrected);
+    // the factor of a correction to the start of the series, which only that correction
+    // has without a factor of the attributes: the decay until and within the frame
+    QCOMPARE(d.hasNumbers(Tag::DecayFactor), factor);
+    if(factor)
+    {
+      const double x = lambda * 300.0;
+      const double value = std::exp(lambda * 300.0 * (n / Nz)) * x / (1.0 - std::exp(-x));
+      QVERIFY(std::fabs(d.number(Tag::DecayFactor) - value) < 1e-9 * value);
+    }
+    // the time the values are corrected to (Decay Correction DateTime), with its offset
+    // from UTC
+    QCOMPARE(d.contains(0x00189701), correctedTo.isEmpty() == false);
+    if(correctedTo.isEmpty() == false)
+    {
+      const QString value = d.text(0x00189701);
+      const QRegularExpressionMatch match = QRegularExpression("^(\\d{14})([+-])(\\d{2})(\\d{2})$").match(value);
+      QVERIFY2(match.hasMatch(), qPrintable(value));
+      QDateTime time = QDateTime::fromString(match.captured(1), "yyyyMMddHHmmss");
+      time.setOffsetFromUtc((match.captured(2) == "-" ? -1 : 1) * (match.captured(3).toInt() * 3600 + match.captured(4).toInt() * 60));
+      QCOMPARE(time.toMSecsSinceEpoch(), QDateTime::fromString(correctedTo, Qt::ISODate).toMSecsSinceEpoch());
+    }
+  }
+}
+
 void TestDicomWriter::seriesWithoutFrameTimes()
 {
   const QString name = m_tmp.filePath("static");

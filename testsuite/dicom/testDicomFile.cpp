@@ -778,13 +778,13 @@ void TestDicomFile::otherElements()
   // the elements of a frame: those of all its images; values of more than 4096 bytes are left out
   QCOMPARE(frames.at(0).toObject().value("AcquisitionNumber").toDouble(), 1.0);
   QCOMPARE(frames.at(1).toObject().value("AcquisitionNumber").toDouble(), 2.0);
-  QVERIFY(frames.at(0).toObject().contains("ScatterFractionFactor") == false);
-  QCOMPARE(frames.at(1).toObject().value("ScatterFractionFactor").toDouble(), 0.375);
+  QCOMPARE(frames.at(0).toObject().value("DoseCalibrationFactor").toDouble(), 31923500.0);
+  QCOMPARE(frames.at(1).toObject().value("DoseCalibrationFactor").toDouble(), 31924500.5);
   QCOMPARE(QByteArray::fromBase64(frames.at(0).toObject().value("(0009,1011)").toObject().value("InlineBinary")
                                   .toString().toLatin1()).size(), 4096);
   QVERIFY(frames.at(0).toObject().contains("(0009,1012)") == false);
   foreach(const QString& key, QStringList() << "FrameReferenceTime" << "ActualFrameDuration" << "DecayFactor"
-                                            << "ImageIndex" << "ContentTime" << "(0009,1020)")
+                                            << "ScatterFractionFactor" << "ImageIndex" << "ContentTime" << "(0009,1020)")
     QVERIFY2(frames.at(0).toObject().contains(key) == false, qPrintable(key));
 
   CDicomFile file(fixture("series/pet-oblique"));
