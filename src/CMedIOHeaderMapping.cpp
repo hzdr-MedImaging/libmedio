@@ -597,4 +597,20 @@ QString isotopeOfRadionuclideCode(const QJsonValue& code)
   return meaning.isEmpty() ? QString() : isotope;
 }
 
+QString petUnits(const QString& text)
+{
+  // (in the order of the standard)
+  static const char* const terms[] = {
+    "CNTS", "NONE", "CM2", "CM2ML", "PCNT", "CPS", "BQML", "MGMINML", "UMOLMINML", "MLMING", "MLG", "1CM", "UMOLML",
+    "PROPCNTS", "PROPCPS", "MLMINML", "MLML", "GML", "STDDEV"
+  };
+
+  const QString term = text.trimmed().toUpper();
+  for(unsigned i=0; i < sizeof(terms) / sizeof(terms[0]); i++) {
+    if(term == QLatin1String(terms[i]))
+      return term;
+  }
+  return QString();
+}
+
 } // namespace MedIOHeaderMapping

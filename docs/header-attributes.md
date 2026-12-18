@@ -84,8 +84,9 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
   unless the native field of an ECAT7 source is given (section `ECAT7`):
   - `Calibration_Units` follows `Units`: 1 (calibrated) for an activity
     concentration (`BQML`, `Bq/ml`, `kBq/cc`, ...), 0 for counts, other units
-    (e.g. `1CM`, the `1/cm` of an attenuation map) or no units; 2 (processed)
-    is kept.
+    (e.g. `1CM`, the `1/cm` of an attenuation map, or `PROPCPS`, the values of
+    an image without attenuation correction) or no units; 2 (processed) is
+    kept.
   - `Recon_Type` of the image sub headers is the type `ReconstructionMethod`
     names with one of its parts (separated by `-`, `_`, `+`, `/`, `,` or
     space, whatever their case): `OSEM`, `MLEM`, `EM`, `ITERATIVE` are 7

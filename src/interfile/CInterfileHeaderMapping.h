@@ -36,7 +36,9 @@ namespace InterfileMapping {
 
 //! @brief units of the physical values as attribute Units: Bq/ml, Bq/cc, BQML, ... are
 //!        "BQML" (DICOM), kBq/ml, kBq/cc, KBQCC "KBQCC" (as libmedio gives the values of
-//!        PMOD's NIfTI files); other units are returned as given. The values are not
+//!        PMOD's NIfTI files), 1/cm "1CM"; the other terms of DICOM for the units of PET
+//!        images (PROPCPS, CNTS, ..., see MedIOHeaderMapping::petUnits()) are these terms,
+//!        whatever their case; other units are returned as given. The values are not
 //!        converted.
 QString units(const QString& units);
 

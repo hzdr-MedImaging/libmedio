@@ -104,7 +104,9 @@ class CInterfileFrameHeader : public CMedIOHeader
     double intercept() const;
     void setScaling(double slope, double intercept);
     //! @brief units of the physical values: "BQML" for Bq/ml (also Bq/cc), "KBQCC" for
-    //!        kBq/cc (also kBq/ml), otherwise as given in the header
+    //!        kBq/cc (also kBq/ml), "1CM" for 1/cm, the other terms of DICOM for the units
+    //!        of PET images ("PROPCPS", "CNTS", ...) in upper case, otherwise as given in
+    //!        the header
     QString units() const;
     void setUnits(const QString& units);
 

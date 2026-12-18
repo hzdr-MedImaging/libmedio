@@ -208,6 +208,8 @@ class TestInterfileFile : public QObject
     void siemensRadionuclide();
     void siemensCorrections_data();
     void siemensCorrections();
+    void siemensUnits_data();
+    void siemensUnits();
     void siemensSeriesType_data();
     void siemensSeriesType();
     void siemensBedMotion_data();
@@ -1070,6 +1072,112 @@ void TestInterfileFile::siemensCorrections()
 }
 
 //-----------------------------------------------------------------------------------------
+// Siemens (e7_tools): the units of the values. "quantification units" of an image
+// reconstructed without attenuation correction is PROPCPS, which is one of the terms of
+// DICOM for the units of PET images (Units (0054,1001), PS3.3 C.8.9.1.1.3: values
+// proportional to counts per second); IF2Dicom writes it as Units of the series of such
+// an image. These terms are the attribute Units, whatever their case; Bq/ml is BQML as
+// before, and other texts are no units. The other formats keep the attribute: a DICOM
+// series has it as Units (NONE without one, as every PET image has the element), an
+// Interfile header as "units", a NIfTI file with its attributes, also for the series
+// written of that file.
+
+void TestInterfileFile::siemensUnits_data()
+{
+  QTest::addColumn<QByteArray>("text");    // quantification units
+  QTest::addColumn<QString>("units");      // the attribute, empty: none
+  QTest::addColumn<QByteArray>("written"); // "units" of an Interfile header written of the image
+
+  QTest::newRow("PROPCPS") << QByteArray("PROPCPS") << "PROPCPS" << QByteArray("PROPCPS");
+  QTest::newRow("propcps") << QByteArray("propcps") << "PROPCPS" << QByteArray("PROPCPS");
+  QTest::newRow("PROPCNTS") << QByteArray("PropCnts") << "PROPCNTS" << QByteArray("PROPCNTS");
+  QTest::newRow("CNTS") << QByteArray("CNTS") << "CNTS" << QByteArray("CNTS");
+  QTest::newRow("CPS") << QByteArray("cps") << "CPS" << QByteArray("CPS");
+  QTest::newRow("GML") << QByteArray("GML") << "GML" << QByteArray("GML");
+  QTest::newRow("NONE") << QByteArray("none") << "NONE" << QByteArray("NONE");
+  QTest::newRow("Bq/ml") << QByteArray("Bq/ml") << "BQML" << QByteArray("Bq/ml");
+  QTest::newRow("BQML") << QByteArray("bqml") << "BQML" << QByteArray("Bq/ml");
+  QTest::newRow("1/cm") << QByteArray("1/cm") << "1CM" << QByteArray("1/cm");
+  QTest::newRow("unknown text") << QByteArray("arbitrary units") << "" << QByteArray();
+  QTest::newRow("nearly a term") << QByteArray("PROPCPS/s") << "" << QByteArray();
+  QTest::newRow("no units") << QByteArray() << "" << QByteArray();
+}
+
+void TestInterfileFile::siemensUnits()
+{
+  QFETCH(QByteArray, text);
+  QFETCH(QString, units);
+  QFETCH(QByteArray, written);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_').replace('/', '_');
+  const QString source = writeSiemensImage(m_tmp.path(), "units-" + tag, QByteArray(LanthanumKeys), QByteArray(), QStringList(),
+                                           text);
+  QVERIFY(source.isEmpty() == false);
+
+  // the attribute Units of a file: the units, or none
+  const auto unitsOf = [](const QString& name, QJsonValue& value) {
+    QScopedPointer<CMedIOData> file(openFile(name));
+    QVERIFY2(file.isNull() == false, qPrintable(name));
+    QJsonObject attributes;
+    QVERIFY(file->readAttributes(attributes));
+    value = attributes.value("Units");
+  };
+  const QJsonValue expected = units.isEmpty() ? QJsonValue(QJsonValue::Undefined) : QJsonValue(units);
+  QJsonValue value;
+  unitsOf(source, value);
+  QCOMPARE(value, expected);
+
+  // the units of the frame header
+  {
+    CInterfileFile file(source);
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+    CInterfileFrameHeader* header = NULL;
+    QVERIFY(file.readSubHeader(header, 1) && header != NULL);
+    QScopedPointer<CInterfileFrameHeader> frame(header);
+    QCOMPARE(frame->units(), units.isEmpty() ? QString::fromLatin1(text) : units);
+  }
+
+  // Interfile: the term as "units" of the header, read as the attribute again
+  const QString interfileName = m_tmp.filePath("units-" + tag + ".hv");
+  QVERIFY(convertFile(source, interfileName, CMedIOData::Interfile));
+  unitsOf(interfileName, value);
+  QCOMPARE(value, expected);
+  {
+    QFile header(interfileName);
+    QVERIFY(header.open(QIODevice::ReadOnly));
+    QList<QByteArray> lines;
+    foreach(const QByteArray& line, header.readAll().split('\n'))
+    {
+      if(line.trimmed().startsWith("units"))
+        lines << line.trimmed();
+    }
+    QCOMPARE(lines, written.isEmpty() ? QList<QByteArray>() : (QList<QByteArray>() << "units := " + written));
+  }
+  const QString againName = m_tmp.filePath("units-" + tag + "-again.hv");
+  QVERIFY(convertFile(interfileName, againName, CMedIOData::Interfile));
+  unitsOf(againName, value);
+  QCOMPARE(value, expected);
+
+  // NIfTI
+  const QString niftiName = m_tmp.filePath("units-" + tag + ".nii");
+  QVERIFY(convertFile(source, niftiName, CMedIOData::NIFTI));
+  unitsOf(niftiName, value);
+  QCOMPARE(value, expected);
+
+  // DICOM series, of the image and of the NIfTI file written of it: every PET image has
+  // Units, NONE if the units are not known
+  const QJsonValue element = units.isEmpty() ? QJsonValue(QString("NONE")) : QJsonValue(units);
+  const QString seriesName = m_tmp.filePath("units-" + tag + "-dicom");
+  QVERIFY(convertFile(source, seriesName, CMedIOData::DICOM));
+  unitsOf(seriesName, value);
+  QCOMPARE(value, element);
+  const QString niftiSeriesName = m_tmp.filePath("units-" + tag + "-nifti-dicom");
+  QVERIFY(convertFile(niftiName, niftiSeriesName, CMedIOData::DICOM));
+  unitsOf(niftiSeriesName, value);
+  QCOMPARE(value, element);
+}
+
+//-----------------------------------------------------------------------------------------
 // Siemens (e7_tools): the kind of the series as SeriesType. The DICOM series of the
 // reconstructions of a whole body acquisition say WHOLE BODY, also for one bed position
 // (the test datasets: "exam type:=wholebody", see attributes()); an acquisition with
@@ -1712,6 +1820,9 @@ void TestInterfileFile::ecatFields_data()
   // (one frame: a static emission image, the attenuation map a transmission image)
   QTest::newRow("OSEM image") << QString() << QByteArray("Bq/ml") << QByteArray("TOF-PSF-OP-OSEM") << 0.8108 << 1 << 7 << 3;
   QTest::newRow("attenuation map") << QString() << QByteArray("1/cm") << QByteArray("UW-OSEM") << 0.8108 << 0 << 7 << 2;
+  // (an image without attenuation correction, in values proportional to counts per second, and counts)
+  QTest::newRow("PROPCPS") << QString() << QByteArray("PROPCPS") << QByteArray("TOF-PSF-OP-OSEM") << 0.8108 << 0 << 7 << 3;
+  QTest::newRow("CNTS") << QString() << QByteArray("CNTS") << QByteArray("TOF-PSF-OP-OSEM") << 0.8108 << 0 << 7 << 3;
   QTest::newRow("FORE+FBP") << QString() << QByteArray("Bq/ml") << QByteArray("FORE+FBP") << 0.8108 << 1 << 6 << 3;
   QTest::newRow("no method, no units") << QString() << QByteArray() << QByteArray() << 0.8108 << 0 << 0 << 3;
   QTest::newRow("unknown method") << QString() << QByteArray("Bq/ml") << QByteArray("SYSTEM-DEMO") << 0.8108 << 1 << 0 << 3;
@@ -1764,6 +1875,8 @@ void TestInterfileFile::ecatFields()
   QCOMPARE(attributes.value("Units"), sourceAttributes.value("Units"));
   if(units == "1/cm" || units == "Bq/ml")
     QCOMPARE(sourceAttributes.value("Units").toString(), QString(units == "1/cm" ? "1CM" : "BQML"));
+  if(units == "PROPCPS" || units == "CNTS")
+    QCOMPARE(sourceAttributes.value("Units").toString(), QString::fromLatin1(units));
 
   // ... and those of an Interfile image written from the file
   const QString interfileName = m_tmp.filePath("ecat-" + tag + "-interfile.hv");

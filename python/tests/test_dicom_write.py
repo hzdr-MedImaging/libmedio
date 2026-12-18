@@ -914,6 +914,77 @@ class FrameImage:
         return name in self.elements
 
 
+def write_siemens_image(directory, name, units):
+    """A small Interfile image as the Siemens e7_tools write it (main header, subheader of
+    the frame and 2 x 3 x 4 values), with these "quantification units". Returns the name of
+    its main header."""
+    base = name + "_000_000.v"
+    main = ("!INTERFILE:=\r\n!originating system:=1104\r\n%SMS-MI header name space:=image main header\r\n"
+            "%SMS-MI version number:=3.4\r\n\r\n!GENERAL DATA:=\r\ndata description:=image\r\n"
+            "%study date (yyyy:mm:dd):=2026:03:10\r\n%study time (hh:mm:ss GMT+00:00):=17:13:23\r\n\r\n"
+            "%DATA MATRIX DESCRIPTION:=\r\nnumber of time frames:=1\r\n\r\n%DATA SET DESCRIPTION:=\r\n"
+            "!total number of data sets:=1\r\n%data set[1]:={0," + base + ".hdr," + base + "}\r\n")
+    frame = ("!INTERFILE:=\r\n!originating system:=1104\r\n%SMS-MI header name space:=image subheader\r\n"
+             "%SMS-MI version number:=3.4\r\n\r\n!GENERAL DATA:=\r\n\r\n!GENERAL IMAGE DATA:=\r\n"
+             "image data byte order:=LITTLEENDIAN\r\n%study date (yyyy:mm:dd):=2026:03:10\r\n"
+             "%study time (hh:mm:ss GMT+00:00):=17:13:23\r\nisotope name:=F-18\r\n"
+             "isotope gamma halflife (sec):=6586.2\r\n!PET data type:=image\r\nnumber format:=float\r\n"
+             "!number of bytes per pixel:=4\r\nnumber of dimensions:=3\r\nmatrix size[1]:=2\r\nmatrix size[2]:=3\r\n"
+             "matrix size[3]:=4\r\nscale factor (mm/pixel) [1]:=4.07283\r\nscale factor (mm/pixel) [2]:=4.07283\r\n"
+             "scale factor (mm/pixel) [3]:=2.027\r\nstart horizontal bed position (mm):=-844.986\r\n"
+             "end horizontal bed position (mm):=-851.067\r\nstart vertical bed position (mm):=178\r\n\r\n"
+             "!IMAGE DATA DESCRIPTION:=\r\n!image relative start time (sec):=0.0\r\n!image duration (sec):=900\r\n"
+             "quantification units:=" + units + "\r\n!name of data file:=" + base + "\r\n"
+             "applied corrections:={normalization,deadtime,decay correction}\r\n"
+             "%image orientation:={1,0,0,0,1,0}\r\n%patient orientation:=HFS\r\n")
+    directory = pathlib.Path(directory)
+    (directory / (name + ".mhdr")).write_bytes(main.encode("ascii"))
+    (directory / (base + ".hdr")).write_bytes(frame.encode("ascii"))
+    (directory / base).write_bytes(np.arange(1, 25, dtype="<f4").tobytes())
+    return directory / (name + ".mhdr")
+
+
+@pytest.mark.parametrize("text, units", [
+    # an image without attenuation correction: values proportional to counts per second
+    ("PROPCPS", "PROPCPS"), ("propcps", "PROPCPS"), ("CNTS", "CNTS"), ("Bq/ml", "BQML"),
+    # no term of DICOM and none of the units libmedio knows: no units
+    ("arbitrary units", None), ("", None),
+])
+def test_units_of_siemens_interfile(tmp_path, text, units):
+    """The units of an Interfile image of the Siemens e7_tools that are a term of DICOM for
+    the units of PET images (Units (0054,1001), PS3.3 C.8.9.1.1.3; PROPCPS for an image
+    without attenuation correction) are the attribute Units and the Units of the series and
+    of the multi-frame image written of it, also through a NIfTI file. pydicom reads them.
+    An image without units is written with NONE, as every PET image has the element."""
+    source = write_siemens_image(tmp_path, "image", text)
+    with pmedio.open(source) as f:
+        assert f.attributes().get("Units") == units
+    image = pmedio.load(source)
+    assert image.attributes.get("Units") == units
+    assert image.attributes["CorrectedImage"] == ["NORM", "DTIM", "DECY"]
+
+    pmedio.save(tmp_path / "direct", image, format=pmedio.Format.DICOM)
+    pmedio.save(tmp_path / "image.nii", image)
+    through = pmedio.load(tmp_path / "image.nii")
+    assert through.attributes.get("Units") == units
+    pmedio.save(tmp_path / "through-nifti", through, format=pmedio.Format.DICOM)
+    for directory in ("direct", "through-nifti"):
+        images = read_series(tmp_path / directory)
+        assert len(images) == 4
+        for d in images:
+            assert d.Units == (units or "NONE")
+            assert list(d.CorrectedImage) == ["NORM", "DTIM", "DECY"]
+
+    pmedio.save(tmp_path / "image.dcm", image)
+    d, frames = read_multi_frame(tmp_path / "image.dcm")
+    assert len(frames) == 4
+    assert d.SharedFunctionalGroupsSequence[0].UnassignedSharedConvertedAttributesSequence[0].Units == (units or "NONE")
+
+    # Interfile: read with the units again
+    pmedio.save(tmp_path / "written.hv", image)
+    assert pmedio.load(tmp_path / "written.hv").attributes.get("Units") == units
+
+
 def read_multi_frame(path):
     """A multi-frame image read with pydicom: its data set and its frames as images."""
     d = pydicom.dcmread(path)

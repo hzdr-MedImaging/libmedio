@@ -112,6 +112,7 @@ class TestMedIOAttributes : public QObject
   private slots:
     void dictionary();
     void petRadionuclideCodes();
+    void petUnits();
     void tags_data();
     void tags();
     void keyLookup();
@@ -242,6 +243,26 @@ void TestMedIOAttributes::petRadionuclideCodes()
   foreach(const QString& name, QStringList() << "La-133" << "Tc-99m" << "Lu-177" << "I-131" << "I-123" << "F-19" << "Tc-94"
                                              << "Mn-51m" << "N/A" << "")
     QVERIFY2(MedIOHeaderMapping::petRadionuclideCode(name).isUndefined(), qPrintable(name));
+}
+
+// The terms for the units of the values of PET images: the Defined Terms of Units
+// (0054,1001) in DICOM PS3.3 C.8.9.1.1.3, written down from the standard. They are
+// recognized whatever their case; other ways to write a unit are no terms.
+void TestMedIOAttributes::petUnits()
+{
+  const QStringList terms = QStringList() << "CNTS" << "NONE" << "CM2" << "CM2ML" << "PCNT" << "CPS" << "BQML" << "MGMINML"
+                                          << "UMOLMINML" << "MLMING" << "MLG" << "1CM" << "UMOLML" << "PROPCNTS" << "PROPCPS"
+                                          << "MLMINML" << "MLML" << "GML" << "STDDEV";
+  QCOMPARE(terms.size(), 19);
+  foreach(const QString& term, terms) {
+    QCOMPARE(MedIOHeaderMapping::petUnits(term), term);
+    QCOMPARE(MedIOHeaderMapping::petUnits(term.toLower()), term);
+    QCOMPARE(MedIOHeaderMapping::petUnits(" " + term.left(1) + term.mid(1).toLower() + "\t"), term);
+  }
+
+  foreach(const QString& text, QStringList() << "" << " " << "Bq/ml" << "kBq/cc" << "KBQCC" << "1/cm" << "counts" << "PROP CPS"
+                                             << "PROPCPS/s" << "SUV" << "g/ml" << "BQML2" << "arbitrary units")
+    QVERIFY2(MedIOHeaderMapping::petUnits(text).isEmpty(), qPrintable(text));
 }
 
 void TestMedIOAttributes::tags_data()

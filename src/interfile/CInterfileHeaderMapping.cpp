@@ -352,6 +352,12 @@ QString units(const QString& units)
   if(text == "1/cm" || text == "/cm" || text == "cm-1" || text == "cm^-1" || text == "1cm")
     return "1CM";
 
+  // the terms of DICOM (Units of PET images), as the Siemens e7_tools write them for
+  // images that are no activity concentrations ("PROPCPS": without attenuation correction)
+  const QString term = MedIOHeaderMapping::petUnits(units);
+  if(term.isEmpty() == false)
+    return term;
+
   return units.trimmed();
 }
 
@@ -488,7 +494,8 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
                                                                           << "energy window upper level"));
 
   // image
-  if(units == "BQML" || units == "KBQCC" || units == "1CM")
+  // (units the header gives in another way are no attribute, as they are no term)
+  if(units == "KBQCC" || (units.isEmpty() == false && MedIOHeaderMapping::petUnits(units) == units))
     json["Units"] = units;
   QString method = lookup(sources, QStringList() << "method of reconstruction");
   const QString iterations = lookup(sources, QStringList() << "number of iterations");

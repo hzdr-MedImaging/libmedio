@@ -233,6 +233,13 @@ QJsonValue petRadionuclideCode(const QString& name);
 //! meaning), empty if it is not recognized
 QString isotopeOfRadionuclideCode(const QJsonValue& code);
 
+//! The term of DICOM for the units of the values of a PET image (Units (0054,1001),
+//! PS3.3 C.8.9.1.1.3) that a text is, whatever its case and the white space around it:
+//! CNTS, NONE, CM2, CM2ML, PCNT, CPS, BQML, MGMINML, UMOLMINML, MLMING, MLG, 1CM, UMOLML,
+//! PROPCNTS, PROPCPS, MLMINML, MLML, GML or STDDEV ("propcps" gives "PROPCPS"); empty for
+//! any other text, also for other ways to write a unit ("Bq/ml")
+QString petUnits(const QString& text);
+
 //! code sequence item with the given strings (empty ones are left out), Undefined if all are empty
 QJsonValue code(const QString& value, const QString& scheme, const QString& version, const QString& meaning);
 

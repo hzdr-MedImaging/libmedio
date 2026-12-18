@@ -58,7 +58,7 @@ they describe the same kind of data.
 | orientation | `slice orientation` | `patient orientation` (`head_in`/`feet_in`), `patient rotation` (`supine`/`prone`) | `%image orientation := {1,0,0,0,1,0}`, `%patient orientation := HFS` (DICOM terms), `slice orientation` |
 | frames | frame groups: `!frame group number`, `!number of images this frame group`, `!image duration (sec)`, `pause between images (sec)`, `pause between frame groups (sec)` | `number of time frames`, `image duration (sec)[f]`, `image relative start time (sec)[f]` | `image duration (sec)`, `image relative start time (sec)` |
 | scaling | PMOD: `data rescale slope`, `data rescale offset` | `image scaling factor[f]`; `quantification units` (a factor in STIR files, the units in the proposal) | `%image slope`, `%image intercept` |
-| units | PMOD: `units` (`BQML`, `kBq/cc`) | `quantification units` | `quantification units` (`Bq/ml`) |
+| units | PMOD: `units` (`BQML`, `kBq/cc`) | `quantification units` | `quantification units` (`Bq/ml`, `PROPCPS`) |
 | data offset | `data offset in bytes`, `data starting block` | `data offset in bytes[f]` | `data offset in bytes` |
 | isotope | `radiopharmaceutical`, `isotope halflife` (PMOD) | `radionuclide name[1]`, `radionuclide halflife (sec)[1]` | `isotope name`, `isotope gamma halflife (sec)`, `isotope branching factor`, `radiopharmaceutical` |
 | patient | `patient name`, `!patient ID`, `patient dob` (`yyyy:mm:dd`), `patient sex` | + `patient weight (kg)`, `patient height (cm)` | |
@@ -346,8 +346,16 @@ private.
   units, as for the other formats: `units`/`quantification units` Bq/ml (also
   Bq/cc) give the attribute `Units` `BQML`, kBq/cc (also kBq/ml) `KBQCC` (PMOD
   writes kBq/cc for `pet-dynamic`, as in its NIfTI files), 1/cm (the attenuation
-  maps of the Siemens e7_tools) `1CM`; other units are kept as given in the
-  frame header.
+  maps of the Siemens e7_tools) `1CM`. The terms DICOM defines for the units of
+  PET images (Units (0054,1001), PS3.3 C.8.9.1.1.3) are the attribute as they
+  are, whatever their case: `CNTS`, `NONE`, `CM2`, `CM2ML`, `PCNT`, `CPS`,
+  `BQML`, `MGMINML`, `UMOLMINML`, `MLMING`, `MLG`, `1CM`, `UMOLML`, `PROPCNTS`,
+  `PROPCPS`, `MLMINML`, `MLML`, `GML`, `STDDEV`. The e7_tools write
+  `quantification units:=PROPCPS` (proportional to counts per second) for
+  images reconstructed without attenuation correction, and a DICOM series
+  written of such an image has Units `PROPCPS`, as the series IF2Dicom makes of
+  it. Other units are kept as given in the frame header and give no attribute
+  `Units` (a DICOM series is written with Units `NONE` then).
 - Position of the voxels (`CInterfileFrameHeader::affine()`, LPS):
   - Siemens: x and y of the first voxel and the z of every plane from
     `%image info` (see [above](#images-of-siemens-reconstructions)), the axes
@@ -461,7 +469,8 @@ with their positions:
   time of injection (Bq)`, `tracer injection date/time`, `radionuclide
   name[1]` (the isotope of the `RadionuclideCodeSequence`, e.g. `La-133`),
   `radionuclide halflife (sec)[1]`, `radionuclide branching factor[1]`, `energy window
-  lower/upper level[1]`, `units` (`Bq/ml`, `kBq/cc`), `method of
+  lower/upper level[1]`, `units` (`Bq/ml`, `kBq/cc`, `1/cm`; the other terms
+  of DICOM as they are, e.g. `PROPCPS`), `method of
   reconstruction`, `method of attenuation correction`, `method of scatter
   correction`, and with the keys of the Siemens headers `%decay correction
   reference date (yyyy:mm:dd)` + `%decay correction reference time (hh:mm:ss
