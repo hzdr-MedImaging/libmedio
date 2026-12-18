@@ -80,6 +80,12 @@
 //!   it is the time the activity has its mean of the frame at or the middle of the
 //!   frame, the two values series have and CDicomSeries takes the start of a frame
 //!   from; otherwise it is the time of the mean (the middle without a half life),
+//! - the elements of the slices: if the attributes of a frame have those of its slices
+//!   ("Slices", as CDicomSeries gives them for a volume whose slices differ, e.g. in
+//!   their times and factors), every image gets the elements and frame attributes of
+//!   the slice at its position in place of those of the frame. They are left out if
+//!   the slices of the volume are not at these positions (a volume that was resampled
+//!   or cut),
 //! - the elements a PET image has to have, with the values of the attributes or
 //!   defaults (Series Type DYNAMIC or STATIC, Units NONE, Counts Source EMISSION, Decay
 //!   Correction NONE, Image Type DERIVED\PRIMARY), and empty where DICOM allows it.

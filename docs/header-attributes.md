@@ -38,7 +38,10 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
 - A DICOM series gives the attributes with the values of its elements, those
   of the first slice of the series and, for the frame attributes, of every
   volume, and its other elements (private elements, sequences, ...) in the
-  section `DICOM`, see [DICOM](dicom.md#header-attributes).
+  section `DICOM`, see [DICOM](dicom.md#header-attributes). A frame whose
+  slices differ in more than their pixels and positions (the times and factors
+  of the slices of a scan with continuous bed motion) has the values of every
+  slice in `Slices`, see [DICOM](dicom.md#the-values-of-the-slices).
 - Values a format cannot store (keys of other formats, unknown keys, values
   it cannot represent) are kept in the header object and carried along by
   the conversions between the formats (`readMainHeader(header, format)`,

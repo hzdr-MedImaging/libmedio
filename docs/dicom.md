@@ -288,20 +288,34 @@ The duration of a frame is the Actual Frame Duration of its images. Its start
 comes from the Frame Reference Time, which is the time the activity of the
 frame equals its mean, or, as many scanners give it, the middle of the frame:
 libmedio takes the one with which the first frame starts with the series and
-the frames follow each other. A volume whose images were acquired one after the
-other (bed positions of a whole body scan) lasts from its first to its last
-image. Series without these values get the start of their volumes from their
-acquisition times, if these differ.
+the frames follow each other. Series without these values get the start of
+their volumes from their acquisition times, if these differ.
+
+A volume whose slices were acquired at times of their own (the bed positions of
+a whole body scan, a scan with continuous bed motion) lasts from the first
+start to the last end of its slices. If the slices have different Acquisition
+Times, these are their starts, and their Actual Frame Durations tell their
+ends; otherwise the Frame Reference Time of a slice is taken as the middle of
+its acquisition. (The Frame Reference Time of a slice is weighted with the
+decay in the series of some scanners, i.e. it lies before the middle: taken as
+the middle, it makes a scan with continuous bed motion of 435 s some 60 ms
+longer.) The values of the slices are kept, see
+[The values of the slices](#the-values-of-the-slices).
 
 ## Header attributes
 
 The [format independent header attributes](header-attributes.md) of a series
 are the DICOM elements of the first slice of its first volume; the frame
-attributes (`ActualFrameDuration`, `FrameReferenceTime`, `DecayFactor`,
-`DeadTimeFactor`) are those of the first slice of every volume. Two attributes
+attributes (`FrameReferenceTime`, `DecayFactor`, `DeadTimeFactor`,
+`ScatterFractionFactor`) are those of the first slice of every volume, if all
+slices of the volume have the same value (see
+[The values of the slices](#the-values-of-the-slices) for those that differ),
+and `ActualFrameDuration` is the duration of the volume. Two attributes
 are made of other elements if the series does not have them:
 
-- `AcquisitionDateTime` of Acquisition Date and Acquisition Time,
+- `AcquisitionDateTime` of Acquisition Date and Acquisition Time (of the slice
+  of the first volume that was acquired first, if its slices have acquisition
+  times of their own),
 - `RadiopharmaceuticalStartDateTime` of Radiopharmaceutical Start Time, on the
   day of the series or, if that time is later than the time of the series, on
   the day before.
@@ -340,8 +354,9 @@ nothing a series tells about itself is lost when it is read or converted:
 - The section of the main attributes has the elements that are the same in all
   images of the series. The section of the attributes of a frame has the
   elements that are the same in all images of its volume, but not in the whole
-  series. Elements that differ between the slices of a volume are not given
-  (and a series with one volume has no sections of its frames).
+  series (a series with one volume has no sections of its frames). Elements
+  that differ between the slices of a volume are given with the slices, see
+  [The values of the slices](#the-values-of-the-slices).
 - Left out are the elements the attributes give (`PatientWeight`, ...; an
   element whose value is no value of its attribute, e.g. an empty one, is
   kept, and so is a code sequence with more than the code of its attribute),
@@ -388,6 +403,43 @@ The section is kept by the header objects and the conversions between the
 formats, and stored by the formats that store any attributes: NIfTI files in
 their JSON header extension, HDF5 files in their attributes
 (`dicom2nifti series/ image.nii`). The other formats have no place for it.
+
+### The values of the slices
+
+The images of a volume usually differ only in what describes their pixels and
+their position. In some series they differ in more: every slice of a whole
+body scan with continuous bed motion was in the field of view at another time,
+so that its images have their own Acquisition Time, Actual Frame Duration,
+Frame Reference Time and Decay Factor, and the images of a part of the scan
+their Scatter Fraction Factor. A frame has one value of each attribute, which
+can only be the value of all of its slices. Therefore
+
+- the attributes of a frame have none of the frame attributes its slices
+  differ in (`ActualFrameDuration` is the duration of the whole volume, see
+  [Frame times](#frame-times)), and
+- they have `Slices`: an array with an object per slice, in the order of the
+  planes of the volume. The object of a slice holds the frame attributes and,
+  as section `DICOM`, the other elements the slice has and not all slices of
+  the volume with the same value (values of more than 256 bytes are left out),
+  and `ImagePositionPatient`, the position of the slice:
+
+```json
+{
+  "ActualFrameDuration": 435000,
+  "Slices": [
+    {"ImagePositionPatient": [-362.142, -541.255, -1026.0], "ActualFrameDuration": 59085,
+     "FrameReferenceTime": 405442.2, "DecayFactor": 1.04359, "ScatterFractionFactor": 24.9,
+     "DICOM": {"AcquisitionTime": "165620.873"}},
+    ...
+  ]
+}
+```
+
+A frame whose slices differ in nothing but their pixels and positions has no
+`Slices`, which is the case for most series. `Slices` is kept like the section
+`DICOM` (by the header objects, the conversions, NIfTI and HDF5 files), and a
+DICOM series written from such a frame has the values of every slice again,
+see [Writing series](#writing-series).
 
 ## Writing series
 
@@ -485,6 +537,17 @@ slice:
   elements, also the private ones, without those that describe the layout of
   an image (see above), which are made anew. Text is written in UTF-8
   (Specific Character Set `ISO_IR 192`, if it has characters beyond ASCII).
+- **The values of the slices**: if the attributes of a frame have `Slices`
+  (see [The values of the slices](#the-values-of-the-slices)), every image
+  gets the frame attributes and the elements of the slice at its position, in
+  place of those of the frame, so that a series with times and factors of its
+  slices (continuous bed motion) keeps them when it is read and written again,
+  also through a NIfTI file. The slices are told by their positions, not by
+  their order. If the slices of the volume are not at these positions any more
+  (a volume that was resampled, turned or cut), the values of the slices are
+  not written (a warning is logged), and the images get those of the frame:
+  its start and duration, the Frame Reference Time and, for a decay correction
+  to the start of the series, the Decay Factor that follow from them.
 - **Gated series**: a series whose attributes say Series Type `GATED` stays a
   gated series: its frames are written as the time slots of its R-R intervals
   (Number of Time Slots and Number of R-R Intervals of the source if their
@@ -564,7 +627,10 @@ for the synthetic series and for those of the test data.
 A PET series in counts with the private factors of Philips, a gated PET
 series, the phases of an MR series and a medium, the file set pydicom writes
 with its `DICOMDIR`, are synthetic series as well, compared with the volumes
-numpy makes of the files pydicom reads.
+numpy makes of the files pydicom reads. So is a whole body PET series with
+continuous bed motion (`pet-bed-motion`), whose slices have times and factors
+of their own; the values of the slices are compared with the elements pydicom
+reads from the images (`dicom_section.py`).
 
 Written series are compared with what was written by reading their files
 element by element (`testsuite/dicom/testDicomWriter.cpp`), and with pydicom

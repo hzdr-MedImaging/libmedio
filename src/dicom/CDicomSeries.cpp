@@ -31,6 +31,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QMap>
 #include <QRegExp>
 #include <QSet>
@@ -416,6 +417,7 @@ struct LexicographicLess
 // the latter until the volumes are known
 const qint64 MaxMainValue = 1 << 20;
 const qint64 MaxVolumeValue = 4096;
+const qint64 MaxSliceValue = 256;
 
 qint64 valueSize(const CDicomDataSet::Element& e)
 {
@@ -1445,6 +1447,24 @@ void CDicomSeries::setTiming()
     if(uniform[v] == false) {
       volume.duration = end - start;
       mean[v] = start;
+
+      // Slices with acquisition times of their own tell when they started: the volume
+      // lasts from the first start to the last end. (Their Frame Reference Time need not
+      // be the middle of their acquisition: weighted with the decay it is earlier, which
+      // makes the volume of a scan with continuous bed motion some 10 ms longer.)
+      bool differ = false;
+      double began = 0.0, ended = 0.0;   // ms
+      for(int k=0; k < volume.images.size() && acquisitionTimes; k++) {
+        const Image& image = m_images[volume.images[k]];
+        const double acquisition = image.key[Image::AcquisitionTime];
+        differ = differ || acquisition != first.key[Image::AcquisitionTime];
+        if(k == 0 || acquisition < began)
+          began = acquisition;
+        if(k == 0 || acquisition + image.duration > ended)
+          ended = acquisition + image.duration;
+      }
+      if(acquisitionTimes && differ && ended > began)
+        volume.duration = (ended - began) / 1000.0;
     }
   }
 
@@ -1514,7 +1534,8 @@ QJsonObject attributesOf(const CDicomDataSet& dataSet, CMedIOHeaderDictionary::S
 
 } // namespace
 
-// the attributes of the series and of its volumes: those of their first slices
+// the attributes of the series and of its volumes: those of their first slices, the
+// attributes of a volume without those its slices differ in
 bool CDicomSeries::setAttributes(QString& error)
 {
   CDicomInstance instance;   // of the file read last: a multi-frame image holds the first slices of several volumes
@@ -1533,6 +1554,27 @@ bool CDicomSeries::setAttributes(QString& error)
     m_volumes[v].attributes = attributesOf(d, CMedIOHeaderDictionary::FrameHeader);
     if(v > 0)
       continue;
+
+    // the acquisition of a volume whose slices were acquired at times of their own
+    // (continuous bed motion) started with its first one, which need not be its first slice
+    const Image* earliest = &image;
+    foreach(int index, m_volumes[v].images) {
+      const Image& other = m_images[index];
+      if(other.hasKey[Image::AcquisitionTime] == false || image.hasKey[Image::AcquisitionTime] == false) {
+        earliest = &image;
+        break;
+      }
+      if(other.key[Image::AcquisitionTime] < earliest->key[Image::AcquisitionTime])
+        earliest = &other;
+    }
+    if(earliest != &image) {
+      const quint32 acquisition[] = { DicomTag::AcquisitionDate, DicomTag::AcquisitionTime, DicomTag::AcquisitionDateTime };
+      for(unsigned i=0; i < sizeof(acquisition) / sizeof(acquisition[0]); i++) {
+        const CDicomDataSet::Element* e = earliest->varying.find(acquisition[i]);
+        if(e != NULL)
+          d.insert(*e);
+      }
+    }
 
     // the date and time of the acquisition, which older images give as date and as time,
     // and the frames of an image that has none with their own one
@@ -1612,6 +1654,32 @@ bool CDicomSeries::setAttributes(QString& error)
     const QJsonObject section = sectionOf(shared, false);
     if(section.isEmpty() == false)
       m_volumes[v].attributes[sectionKey] = section;
+
+    // the elements that are not the same in the images of the volume: every slice with
+    // its own ones and its position, if there are any (the slices of an acquisition
+    // with continuous bed motion have times and factors of their own)
+    QJsonArray slices;
+    bool differ = false;
+    for(int i=0; i < images.size(); i++) {
+      const Image& image = m_images[images[i]];
+      CDicomDataSet own = image.varying;
+      foreach(const CDicomDataSet::Element& e, own.elements()) {
+        if(shared.contains(e.tag) || valueSize(e) > MaxSliceValue)
+          own.remove(e.tag);
+      }
+      QJsonObject slice = attributesOf(own, CMedIOHeaderDictionary::FrameHeader);
+      // (an attribute of the frame is one of all of its slices)
+      foreach(const QString& key, slice.keys())
+        m_volumes[v].attributes.remove(key);
+      const QJsonObject elements = sectionOf(own, false);
+      if(elements.isEmpty() == false)
+        slice[sectionKey] = elements;
+      differ = differ || slice.isEmpty() == false;
+      slice[QLatin1String(SlicePositionKey)] = QJsonArray() << image.position[0] << image.position[1] << image.position[2];
+      slices.append(slice);
+    }
+    if(differ)
+      m_volumes[v].attributes[QLatin1String(SlicesKey)] = slices;
   }
 
   // (not needed any more)

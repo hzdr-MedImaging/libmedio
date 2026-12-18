@@ -120,6 +120,10 @@ Values in other units, gated series and a medium:
   series/media/           a medium: the file set pydicom writes of a PET and an MR series,
                           with its DICOMDIR. The record of a third series is not in use, its
                           file is not there.
+  series/pet-bed-motion/  PET, a whole body scan with continuous bed motion: one volume of
+                          eight slices with their own Acquisition Time, Actual Frame
+                          Duration, Frame Reference Time, Decay Factor and Scatter Fraction
+                          Factor
 
 Multi-frame images that are no volumes:
   series/no-volumes/      multi-frame images of four series that cannot be read as volumes
@@ -475,10 +479,11 @@ def make_series(out):
                        'RadiopharmaceuticalStartDateTime': '2026-06-02T23:50:00+02:00',
                        'Radiopharmaceutical': 'FDG', 'RadionuclideTotalDose': 250000000, 'Units': 'BQML',
                        'PatientName': 'Series^Test', 'ManufacturerModelName': 'Synthetic'},
-        'frame_attributes': [{'ActualFrameDuration': 10000, 'FrameReferenceTime': 5000, 'DecayFactor': 1.001,
-                              'ScatterFractionFactor': 0.25},
+        'frame_attributes': [{'ActualFrameDuration': 10000, 'FrameReferenceTime': 5000, 'DecayFactor': 1.001},
                              {'ActualFrameDuration': 30000, 'FrameReferenceTime': 25000, 'DecayFactor': 1.002,
-                              'ScatterFractionFactor': 0.375}]}
+                              'ScatterFractionFactor': 0.375}],
+        # (the slices of the first frame differ in it)
+        'no_frame_attributes': [['ScatterFractionFactor'], []]}
 
     # CT with a tilted gantry: the slices are tilted, the table moves along z. Unsigned 12 bit
     # values with other bits above them, which are no part of the values.
@@ -587,6 +592,7 @@ def make_series(out):
     make_compressed_series(out, made)
     make_scaled_and_gated_series(out, made)
     make_media(out, made)
+    make_bed_motion_series(out, made)
     return made
 
 
@@ -1327,6 +1333,62 @@ def stored_values(ds, made):
     return values
 
 
+def make_bed_motion_series(out, made):
+    """A whole body PET series acquired with continuous bed motion: one volume whose slices
+    were in the field of view at times of their own, the first and last ones for a shorter
+    time. Every slice has its Acquisition Time, Actual Frame Duration, Frame Reference Time
+    (the time the activity has its mean of the slice at, which is before the middle of its
+    acquisition) and Decay Factor, and the slices of a part of the scan their Scatter
+    Fraction Factor, as the series of such scans have them. The slice that was acquired
+    first is the last one of the volume."""
+    half_life = 6586.2
+    decay = np.log(2.0) / half_life
+    # start (s) after the start of the series and duration (ms) of the slices; the scan
+    # lasts 435 s
+    starts = [0.0, 0.0, 0.0, 40.958, 120.5, 200.25, 290.0, 375.915]
+    durations = [59085, 99145, 109954, 118935, 118935, 118935, 109954, 59085]
+    scatter = ['25.6481', '25.6481', '25.6481', '27.1054', '27.1054', '27.1054', '24.9', '24.9']
+    slices = len(starts)
+    assert max(start + duration / 1000.0 for start, duration in zip(starts, durations)) == 435.0
+    series_start = 16 * 3600 + 50 * 60 + 4.958           # 16:50:04.958
+
+    def time_value(seconds):
+        return '%02d%02d%06.3f' % (int(seconds) // 3600, int(seconds) // 60 % 60, seconds % 60)
+
+    for n in range(slices):
+        duration = durations[n] / 1000.0
+        within = decay * duration / (1.0 - np.exp(-decay * duration))     # the decay within the slice
+        pixels = series_values(900 + n, 0, 30000).astype('<i2')
+        ds = pet_image(38, n + 1, (-8.0, -6.0, 51.0 - 3.0 * n), pixels, 0.5 + 0.25 * n, 'PET, continuous bed motion')
+        ds.StudyDate = ds.SeriesDate = ds.AcquisitionDate = '20261113'
+        ds.StudyTime = '164648.898'
+        ds.SeriesTime = time_value(series_start)
+        ds.AcquisitionTime = time_value(series_start + starts[n])
+        ds.Units = 'BQML'
+        ds.SeriesType = ['WHOLE BODY', 'IMAGE']
+        ds.CorrectedImage = ['NORM', 'DTIM', 'ATTN', 'SCAT', 'DECY', 'RAN']
+        ds.NumberOfSlices = slices
+        ds.ImageIndex = n + 1
+        ds.ActualFrameDuration = str(durations[n])
+        ds.FrameReferenceTime = ds_number((starts[n] + np.log(within) / decay) * 1000.0)
+        ds.DecayFactor = '%.6g' % (np.exp(decay * starts[n]) * within)
+        ds.ScatterFractionFactor = scatter[n]
+        save_series_image(ds, directory_of(out, 'pet-bed-motion'), 'IM%04d.dcm' % ((n * 3) % slices + 1))
+    # The volume lasts from the first start to the last end of its slices. Its attributes
+    # have none of the values its slices differ in; the acquisition started with the
+    # slice that was acquired first.
+    made['pet-bed-motion'] = {
+        'frame_start_s': [0], 'frame_duration_s': [435],
+        'attributes': {'AcquisitionDateTime': '2026-11-13T16:50:04.958', 'SeriesType': ['WHOLE BODY', 'IMAGE'],
+                       'DecayCorrection': 'START', 'Units': 'BQML'},
+        'frame_attributes': [{'ActualFrameDuration': 435000}],
+        'no_frame_attributes': [['FrameReferenceTime', 'DecayFactor', 'ScatterFractionFactor']]}
+
+
+def directory_of(out, name):
+    return os.path.join(out, 'series', name)
+
+
 def slices_of(name, ds, made):
     """The slices a file holds: an image, or the frames of a multi-frame image. Of every
     slice its position, the directions and spacing of its rows and columns, its scaling,
@@ -1430,9 +1492,11 @@ def series_expected(directory, made):
 
         keys = sorted(set(image['time'] for image in images))
         volumes = []
+        slice_positions = []
         for key in keys:
             members = sorted((image for image in images if image['time'] == key), key=location)
             positions = [image['position'] for image in members]
+            slice_positions.append(positions)
             if len(members) > 1:
                 step = (positions[-1] - positions[0]) / (len(members) - 1)
             else:
@@ -1462,18 +1526,26 @@ def series_expected(directory, made):
             data_type = 'float32'
         else:
             data_type = ('int' if first.PixelRepresentation else 'uint') + str(first.BitsAllocated)
-        main_section, frame_sections = dicom_section.sections(
-            [[os.path.join(directory, name) if frame is None else (os.path.join(directory, name), frame - 1)
-              for name, frame in zip(volume['files'], volume.get('frames', [None] * len(volume['files'])))]
-             for volume in volumes])
+        images_of_volumes = [
+            [os.path.join(directory, name) if frame is None else (os.path.join(directory, name), frame - 1)
+             for name, frame in zip(volume['files'], volume.get('frames', [None] * len(volume['files'])))]
+            for volume in volumes]
+        main_section, frame_sections = dicom_section.sections(images_of_volumes)
+        # the slices of the volumes whose slices have elements of their own, with their positions
+        frame_slices = dicom_section.slices(images_of_volumes)
+        for objects, positions in zip(frame_slices, slice_positions):
+            for slice_object, position in zip(objects or [], positions):
+                slice_object['ImagePositionPatient'] = [float(x) for x in position]
         result.append({
-            'dicom_section': main_section, 'frame_dicom_sections': frame_sections,
+            'dicom_section': main_section, 'frame_dicom_sections': frame_sections, 'frame_slices': frame_slices,
             'series_instance_uid': uid, 'modality': str(first.Modality), 'sop_class_uid': str(first.SOPClassUID),
             'description': str(first.SeriesDescription), 'number': int(first.SeriesNumber), 'images': len(images),
             'columns': int(first.Columns), 'rows': int(first.Rows), 'slices': len(images) // len(keys),
             'data_type': data_type, 'volumes': volumes,
             'frame_start_s': made['frame_start_s'], 'frame_duration_s': made['frame_duration_s'],
-            'attributes': made['attributes'], 'frame_attributes': made['frame_attributes']})
+            'attributes': made['attributes'], 'frame_attributes': made['frame_attributes'],
+            # attributes the frames do not have: those their slices differ in
+            'no_frame_attributes': made.get('no_frame_attributes', [[] for _ in made['frame_attributes']])})
     return result
 
 

@@ -62,7 +62,7 @@ MULTI_FRAME = ["enhanced-pet", "enhanced-mr", "enhanced-mr-echoes", "legacy-pet"
 COMPRESSED = ["rle", "rle-frames", "jpeg-lossless", "jpeg-lossless-frames", "jpeg-lossless-8bit"]
 # PET in counts with the private scale factors of Philips, a gated PET series and the phases
 # of an MR series
-SCALED_AND_GATED = ["pet-philips", "pet-philips-suv", "pet-gated", "mr-cine"]
+SCALED_AND_GATED = ["pet-philips", "pet-philips-suv", "pet-gated", "mr-cine", "pet-bed-motion"]
 
 
 def series_json():
@@ -168,6 +168,22 @@ def test_load_dataset():
 #=============================================================================================
 # the synthetic series
 
+def assert_slices(slices, expected):
+    """The attribute "Slices" of a frame: the objects of its slices as pydicom gives their
+    elements (dicom_section.py), with the position of every slice."""
+    if expected is None:
+        assert slices is None
+        return
+    assert len(slices) == len(expected)
+    for a, e in zip(slices, expected):
+        assert a["ImagePositionPatient"] == pytest.approx(e["ImagePositionPatient"], abs=1e-6)
+        assert a.get("DICOM", {}) == e.get("DICOM", {})
+        assert sorted(a) == sorted(e)
+        for key in e:
+            if key not in ("ImagePositionPatient", "DICOM"):
+                assert a[key] == pytest.approx(e[key], rel=1e-9), key
+
+
 @needs_fixtures
 @pytest.mark.parametrize("name", SERIES + MULTI_FRAME + COMPRESSED + SCALED_AND_GATED)
 def test_read_series(name):
@@ -195,6 +211,10 @@ def test_read_series(name):
             for key, value in series["frame_attributes"][k].items():
                 assert v.attributes[key] == pytest.approx(value), key
             assert v.attributes.get("DICOM", {}) == series["frame_dicom_sections"][k]
+            # the slices with elements of their own, which are no attributes of the frame
+            assert_slices(v.attributes.get("Slices"), series["frame_slices"][k])
+            for key in series["no_frame_attributes"][k]:
+                assert key not in v.attributes, key
 
         attributes = f.attributes()
         for key, value in series["attributes"].items():

@@ -29,6 +29,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QRegExp>
 #include <QTemporaryDir>
 #include <QUuid>
@@ -202,6 +203,62 @@ const quint32 seriesElements[] = {
   DicomTag::SeriesDate, DicomTag::SeriesTime, DicomTag::TimezoneOffsetFromUTC, Tag::SeriesType, Tag::Units,
   Tag::CountsSource, Tag::DecayCorrection
 };
+
+// The times of a frame of a multi-frame image, which the images of a PET series give with
+// other elements: the start of its acquisition is their Acquisition Date and Time, if
+// they have none
+void setAcquisitionOfFrame(CDicomDataSet& d)
+{
+  QRegExp frameAcquisition("^(\\d{8})(\\d{6}(\\.\\d{1,6})?)([+-]\\d{4})?$");
+  if((d.text(DicomTag::AcquisitionDate).isEmpty() || d.text(DicomTag::AcquisitionTime).isEmpty()) &&
+     frameAcquisition.exactMatch(d.text(DicomTag::FrameAcquisitionDateTime))) {
+    d.insert(CDicomDataSet::Element(DicomTag::AcquisitionDate, "DA", frameAcquisition.cap(1).toLatin1()));
+    d.insert(CDicomDataSet::Element(DicomTag::AcquisitionTime, "TM", frameAcquisition.cap(2).toLatin1()));
+  }
+  d.remove(DicomTag::FrameAcquisitionDateTime);
+  d.remove(DicomTag::FrameReferenceDateTime);
+  d.remove(DicomTag::FrameAcquisitionDuration);
+}
+
+// The slices of the attributes of a frame (see SlicesKey) that are the slices of a
+// volume: for every slice of the volume the index of the object with its position, which
+// are those of the affine within a twentieth of the distance of the slices (of the
+// pixels, if there is one slice). Empty if the objects are not the slices of the volume,
+// e.g. of a volume that was resampled or cut.
+QVector<int> slicesOfVolume(const QJsonArray& slices, const double m[3][4], int nz)
+{
+  QVector<int> indices;
+  if(slices.size() != nz)
+    return indices;
+
+  double length[3] = { 0.0, 0.0, 0.0 };
+  for(int axis=0; axis < 3; axis++) {
+    for(int i=0; i < 3; i++)
+      length[axis] += m[i][axis] * m[i][axis];
+    length[axis] = std::sqrt(length[axis]);
+  }
+  const double tolerance = 0.05 * (nz > 1 ? length[2] : qMin(length[0], length[1]));
+
+  QVector<bool> used(nz, false);
+  for(int k=0; k < nz; k++) {
+    int found = -1;
+    for(int n=0; n < nz && found < 0; n++) {
+      const QJsonArray position = slices.at(n).toObject().value(QLatin1String(SlicePositionKey)).toArray();
+      double distance = 0.0;
+      for(int i=0; i < 3; i++) {
+        const double difference = position.at(i).toDouble() - (m[i][3] + k * m[i][2]);
+        distance += difference * difference;
+      }
+      if(used[n] == false && position.size() == 3 && std::sqrt(distance) <= tolerance)
+        found = n;
+    }
+    if(found < 0)
+      return QVector<int>();
+    used[found] = true;
+    indices.append(found);
+  }
+  return indices;
+}
 
 //---------------------------------------------------------------------------------------------
 // the stored values
@@ -728,15 +785,7 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
 
   // the times of a frame of a multi-frame image, which the images of a PET series give
   // with other elements: the start of its acquisition is their Acquisition Date and Time
-  QRegExp frameAcquisition("^(\\d{8})(\\d{6}(\\.\\d{1,6})?)([+-]\\d{4})?$");
-  if((d.text(DicomTag::AcquisitionDate).isEmpty() || d.text(DicomTag::AcquisitionTime).isEmpty()) &&
-     frameAcquisition.exactMatch(d.text(DicomTag::FrameAcquisitionDateTime))) {
-    d.insert(CDicomDataSet::Element(DicomTag::AcquisitionDate, "DA", frameAcquisition.cap(1).toLatin1()));
-    d.insert(CDicomDataSet::Element(DicomTag::AcquisitionTime, "TM", frameAcquisition.cap(2).toLatin1()));
-  }
-  d.remove(DicomTag::FrameAcquisitionDateTime);
-  d.remove(DicomTag::FrameReferenceDateTime);
-  d.remove(DicomTag::FrameAcquisitionDuration);
+  setAcquisitionOfFrame(d);
 
   // the frame times: the duration, and the time the activity has its mean of the frame
   // at. The Frame Reference Time of the attributes is kept if it is that time or the
@@ -801,8 +850,14 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
     else
       require(d, DicomTag::SliceThickness, "DS");
   }
-  if(nonAscii)
-    d.insert(CDicomDataSet::Element(DicomTag::SpecificCharacterSet, "CS", "ISO_IR 192"));
+  // The slices of a source whose slices have elements of their own (times and factors of
+  // an acquisition with continuous bed motion): every image gets those of the slice at
+  // its position. They are left out if the slices of the volume are not those of the
+  // source any more.
+  const QJsonArray slices = attributes.value(QLatin1String(SlicesKey)).toArray();
+  const QVector<int> sliceOf = slicesOfVolume(slices, m, nz);
+  if(slices.isEmpty() == false && sliceOf.isEmpty())
+    W("the slices of the attributes of frame %d are not the slices of its volume: their elements are not written", frame);
 
   // an image per slice
   const bool keep = keepsStoredValues(volume);
@@ -823,16 +878,39 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
       location += position[i] * normal[i];
     }
 
-    d.insert(CDicomDataSet::Element(DicomTag::SOPInstanceUID, "UI", createUID()));
-    d.insert(CDicomDataSet::Element(DicomTag::InstanceNumber, "IS", QByteArray::number(index)));
-    d.setUnsigned(DicomTag::ImageIndex, static_cast<quint16>(index));
-    d.setDecimals(DicomTag::ImagePositionPatient, position);
-    d.setDecimals(Tag::SliceLocation, QList<double>() << location);
-    d.setDecimals(DicomTag::RescaleSlope, QList<double>() << slope);
+    // the elements of the image: those of the frame and of its slice
+    CDicomDataSet image = d;
+    bool sliceNonAscii = false;
+    if(sliceOf.isEmpty() == false) {
+      const QJsonObject slice = slices.at(sliceOf[k]).toObject();
+      CDicomDataSet elements;
+      elements.setUtf8(true);
+      QStringList ignored;
+      elements.fromJson(slice.value(QLatin1String(DicomSection)).toObject(), &ignored);
+      removeImageElements(elements);
+      for(unsigned i=0; i < sizeof(seriesElements) / sizeof(seriesElements[0]); i++)
+        elements.remove(seriesElements[i]);
+      setAcquisitionOfFrame(elements);
+      sliceNonAscii = elements.hasNonAscii();
+      foreach(const CDicomDataSet::Element& e, elements.elements())
+        image.insert(e);
+      image.setAttributes(slice, CMedIOHeaderDictionary::FrameHeader);
+      if(m_bDecayNone)
+        image.remove(Tag::DecayFactor);
+    }
+    if(nonAscii || sliceNonAscii)
+      image.insert(CDicomDataSet::Element(DicomTag::SpecificCharacterSet, "CS", "ISO_IR 192"));
+
+    image.insert(CDicomDataSet::Element(DicomTag::SOPInstanceUID, "UI", createUID()));
+    image.insert(CDicomDataSet::Element(DicomTag::InstanceNumber, "IS", QByteArray::number(index)));
+    image.setUnsigned(DicomTag::ImageIndex, static_cast<quint16>(index));
+    image.setDecimals(DicomTag::ImagePositionPatient, position);
+    image.setDecimals(Tag::SliceLocation, QList<double>() << location);
+    image.setDecimals(DicomTag::RescaleSlope, QList<double>() << slope);
 
     const QString name = directory.filePath(imageName(index));
     QString reason;
-    if(CDicomInstance::write(name, d, pixels, reason) == false) {
+    if(CDicomInstance::write(name, image, pixels, reason) == false) {
       error = QString("%1: %2").arg(name, reason);
       result = false;
     }

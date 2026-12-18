@@ -31,6 +31,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QScopedPointer>
+#include <QMap>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QtEndian>
@@ -258,6 +259,7 @@ class TestDicomWriter : public QObject
     void multiFrameSource();
     void compressedSource();
     void gatedSource();
+    void slicesOfSource();
     void nativeInterface();
     void modalities();
     void directory();
@@ -1036,7 +1038,27 @@ void TestDicomWriter::rewrittenSeries()
     // the middle of the frames and the private elements of the frames)
     QVERIFY(framesA.at(f).toObject().contains("DecayFactor") && framesA.at(f).toObject().contains("FrameReferenceTime"));
     QVERIFY(framesA.at(f).toObject().value("DICOM").toObject().isEmpty() == false);
-    QCOMPARE(framesB.at(f).toObject(), framesA.at(f).toObject());
+    QJsonObject frameA = framesA.at(f).toObject(), frameB = framesB.at(f).toObject();
+    // the slices have elements of their own (Content Time, private elements, the Scatter
+    // Fraction Factor of one slice): every image has those of its slice again. Their
+    // positions are those of the images: rounded to micrometres in the source,
+    // equidistant in the series written.
+    const QJsonArray slicesA = frameA.take("Slices").toArray(), slicesB = frameB.take("Slices").toArray();
+    QCOMPARE(frameB, frameA);
+    QCOMPARE(slicesA.size(), 4);
+    QCOMPARE(slicesB.size(), slicesA.size());
+    for(int k = 0; k < slicesA.size(); k++)
+    {
+      QJsonObject sliceA = slicesA.at(k).toObject(), sliceB = slicesB.at(k).toObject();
+      const QJsonArray positionA = sliceA.take("ImagePositionPatient").toArray();
+      const QJsonArray positionB = sliceB.take("ImagePositionPatient").toArray();
+      QCOMPARE(positionA.size(), 3);
+      QCOMPARE(positionB.size(), 3);
+      for(int i = 0; i < 3; i++)
+        QVERIFY(std::fabs(positionB.at(i).toDouble() - positionA.at(i).toDouble()) < 2e-6);
+      QVERIFY(sliceA.value("DICOM").toObject().contains("ContentTime"));
+      QCOMPARE(sliceB, sliceA);
+    }
   }
   QJsonObject sectionA = a.value("DICOM").toObject(), sectionB = b.value("DICOM").toObject();
   // (elements a PET image has: empty ones and the defaults of what the source does not tell)
@@ -1365,6 +1387,159 @@ void TestDicomWriter::multiFrameSource()
 
 // The methods of CDicomFile itself: the main header and the matrices of a series, read
 // with their headers, written as a new series.
+//-----------------------------------------------------------------------------------------
+// A volume whose slices have elements of their own (the series pet-bed-motion: a scan
+// with continuous bed motion, every slice with its Acquisition Time, Actual Frame
+// Duration, Frame Reference Time, Decay Factor and Scatter Fraction Factor, see
+// generate_fixtures.py): the images written have those of the slice at their position
+// ("Slices" of the attributes of the frame), also if the planes of the volume are in
+// another order. They are left out if the slices of the volume are not those of the
+// source any more.
+
+void TestDicomWriter::slicesOfSource()
+{
+  const quint32 AcquisitionTime = 0x00080032, ScatterFractionFactor = 0x00541323;
+  const int slices = 8;
+
+  // the elements of the slices of the source by their z position
+  QList<Image> source;
+  QString error;
+  QVERIFY2(readImages(fixture("series/pet-bed-motion"), source, &error), qPrintable(error));
+  QCOMPARE(source.size(), slices);
+  QMap<int, const CDicomDataSet*> sourceAt;
+  foreach(const Image& image, source)
+    sourceAt.insert(qRound(image.d.number(DicomTag::ImagePositionPatient, 0.0, 2)), &image.d);
+  QCOMPARE(sourceAt.size(), slices);
+
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(fixture("series/pet-bed-motion")));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  CMedIOHeader* header = NULL;
+  QVERIFY(in->readMainHeader(header, CMedIOData::DICOM) && header != NULL);
+  QScopedPointer<CMedIOHeader> mainHeader(header);
+  CMedIOVolume volume;
+  QVERIFY(in->readVolume(volume, 1));
+  QCOMPARE(volume.dimension(2), slices);
+  QCOMPARE(volume.attributes().value("Slices").toArray().size(), slices);
+  QCOMPARE(volume.frameDuration(), 435.0);
+  const int nx = volume.dimension(0), ny = volume.dimension(1);
+  double m[3][4];
+  volume.affine(m);
+
+  // 0: the volume as it was read; 1: its planes in the other order; 2: moved by half a
+  // slice (resampled); 3: without its last slice
+  for(int variant = 0; variant < 4; variant++)
+  {
+    CMedIOVolume v = volume;
+    if(variant == 1 || variant == 3)
+    {
+      const int nz = (variant == 1) ? slices : slices - 1;
+      const int planeSize = nx * ny * int(sizeof(qint16));
+      QByteArray data;
+      for(int k = 0; k < nz; k++)
+        data += volume.data().mid((variant == 1 ? slices - 1 - k : k) * planeSize, planeSize);
+      CMedIOVolume other;
+      QVERIFY(other.setData(nx, ny, nz, volume.dataType(), data));
+      double changed[3][4];
+      memcpy(changed, m, sizeof(changed));
+      for(int i = 0; i < 3 && variant == 1; i++)
+      {
+        changed[i][3] = m[i][3] + (slices - 1) * m[i][2];
+        changed[i][2] = -m[i][2];
+      }
+      other.setAffine(changed);
+      for(int k = 0; k < nz; k++)
+        other.setScaleFactor(k, volume.scaleFactor(variant == 1 ? slices - 1 - k : k));
+      other.setFrameStart(volume.frameStart());
+      other.setFrameDuration(volume.frameDuration());
+      other.setAttributes(volume.attributes());
+      v = other;
+    }
+    else if(variant == 2)
+    {
+      double moved[3][4];
+      memcpy(moved, m, sizeof(moved));
+      for(int i = 0; i < 3; i++)
+        moved[i][3] += 0.5 * m[i][2];
+      v.setAffine(moved);
+    }
+    const bool kept = (variant < 2);
+
+    const QString target = m_tmp.filePath(QString("slices-%1").arg(variant));
+    {
+      QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(target, CMedIOData::DICOM));
+      QVERIFY(out.isNull() == false && out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
+      QVERIFY(out->writeVolume(v, 1));
+      out->close();
+      QCOMPARE(out->errorStatus(), CMedIOData::MERR_Ok);
+    }
+
+    QList<Image> images;
+    QVERIFY2(readImages(target, images, &error), qPrintable(error));
+    QCOMPARE(images.size(), v.dimension(2));
+    QSet<QString> acquisitionTimes;
+    for(int n = 0; n < images.size(); n++)
+    {
+      const CDicomDataSet& d = images[n].d;
+      QCOMPARE(d.texts(Tag::SeriesType), QStringList() << "WHOLE BODY" << "IMAGE");
+      QCOMPARE(d.text(DicomTag::SeriesTime), QString("165004.958"));
+      QCOMPARE(d.text(DicomTag::AcquisitionDate), QString("20261113"));
+      acquisitionTimes.insert(d.text(AcquisitionTime));
+      if(kept)
+      {
+        // the elements of the slice of the source at the position of the image
+        const CDicomDataSet* o = sourceAt.value(qRound(d.number(DicomTag::ImagePositionPatient, 0.0, 2)), NULL);
+        QVERIFY(o != NULL);
+        QCOMPARE(d.text(AcquisitionTime), o->text(AcquisitionTime));
+        QCOMPARE(d.text(DicomTag::ActualFrameDuration), o->text(DicomTag::ActualFrameDuration));
+        QCOMPARE(d.number(DicomTag::FrameReferenceTime), o->number(DicomTag::FrameReferenceTime));
+        QCOMPARE(d.number(Tag::DecayFactor), o->number(Tag::DecayFactor));
+        QCOMPARE(d.number(ScatterFractionFactor), o->number(ScatterFractionFactor));
+        QCOMPARE(d.number(DicomTag::RescaleSlope), o->number(DicomTag::RescaleSlope));
+      }
+      else
+      {
+        // the values of the frame: its start and duration, the time the activity has
+        // its mean at and the factor of a decay correction to the start of the series
+        const double lambda = std::log(2.0) / 6586.2;
+        const double x = lambda * 435.0;
+        QCOMPARE(d.text(AcquisitionTime), QString("165004.958"));
+        QCOMPARE(d.text(DicomTag::ActualFrameDuration), QString("435000"));
+        QVERIFY(std::fabs(d.number(DicomTag::FrameReferenceTime) - std::log(x / (1.0 - std::exp(-x))) / lambda * 1000.0) < 1e-3);
+        QVERIFY(std::fabs(d.number(Tag::DecayFactor) - x / (1.0 - std::exp(-x))) < 1e-9);
+        QVERIFY(d.contains(ScatterFractionFactor) == false);
+      }
+    }
+    // (the first three slices of the source started with the scan)
+    QCOMPARE(acquisitionTimes.size(), kept ? 6 : 1);
+
+    // read again: the volume lasts as long, and has its slices if they were written
+    QScopedPointer<CMedIOData> written(CMedIODataFactory::create(target));
+    QVERIFY(written.isNull() == false && written->open(QIODevice::ReadOnly));
+    CMedIOVolume w;
+    QVERIFY(written->readVolume(w, 1));
+    QCOMPARE(w.frameStart(), 0.0);
+    QCOMPARE(w.frameDuration(), 435.0);
+    QCOMPARE(w.attributes().contains("Slices"), kept);
+    QJsonObject attributes;
+    QVERIFY(written->readAttributes(attributes));
+    QCOMPARE(attributes.value("AcquisitionDateTime").toString(), QString("2026-11-13T16:50:04.958"));
+    if(kept)
+    {
+      const QJsonArray slicesA = volume.attributes().value("Slices").toArray(), slicesB = w.attributes().value("Slices").toArray();
+      QCOMPARE(slicesB.size(), slicesA.size());
+      for(int k = 0; k < slices; k++)
+      {
+        // (the volume written from the planes in the other order is read as the source was)
+        QJsonObject a = slicesA.at(k).toObject(), b = slicesB.at(k).toObject();
+        QCOMPARE(b.take("ImagePositionPatient").toArray().at(2).toDouble(), a.take("ImagePositionPatient").toArray().at(2).toDouble());
+        QCOMPARE(b, a);
+      }
+      foreach(const QString& key, QStringList() << "DecayFactor" << "FrameReferenceTime" << "ScatterFractionFactor")
+        QVERIFY2(w.attributes().contains(key) == false, qPrintable(key));
+    }
+  }
+}
+
 void TestDicomWriter::nativeInterface()
 {
   const QString source = fixture("series/pet-oblique");

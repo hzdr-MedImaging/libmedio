@@ -107,6 +107,14 @@ namespace DicomTag {
 //! key of the section of the header attributes with the other elements of a series
 const char* const DicomSection = "DICOM";
 
+//! key of the attributes of a frame with those of its slices, if they differ: an array
+//! with an object per slice in the order of the planes of the volume, which holds the
+//! frame attributes and the elements (section "DICOM") the slice has and not all slices
+//! of the volume, and its position
+const char* const SlicesKey = "Slices";
+//! key of the position of a slice in the object of the slice: Image Position (Patient)
+const char* const SlicePositionKey = "ImagePositionPatient";
+
 //! @class CDicomSeries
 //! @brief the images of one DICOM series, sorted into volumes
 //!
@@ -178,14 +186,18 @@ const char* const DicomSection = "DICOM";
 //! and intercept are multiplied with the factor, the attribute Units is the new unit.
 //!
 //! Attributes: the main attributes (CMedIOHeaderDictionary) are those of the first slice
-//! of the first volume, the frame attributes those of the first slice of every volume.
+//! of the first volume, the frame attributes those of the first slice of every volume
+//! that all slices of the volume have with the same value. AcquisitionDateTime is the
+//! one of the slice of the first volume that was acquired first.
 //! An image with functional groups that has no Units gives the unit of its first Real
 //! World Value Mapping (a UCUM code of the PET units, e.g. "Bq/ml" as BQML).
 //! The other elements are given in the section "DICOM" of the attributes, as JSON (see
 //! CDicomDataSet::toJson() and docs/dicom.md): in the main attributes the elements that
 //! are the same in all images of the series, in the attributes of a volume those that
 //! are the same in its images but not in the whole series. Elements that differ between
-//! the images of a volume are not given. Left out are the elements of the attributes
+//! the images of a volume are given with its slices (SlicesKey): for every slice the
+//! frame attributes and the section "DICOM" of these elements, and its position; values
+//! of more than 256 bytes are left out there. Left out are the elements of the attributes
 //! (a code sequence with more than the code of its attribute is kept), the elements
 //! describing the matrix, the stored values, their scaling and the position of an image,
 //! which the volumes give, those describing the frames of a multi-frame image (the
@@ -199,7 +211,10 @@ const char* const DicomSection = "DICOM";
 //! time of the frame, with or without the weights of the decay: whichever makes the
 //! frames follow each other without gaps, as a series usually has them. Without Frame
 //! Reference Time the volumes start at their acquisition date and time, relative to the
-//! first one, or follow each other.
+//! first one, or follow each other. A volume whose slices have times of their own (bed
+//! positions, continuous bed motion) lasts from the first start to the last end of its
+//! slices: by their acquisition times and durations, if these times differ, otherwise
+//! with the Frame Reference Time as the middle of the acquisition of a slice.
 class CDicomSeries
 {
   public:

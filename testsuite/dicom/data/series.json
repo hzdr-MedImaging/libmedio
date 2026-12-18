@@ -46,11 +46,17 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 5,
     "modality": "CT",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 2,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.2",
@@ -458,11 +464,74 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     [
+      {
+       "DICOM": {
+        "MREchoSequence": [
+         {
+          "EffectiveEchoTime": 4.5
+         }
+        ]
+       },
+       "ImagePositionPatient": [
+        -25.0,
+        10.0,
+        40.0
+       ]
+      },
+      {
+       "DICOM": {
+        "MREchoSequence": [
+         {
+          "EffectiveEchoTime": 5.5
+         }
+        ]
+       },
+       "ImagePositionPatient": [
+        -25.0,
+        12.5,
+        40.0
+       ]
+      },
+      {
+       "DICOM": {
+        "MREchoSequence": [
+         {
+          "EffectiveEchoTime": 6.5
+         }
+        ]
+       },
+       "ImagePositionPatient": [
+        -25.0,
+        15.0,
+        40.0
+       ]
+      },
+      {
+       "DICOM": {
+        "MREchoSequence": [
+         {
+          "EffectiveEchoTime": 7.5
+         }
+        ]
+       },
+       "ImagePositionPatient": [
+        -25.0,
+        17.5,
+        40.0
+       ]
+      }
+     ]
+    ],
     "frame_start_s": [
      0
     ],
     "images": 4,
     "modality": "MR",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 10,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.10",
@@ -804,12 +873,20 @@
      0,
      0
     ],
+    "frame_slices": [
+     null,
+     null
+    ],
     "frame_start_s": [
      0,
      0
     ],
     "images": 4,
     "modality": "MR",
+    "no_frame_attributes": [
+     [],
+     []
+    ],
     "number": 16,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.16",
@@ -1214,12 +1291,220 @@
      10,
      30
     ],
+    "frame_slices": [
+     [
+      {
+       "DICOM": {
+        "PrimaryPromptsCountsAccumulated": 103000,
+        "RealWorldValueMappingSequence": [
+         {
+          "LUTExplanation": "activity concentration",
+          "LUTLabel": "BQML",
+          "MeasurementUnitsCodeSequence": [
+           {
+            "CodeMeaning": "Becquerels/milliliter",
+            "CodeValue": "Bq/ml",
+            "CodingSchemeDesignator": "UCUM"
+           }
+          ],
+          "RealWorldValueFirstValueMapped": {
+           "Value": -32768,
+           "vr": "SS"
+          },
+          "RealWorldValueIntercept": 0.0,
+          "RealWorldValueLastValueMapped": {
+           "Value": 32767,
+           "vr": "SS"
+          },
+          "RealWorldValueSlope": 0.25
+         }
+        ]
+       },
+       "ImagePositionPatient": [
+        12.5,
+        -80.0,
+        -35.75
+       ]
+      },
+      {
+       "DICOM": {
+        "PrimaryPromptsCountsAccumulated": 105000,
+        "RealWorldValueMappingSequence": [
+         {
+          "LUTExplanation": "activity concentration",
+          "LUTLabel": "BQML",
+          "MeasurementUnitsCodeSequence": [
+           {
+            "CodeMeaning": "Becquerels/milliliter",
+            "CodeValue": "Bq/ml",
+            "CodingSchemeDesignator": "UCUM"
+           }
+          ],
+          "RealWorldValueFirstValueMapped": {
+           "Value": -32768,
+           "vr": "SS"
+          },
+          "RealWorldValueIntercept": 0.0,
+          "RealWorldValueLastValueMapped": {
+           "Value": 32767,
+           "vr": "SS"
+          },
+          "RealWorldValueSlope": 0.5
+         }
+        ]
+       },
+       "ImagePositionPatient": [
+        12.5,
+        -80.607769,
+        -32.303173
+       ]
+      },
+      {
+       "DICOM": {
+        "PrimaryPromptsCountsAccumulated": 101000,
+        "RealWorldValueMappingSequence": [
+         {
+          "LUTExplanation": "activity concentration",
+          "LUTLabel": "BQML",
+          "MeasurementUnitsCodeSequence": [
+           {
+            "CodeMeaning": "Becquerels/milliliter",
+            "CodeValue": "Bq/ml",
+            "CodingSchemeDesignator": "UCUM"
+           }
+          ],
+          "RealWorldValueFirstValueMapped": {
+           "Value": -32768,
+           "vr": "SS"
+          },
+          "RealWorldValueIntercept": 0.0,
+          "RealWorldValueLastValueMapped": {
+           "Value": 32767,
+           "vr": "SS"
+          },
+          "RealWorldValueSlope": 0.75
+         }
+        ]
+       },
+       "ImagePositionPatient": [
+        12.5,
+        -81.215537,
+        -28.856346
+       ]
+      }
+     ],
+     [
+      {
+       "DICOM": {
+        "PrimaryPromptsCountsAccumulated": 102000,
+        "RealWorldValueMappingSequence": [
+         {
+          "LUTExplanation": "activity concentration",
+          "LUTLabel": "BQML",
+          "MeasurementUnitsCodeSequence": [
+           {
+            "CodeMeaning": "Becquerels/milliliter",
+            "CodeValue": "Bq/ml",
+            "CodingSchemeDesignator": "UCUM"
+           }
+          ],
+          "RealWorldValueFirstValueMapped": {
+           "Value": -32768,
+           "vr": "SS"
+          },
+          "RealWorldValueIntercept": 0.0,
+          "RealWorldValueLastValueMapped": {
+           "Value": 32767,
+           "vr": "SS"
+          },
+          "RealWorldValueSlope": 1.25
+         }
+        ]
+       },
+       "ImagePositionPatient": [
+        12.5,
+        -80.0,
+        -35.75
+       ]
+      },
+      {
+       "DICOM": {
+        "PrimaryPromptsCountsAccumulated": 104000,
+        "RealWorldValueMappingSequence": [
+         {
+          "LUTExplanation": "activity concentration",
+          "LUTLabel": "BQML",
+          "MeasurementUnitsCodeSequence": [
+           {
+            "CodeMeaning": "Becquerels/milliliter",
+            "CodeValue": "Bq/ml",
+            "CodingSchemeDesignator": "UCUM"
+           }
+          ],
+          "RealWorldValueFirstValueMapped": {
+           "Value": -32768,
+           "vr": "SS"
+          },
+          "RealWorldValueIntercept": 0.0,
+          "RealWorldValueLastValueMapped": {
+           "Value": 32767,
+           "vr": "SS"
+          },
+          "RealWorldValueSlope": 1.5
+         }
+        ]
+       },
+       "ImagePositionPatient": [
+        12.5,
+        -80.607769,
+        -32.303173
+       ]
+      },
+      {
+       "DICOM": {
+        "PrimaryPromptsCountsAccumulated": 100000,
+        "RealWorldValueMappingSequence": [
+         {
+          "LUTExplanation": "activity concentration",
+          "LUTLabel": "BQML",
+          "MeasurementUnitsCodeSequence": [
+           {
+            "CodeMeaning": "Becquerels/milliliter",
+            "CodeValue": "Bq/ml",
+            "CodingSchemeDesignator": "UCUM"
+           }
+          ],
+          "RealWorldValueFirstValueMapped": {
+           "Value": -32768,
+           "vr": "SS"
+          },
+          "RealWorldValueIntercept": 0.0,
+          "RealWorldValueLastValueMapped": {
+           "Value": 32767,
+           "vr": "SS"
+          },
+          "RealWorldValueSlope": 1.75
+         }
+        ]
+       },
+       "ImagePositionPatient": [
+        12.5,
+        -81.215537,
+        -28.856346
+       ]
+      }
+     ]
+    ],
     "frame_start_s": [
      0,
      10
     ],
     "images": 6,
     "modality": "PT",
+    "no_frame_attributes": [
+     [],
+     []
+    ],
     "number": 9,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.9",
@@ -1710,12 +1995,20 @@
      0,
      0
     ],
+    "frame_slices": [
+     null,
+     null
+    ],
     "frame_start_s": [
      0,
      12.5
     ],
     "images": 4,
     "modality": "OT",
+    "no_frame_attributes": [
+     [],
+     []
+    ],
     "number": 4,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.4",
@@ -2063,11 +2356,17 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 3,
     "modality": "CT",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 5,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.5",
@@ -2322,11 +2621,17 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 3,
     "modality": "MR",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 23,
     "rows": 6,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.23",
@@ -2761,11 +3066,17 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 1,
     "modality": "OT",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 25,
     "rows": 6,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.25",
@@ -2961,11 +3272,17 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 7,
     "modality": "MR",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 24,
     "rows": 6,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.24",
@@ -3918,12 +4235,20 @@
      10,
      30
     ],
+    "frame_slices": [
+     null,
+     null
+    ],
     "frame_start_s": [
      0,
      10
     ],
     "images": 4,
     "modality": "PT",
+    "no_frame_attributes": [
+     [],
+     []
+    ],
     "number": 11,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.11",
@@ -4308,12 +4633,20 @@
      300,
      300
     ],
+    "frame_slices": [
+     null,
+     null
+    ],
     "frame_start_s": [
      0,
      0
     ],
     "images": 4,
     "modality": "PT",
+    "no_frame_attributes": [
+     [],
+     []
+    ],
     "number": 35,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.35",
@@ -4670,12 +5003,20 @@
      0,
      0
     ],
+    "frame_slices": [
+     null,
+     null
+    ],
     "frame_start_s": [
      0,
      0
     ],
     "images": 4,
     "modality": "MR",
+    "no_frame_attributes": [
+     [],
+     []
+    ],
     "number": 36,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.36",
@@ -5039,6 +5380,11 @@
      0,
      0
     ],
+    "frame_slices": [
+     null,
+     null,
+     null
+    ],
     "frame_start_s": [
      0,
      0,
@@ -5046,6 +5392,11 @@
     ],
     "images": 6,
     "modality": "MR",
+    "no_frame_attributes": [
+     [],
+     [],
+     []
+    ],
     "number": 34,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.34",
@@ -5625,6 +5976,11 @@
      0,
      0
     ],
+    "frame_slices": [
+     null,
+     null,
+     null
+    ],
     "frame_start_s": [
      0,
      0,
@@ -5632,6 +5988,11 @@
     ],
     "images": 9,
     "modality": "MR",
+    "no_frame_attributes": [
+     [],
+     [],
+     []
+    ],
     "number": 3,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.3",
@@ -6350,12 +6711,20 @@
      0,
      0
     ],
+    "frame_slices": [
+     null,
+     null
+    ],
     "frame_start_s": [
      0,
      0
     ],
     "images": 6,
     "modality": "NM",
+    "no_frame_attributes": [
+     [],
+     []
+    ],
     "number": 13,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.13",
@@ -6866,11 +7235,17 @@
     "frame_duration_s": [
      20
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 4,
     "modality": "NM",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 12,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.12",
@@ -7165,6 +7540,709 @@
     ]
    }
   ],
+  "pet-bed-motion": [
+   {
+    "attributes": {
+     "AcquisitionDateTime": "2026-11-13T16:50:04.958",
+     "DecayCorrection": "START",
+     "SeriesType": [
+      "WHOLE BODY",
+      "IMAGE"
+     ],
+     "Units": "BQML"
+    },
+    "columns": 6,
+    "data_type": "int16",
+    "description": "PET, continuous bed motion",
+    "dicom_section": {
+     "AcquisitionDate": "20261113",
+     "ImageType": [
+      "ORIGINAL",
+      "PRIMARY"
+     ],
+     "Modality": "PT",
+     "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+     "SeriesDate": "20261113",
+     "SeriesTime": "165004.958",
+     "SliceThickness": 3.0,
+     "StudyDate": "20261113",
+     "StudyTime": "164648.898"
+    },
+    "frame_attributes": [
+     {
+      "ActualFrameDuration": 435000
+     }
+    ],
+    "frame_dicom_sections": [
+     {}
+    ],
+    "frame_duration_s": [
+     435
+    ],
+    "frame_slices": [
+     [
+      {
+       "ActualFrameDuration": 59085,
+       "DICOM": {
+        "AcquisitionTime": "165620.873"
+       },
+       "DecayFactor": 1.04359,
+       "FrameReferenceTime": 405442.191465,
+       "ImagePositionPatient": [
+        -8.0,
+        -6.0,
+        30.0
+       ],
+       "ScatterFractionFactor": 24.9
+      },
+      {
+       "ActualFrameDuration": 109954,
+       "DICOM": {
+        "AcquisitionTime": "165454.958"
+       },
+       "DecayFactor": 1.03697,
+       "FrameReferenceTime": 344923.984741,
+       "ImagePositionPatient": [
+        -8.0,
+        -6.0,
+        33.0
+       ],
+       "ScatterFractionFactor": 24.9
+      },
+      {
+       "ActualFrameDuration": 118935,
+       "DICOM": {
+        "AcquisitionTime": "165325.208"
+       },
+       "DecayFactor": 1.0277,
+       "FrameReferenceTime": 259655.470527,
+       "ImagePositionPatient": [
+        -8.0,
+        -6.0,
+        36.0
+       ],
+       "ScatterFractionFactor": 27.1054
+      },
+      {
+       "ActualFrameDuration": 118935,
+       "DICOM": {
+        "AcquisitionTime": "165205.458"
+       },
+       "DecayFactor": 1.01911,
+       "FrameReferenceTime": 179905.470527,
+       "ImagePositionPatient": [
+        -8.0,
+        -6.0,
+        39.0
+       ],
+       "ScatterFractionFactor": 27.1054
+      },
+      {
+       "ActualFrameDuration": 118935,
+       "DICOM": {
+        "AcquisitionTime": "165045.916"
+       },
+       "DecayFactor": 1.01062,
+       "FrameReferenceTime": 100363.470527,
+       "ImagePositionPatient": [
+        -8.0,
+        -6.0,
+        42.0
+       ],
+       "ScatterFractionFactor": 27.1054
+      },
+      {
+       "ActualFrameDuration": 109954,
+       "DICOM": {
+        "AcquisitionTime": "165004.958"
+       },
+       "DecayFactor": 1.0058,
+       "FrameReferenceTime": 54923.984741,
+       "ImagePositionPatient": [
+        -8.0,
+        -6.0,
+        45.0
+       ],
+       "ScatterFractionFactor": 25.6481
+      },
+      {
+       "ActualFrameDuration": 99145,
+       "DICOM": {
+        "AcquisitionTime": "165004.958"
+       },
+       "DecayFactor": 1.00523,
+       "FrameReferenceTime": 49529.395705,
+       "ImagePositionPatient": [
+        -8.0,
+        -6.0,
+        48.0
+       ],
+       "ScatterFractionFactor": 25.6481
+      },
+      {
+       "ActualFrameDuration": 59085,
+       "DICOM": {
+        "AcquisitionTime": "165004.958"
+       },
+       "DecayFactor": 1.00311,
+       "FrameReferenceTime": 29527.191465,
+       "ImagePositionPatient": [
+        -8.0,
+        -6.0,
+        51.0
+       ],
+       "ScatterFractionFactor": 25.6481
+      }
+     ]
+    ],
+    "frame_start_s": [
+     0
+    ],
+    "images": 8,
+    "modality": "PT",
+    "no_frame_attributes": [
+     [
+      "FrameReferenceTime",
+      "DecayFactor",
+      "ScatterFractionFactor"
+     ]
+    ],
+    "number": 38,
+    "rows": 5,
+    "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.38",
+    "slices": 8,
+    "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+    "volumes": [
+     {
+      "affine": [
+       [
+        2.0,
+        0.0,
+        0.0,
+        -8.0
+       ],
+       [
+        0.0,
+        2.0,
+        0.0,
+        -6.0
+       ],
+       [
+        0.0,
+        0.0,
+        3.0,
+        30.0
+       ]
+      ],
+      "files": [
+       "IM0006.dcm",
+       "IM0003.dcm",
+       "IM0008.dcm",
+       "IM0005.dcm",
+       "IM0002.dcm",
+       "IM0007.dcm",
+       "IM0004.dcm",
+       "IM0001.dcm"
+      ],
+      "intercept": 0.0,
+      "scale_factors": [
+       2.25,
+       2.0,
+       1.75,
+       1.5,
+       1.25,
+       1.0,
+       0.75,
+       0.5
+      ],
+      "stored": [
+       6037.0,
+       13956.0,
+       21875.0,
+       29794.0,
+       7712.0,
+       15631.0,
+       23550.0,
+       0.0,
+       9387.0,
+       17306.0,
+       25225.0,
+       3143.0,
+       11062.0,
+       18981.0,
+       26900.0,
+       4818.0,
+       12737.0,
+       20656.0,
+       28575.0,
+       6493.0,
+       14412.0,
+       22331.0,
+       30000.0,
+       8168.0,
+       16087.0,
+       24006.0,
+       1924.0,
+       9843.0,
+       17762.0,
+       25681.0,
+       21312.0,
+       29231.0,
+       7149.0,
+       15068.0,
+       22987.0,
+       905.0,
+       0.0,
+       16743.0,
+       24662.0,
+       2580.0,
+       10499.0,
+       18418.0,
+       26337.0,
+       4255.0,
+       12174.0,
+       30000.0,
+       28012.0,
+       5930.0,
+       13849.0,
+       21768.0,
+       29687.0,
+       7605.0,
+       15524.0,
+       23443.0,
+       1361.0,
+       9280.0,
+       17199.0,
+       25118.0,
+       3036.0,
+       10955.0,
+       6586.0,
+       14505.0,
+       22424.0,
+       342.0,
+       8261.0,
+       0.0,
+       24099.0,
+       2017.0,
+       30000.0,
+       17855.0,
+       25774.0,
+       3692.0,
+       11611.0,
+       19530.0,
+       27449.0,
+       5367.0,
+       13286.0,
+       21205.0,
+       29124.0,
+       7042.0,
+       14961.0,
+       22880.0,
+       798.0,
+       8717.0,
+       16636.0,
+       24555.0,
+       2473.0,
+       10392.0,
+       18311.0,
+       26230.0,
+       21861.0,
+       30000.0,
+       7698.0,
+       15617.0,
+       0.0,
+       1454.0,
+       9373.0,
+       17292.0,
+       25211.0,
+       3129.0,
+       11048.0,
+       18967.0,
+       26886.0,
+       4804.0,
+       12723.0,
+       20642.0,
+       28561.0,
+       6479.0,
+       14398.0,
+       22317.0,
+       235.0,
+       8154.0,
+       16073.0,
+       23992.0,
+       1910.0,
+       9829.0,
+       17748.0,
+       25667.0,
+       3585.0,
+       11504.0,
+       7135.0,
+       15054.0,
+       22973.0,
+       0.0,
+       8810.0,
+       16729.0,
+       24648.0,
+       2566.0,
+       10485.0,
+       18404.0,
+       26323.0,
+       4241.0,
+       12160.0,
+       20079.0,
+       27998.0,
+       5916.0,
+       13835.0,
+       21754.0,
+       29673.0,
+       7591.0,
+       15510.0,
+       23429.0,
+       1347.0,
+       9266.0,
+       30000.0,
+       25104.0,
+       3022.0,
+       10941.0,
+       18860.0,
+       26779.0,
+       22410.0,
+       328.0,
+       0.0,
+       16166.0,
+       24085.0,
+       2003.0,
+       9922.0,
+       17841.0,
+       25760.0,
+       3678.0,
+       11597.0,
+       19516.0,
+       27435.0,
+       5353.0,
+       13272.0,
+       21191.0,
+       29110.0,
+       30000.0,
+       14947.0,
+       22866.0,
+       784.0,
+       8703.0,
+       16622.0,
+       24541.0,
+       2459.0,
+       10378.0,
+       18297.0,
+       26216.0,
+       4134.0,
+       12053.0,
+       7684.0,
+       0.0,
+       23522.0,
+       1440.0,
+       9359.0,
+       17278.0,
+       25197.0,
+       3115.0,
+       11034.0,
+       18953.0,
+       30000.0,
+       4790.0,
+       12709.0,
+       20628.0,
+       28547.0,
+       6465.0,
+       14384.0,
+       22303.0,
+       221.0,
+       8140.0,
+       16059.0,
+       23978.0,
+       1896.0,
+       9815.0,
+       17734.0,
+       25653.0,
+       3571.0,
+       11490.0,
+       19409.0,
+       27328.0,
+       0.0,
+       877.0,
+       8796.0,
+       30000.0,
+       24634.0,
+       2552.0,
+       10471.0,
+       18390.0,
+       26309.0,
+       4227.0,
+       12146.0,
+       20065.0,
+       27984.0,
+       5902.0,
+       13821.0,
+       21740.0,
+       29659.0,
+       7577.0,
+       15496.0,
+       23415.0,
+       1333.0,
+       9252.0,
+       17171.0,
+       25090.0,
+       3008.0,
+       10927.0,
+       18846.0,
+       26765.0,
+       4683.0,
+       12602.0
+      ],
+      "values": [
+       13583.25,
+       31401.0,
+       49218.75,
+       67036.5,
+       17352.0,
+       35169.75,
+       52987.5,
+       0.0,
+       21120.75,
+       38938.5,
+       56756.25,
+       7071.75,
+       24889.5,
+       42707.25,
+       60525.0,
+       10840.5,
+       28658.25,
+       46476.0,
+       64293.75,
+       14609.25,
+       32427.0,
+       50244.75,
+       67500.0,
+       18378.0,
+       36195.75,
+       54013.5,
+       4329.0,
+       22146.75,
+       39964.5,
+       57782.25,
+       42624.0,
+       58462.0,
+       14298.0,
+       30136.0,
+       45974.0,
+       1810.0,
+       0.0,
+       33486.0,
+       49324.0,
+       5160.0,
+       20998.0,
+       36836.0,
+       52674.0,
+       8510.0,
+       24348.0,
+       60000.0,
+       56024.0,
+       11860.0,
+       27698.0,
+       43536.0,
+       59374.0,
+       15210.0,
+       31048.0,
+       46886.0,
+       2722.0,
+       18560.0,
+       34398.0,
+       50236.0,
+       6072.0,
+       21910.0,
+       11525.5,
+       25383.75,
+       39242.0,
+       598.5,
+       14456.75,
+       0.0,
+       42173.25,
+       3529.75,
+       52500.0,
+       31246.25,
+       45104.5,
+       6461.0,
+       20319.25,
+       34177.5,
+       48035.75,
+       9392.25,
+       23250.5,
+       37108.75,
+       50967.0,
+       12323.5,
+       26181.75,
+       40040.0,
+       1396.5,
+       15254.75,
+       29113.0,
+       42971.25,
+       4327.75,
+       18186.0,
+       32044.25,
+       45902.5,
+       32791.5,
+       45000.0,
+       11547.0,
+       23425.5,
+       0.0,
+       2181.0,
+       14059.5,
+       25938.0,
+       37816.5,
+       4693.5,
+       16572.0,
+       28450.5,
+       40329.0,
+       7206.0,
+       19084.5,
+       30963.0,
+       42841.5,
+       9718.5,
+       21597.0,
+       33475.5,
+       352.5,
+       12231.0,
+       24109.5,
+       35988.0,
+       2865.0,
+       14743.5,
+       26622.0,
+       38500.5,
+       5377.5,
+       17256.0,
+       8918.75,
+       18817.5,
+       28716.25,
+       0.0,
+       11012.5,
+       20911.25,
+       30810.0,
+       3207.5,
+       13106.25,
+       23005.0,
+       32903.75,
+       5301.25,
+       15200.0,
+       25098.75,
+       34997.5,
+       7395.0,
+       17293.75,
+       27192.5,
+       37091.25,
+       9488.75,
+       19387.5,
+       29286.25,
+       1683.75,
+       11582.5,
+       37500.0,
+       31380.0,
+       3777.5,
+       13676.25,
+       23575.0,
+       33473.75,
+       22410.0,
+       328.0,
+       0.0,
+       16166.0,
+       24085.0,
+       2003.0,
+       9922.0,
+       17841.0,
+       25760.0,
+       3678.0,
+       11597.0,
+       19516.0,
+       27435.0,
+       5353.0,
+       13272.0,
+       21191.0,
+       29110.0,
+       30000.0,
+       14947.0,
+       22866.0,
+       784.0,
+       8703.0,
+       16622.0,
+       24541.0,
+       2459.0,
+       10378.0,
+       18297.0,
+       26216.0,
+       4134.0,
+       12053.0,
+       5763.0,
+       0.0,
+       17641.5,
+       1080.0,
+       7019.25,
+       12958.5,
+       18897.75,
+       2336.25,
+       8275.5,
+       14214.75,
+       22500.0,
+       3592.5,
+       9531.75,
+       15471.0,
+       21410.25,
+       4848.75,
+       10788.0,
+       16727.25,
+       165.75,
+       6105.0,
+       12044.25,
+       17983.5,
+       1422.0,
+       7361.25,
+       13300.5,
+       19239.75,
+       2678.25,
+       8617.5,
+       14556.75,
+       20496.0,
+       0.0,
+       438.5,
+       4398.0,
+       15000.0,
+       12317.0,
+       1276.0,
+       5235.5,
+       9195.0,
+       13154.5,
+       2113.5,
+       6073.0,
+       10032.5,
+       13992.0,
+       2951.0,
+       6910.5,
+       10870.0,
+       14829.5,
+       3788.5,
+       7748.0,
+       11707.5,
+       666.5,
+       4626.0,
+       8585.5,
+       12545.0,
+       1504.0,
+       5463.5,
+       9423.0,
+       13382.5,
+       2341.5,
+       6301.0
+      ]
+     }
+    ]
+   }
+  ],
   "pet-gated": [
    {
     "attributes": {
@@ -7232,6 +8310,11 @@
      300,
      300
     ],
+    "frame_slices": [
+     null,
+     null,
+     null
+    ],
     "frame_start_s": [
      0,
      0,
@@ -7239,6 +8322,11 @@
     ],
     "images": 9,
     "modality": "PT",
+    "no_frame_attributes": [
+     [],
+     [],
+     []
+    ],
     "number": 33,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.33",
@@ -7995,8 +9083,7 @@
      {
       "ActualFrameDuration": 10000,
       "DecayFactor": 1.001,
-      "FrameReferenceTime": 5000,
-      "ScatterFractionFactor": 0.25
+      "FrameReferenceTime": 5000
      },
      {
       "ActualFrameDuration": 30000,
@@ -8035,12 +9122,164 @@
      10,
      30
     ],
+    "frame_slices": [
+     [
+      {
+       "DICOM": {
+        "(0009,1020)": {
+         "Value": 4,
+         "vr": "US"
+        },
+        "(0009,1021)": {
+         "Value": "not in every image",
+         "vr": "LO"
+        },
+        "ContentTime": "170457"
+       },
+       "ImagePositionPatient": [
+        -40.5,
+        -30.25,
+        100.0
+       ],
+       "ScatterFractionFactor": 0.25
+      },
+      {
+       "DICOM": {
+        "(0009,1020)": {
+         "Value": 3,
+         "vr": "US"
+        },
+        "ContentTime": "170456"
+       },
+       "ImagePositionPatient": [
+        -40.5,
+        -31.27606,
+        102.819078
+       ],
+       "ScatterFractionFactor": 0.25
+      },
+      {
+       "DICOM": {
+        "(0009,1020)": {
+         "Value": 2,
+         "vr": "US"
+        },
+        "(0009,1021)": {
+         "Value": "not in every image",
+         "vr": "LO"
+        },
+        "ContentTime": "170458"
+       },
+       "ImagePositionPatient": [
+        -40.5,
+        -32.302121,
+        105.638156
+       ],
+       "ScatterFractionFactor": 0.5
+      },
+      {
+       "DICOM": {
+        "(0009,1020)": {
+         "Value": 1,
+         "vr": "US"
+        },
+        "(0009,1021)": {
+         "Value": "not in every image",
+         "vr": "LO"
+        },
+        "ContentTime": "170457"
+       },
+       "ImagePositionPatient": [
+        -40.5,
+        -33.328181,
+        108.457234
+       ],
+       "ScatterFractionFactor": 0.25
+      }
+     ],
+     [
+      {
+       "DICOM": {
+        "(0009,1020)": {
+         "Value": 8,
+         "vr": "US"
+        },
+        "(0009,1021)": {
+         "Value": "not in every image",
+         "vr": "LO"
+        },
+        "ContentTime": "170458"
+       },
+       "ImagePositionPatient": [
+        -40.5,
+        -30.25,
+        100.0
+       ]
+      },
+      {
+       "DICOM": {
+        "(0009,1020)": {
+         "Value": 7,
+         "vr": "US"
+        },
+        "ContentTime": "170457"
+       },
+       "ImagePositionPatient": [
+        -40.5,
+        -31.27606,
+        102.819078
+       ]
+      },
+      {
+       "DICOM": {
+        "(0009,1020)": {
+         "Value": 6,
+         "vr": "US"
+        },
+        "(0009,1021)": {
+         "Value": "not in every image",
+         "vr": "LO"
+        },
+        "ContentTime": "170456"
+       },
+       "ImagePositionPatient": [
+        -40.5,
+        -32.302121,
+        105.638156
+       ]
+      },
+      {
+       "DICOM": {
+        "(0009,1020)": {
+         "Value": 5,
+         "vr": "US"
+        },
+        "(0009,1021)": {
+         "Value": "not in every image",
+         "vr": "LO"
+        },
+        "ContentTime": "170458"
+       },
+       "ImagePositionPatient": [
+        -40.5,
+        -33.328181,
+        108.457234
+       ]
+      }
+     ]
+    ],
     "frame_start_s": [
      0,
      10
     ],
     "images": 8,
     "modality": "PT",
+    "no_frame_attributes": [
+     [
+      "ScatterFractionFactor"
+     ],
+     []
+    ],
     "number": 1,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.1",
@@ -8653,11 +9892,17 @@
     "frame_duration_s": [
      120
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 3,
     "modality": "PT",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 31,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.31",
@@ -8929,11 +10174,17 @@
     "frame_duration_s": [
      120
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 3,
     "modality": "PT",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 32,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.32",
@@ -9193,11 +10444,17 @@
     "frame_duration_s": [
      60
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 3,
     "modality": "PT",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 21,
     "rows": 6,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.21",
@@ -9638,11 +10895,17 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 3,
     "modality": "RTDOSE",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 22,
     "rows": 6,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.22",
@@ -10088,11 +11351,17 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 3,
     "modality": "RTDOSE",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 14,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.14",
@@ -10358,11 +11627,17 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 3,
     "modality": "RTDOSE",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 17,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.17",
@@ -10622,11 +11897,17 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 1,
     "modality": "OT",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 6,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.6",
@@ -10757,11 +12038,17 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 2,
     "modality": "CT",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 7,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.7",
@@ -10952,11 +12239,17 @@
     "frame_duration_s": [
      0
     ],
+    "frame_slices": [
+     null
+    ],
     "frame_start_s": [
      0
     ],
     "images": 2,
     "modality": "MR",
+    "no_frame_attributes": [
+     []
+    ],
     "number": 8,
     "rows": 5,
     "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.8",

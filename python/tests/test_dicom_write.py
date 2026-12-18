@@ -683,6 +683,50 @@ def test_gated_series_as_series(tmp_path):
 
 
 @needs_fixtures
+@pytest.mark.parametrize("through", [None, "nifti"])
+def test_bed_motion_series_as_series(tmp_path, through):
+    """A whole body series acquired with continuous bed motion, whose slices have times and
+    factors of their own, written as a new series, also from the NIfTI file made of it:
+    every image has the values of the image of the source at its position."""
+    source = FIXTURE_DIR / "series" / "pet-bed-motion"
+    originals = [pydicom.dcmread(p) for p in sorted(source.iterdir())]
+    assert len({d.AcquisitionTime for d in originals}) == 6 and len({d.DecayFactor for d in originals}) == 8
+
+    written = source
+    if through == "nifti":
+        written = tmp_path / "image.nii"
+        pmedio.save(written, pmedio.load(source))
+    with pmedio.open(written) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        out.write_volume(f.read_volume(1), 1)
+
+    images = read_series(tmp_path / "series")
+    assert_series(images, 1)
+    assert len(images) == len(originals)
+    for d in images:
+        (o,) = [o for o in originals if float(o.ImagePositionPatient[2]) == pytest.approx(float(d.ImagePositionPatient[2]), abs=1e-3)]
+        for keyword in ("SeriesDate", "SeriesTime", "AcquisitionDate", "AcquisitionTime", "ScatterFractionFactor", "Units",
+                        "DecayCorrection"):
+            assert d.get(keyword) == o.get(keyword), keyword
+        assert list(d.SeriesType) == ["WHOLE BODY", "IMAGE"]
+        assert int(d.ActualFrameDuration) == int(o.ActualFrameDuration)
+        assert float(d.FrameReferenceTime) == pytest.approx(float(o.FrameReferenceTime), rel=1e-12)
+        assert float(d.DecayFactor) == pytest.approx(float(o.DecayFactor), rel=1e-12)
+        if through is None:
+            assert np.array_equal(d.pixel_array, o.pixel_array)
+            assert float(d.RescaleSlope) == float(o.RescaleSlope)
+        else:
+            assert d.pixel_array * float(d.RescaleSlope) == pytest.approx(o.pixel_array * float(o.RescaleSlope),
+                                                                           abs=ROUNDING * float(o.RescaleSlope) * 30000)
+
+    # read again, the volume lasts from the first start to the last end of its slices
+    with pmedio.open(tmp_path / "series") as f:
+        v = f.read_volume(1)
+        assert (v.frame_start, v.frame_duration) == (0.0, 435.0)
+        assert len(v.attributes["Slices"]) == len(originals)
+        assert "DecayFactor" not in v.attributes
+
+
+@needs_fixtures
 def test_scaled_counts_as_series(tmp_path):
     """PET images of Philips in counts are written with the values they are read with: in
     Bq/ml, the Rescale Slope of the source times its private factor (pydicom)."""

@@ -53,7 +53,8 @@ class CDicomFrameHeaderPrivate;
 //!
 //! The format independent attributes (attributes()) are the frame attributes of the
 //! first slice of the volume, e.g. ActualFrameDuration, FrameReferenceTime, DecayFactor
-//! and DeadTimeFactor.
+//! and DeadTimeFactor, if all of its slices have them with the same value; the values
+//! the slices differ in are given with every slice ("Slices", see CDicomSeries.h).
 class CDicomFrameHeader : public CMedIOHeader
 {
   public:

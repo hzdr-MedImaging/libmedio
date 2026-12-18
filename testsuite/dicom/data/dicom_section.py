@@ -45,6 +45,11 @@ attribute is kept), those that describe the matrix, the stored values, their
 scaling, the position of the images and the frames of a multi-frame image, group
 lengths, overlays and curves, and long values.
 
+Slices of a volume (slices()): the elements that are not the same in the images of a
+volume are given with every slice, as the frame attributes of libmedio the slice has
+of them and as section "DICOM" with the other ones; the attributes of the frame have
+none of these.
+
 Multi-frame images: every frame is an image of the series, whose elements are those
 of the multi-frame image without its functional groups, the functional groups all
 frames share and the functional groups of the frame (frame_dataset()). The
@@ -79,6 +84,8 @@ MAX_JSON_INTEGER = 2 ** 53
 # and of the section of a volume
 MAX_MAIN_SIZE = 1 << 20
 MAX_FRAME_SIZE = 4096
+# ... and of the elements of a slice
+MAX_SLICE_SIZE = 256
 
 # the attributes of libmedio (src/CMedIOHeaderDictionary.cpp): keywords of the main and
 # the frame attributes, and the sequences whose first item holds some of them
@@ -396,6 +403,35 @@ def sections(volumes):
         frames.append(section)
     strip_attributes(main, images[0][0][1], True)
     return main, frames
+
+
+def slices(volumes):
+    """The elements of the slices of every volume (given as for sections()) that are not
+    the same in all of its slices: a list with an object per slice, which holds its frame
+    attributes among them and the other ones as section "DICOM"; None for a volume whose
+    slices have no such elements."""
+    images = [[image_entries(*path) if isinstance(path, tuple) else image_entries(path) for path in files]
+              for files in volumes]
+    every = [entries for volume in images for entries, _ in volume]
+    keys = sorted(set(key for entries in every for key in entries))
+    main = common(every, keys, MAX_MAIN_SIZE)
+
+    result = []
+    for volume in images:
+        shared = common([entries for entries, _ in volume], [key for key in keys if key not in main], MAX_FRAME_SIZE)
+        objects = []
+        for entries, ds in volume:
+            own = {key: entry[1] for key, entry in entries.items()
+                   if key not in main and key not in shared and entry[2] <= MAX_SLICE_SIZE}
+            slice_object = {}
+            for keyword in FRAME_ATTRIBUTES:
+                if keyword in own and is_represented(ds[keyword]):
+                    slice_object[keyword] = own.pop(keyword)
+            if own:
+                slice_object['DICOM'] = own
+            objects.append(slice_object)
+        result.append(objects if any(objects) else None)
+    return result
 
 
 if __name__ == '__main__':

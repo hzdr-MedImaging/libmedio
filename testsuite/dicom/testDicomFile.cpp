@@ -106,6 +106,30 @@ QString differingSection(const QJsonObject& attributes, const QJsonValue& expect
   return QString();
 }
 
+// The attribute "Slices" of the attributes of a volume is the one expected (null: there is
+// none): an object per slice with the frame attributes and the elements (section "DICOM")
+// the slices of the volume differ in, and the position of the slice (Image Position
+// (Patient), within a micrometre).
+QString differingSlices(const QJsonObject& attributes, const QJsonValue& expected)
+{
+  const QJsonValue slices = attributes.value("Slices");
+  if(expected.isArray() == false)
+    return slices.isUndefined() ? QString() : QString("Slices: %1 instead of none").arg(jsonText(slices));
+  if(slices.isArray() == false || slices.toArray().size() != expected.toArray().size())
+    return QString("Slices: %1 instead of %2").arg(jsonText(slices), jsonText(expected));
+
+  for(int k=0; k < expected.toArray().size(); k++) {
+    QJsonObject a = slices.toArray().at(k).toObject(), e = expected.toArray().at(k).toObject();
+    const QJsonArray positionA = a.take("ImagePositionPatient").toArray(), positionE = e.take("ImagePositionPatient").toArray();
+    bool same = positionA.size() == 3 && positionE.size() == 3 && sameJson(a, e) && sameJson(e, a);
+    for(int i=0; same && i < 3; i++)
+      same = positionA.at(i).isDouble() && std::fabs(positionA.at(i).toDouble() - positionE.at(i).toDouble()) < 1e-6;
+    if(same == false)
+      return QString("slice %1: %2 instead of %3").arg(k + 1).arg(jsonText(slices.toArray().at(k)), jsonText(expected.toArray().at(k)));
+  }
+  return QString();
+}
+
 CMedIOVolume::DataType dataTypeOfName(const QString& name)
 {
   if(name == "uint8")   return CMedIOVolume::UInt8;
@@ -566,6 +590,12 @@ void TestDicomFile::compareSeries(CMedIOData& file, const QJsonObject& expected,
     const QString sectionDiffering = differingSection(volume.attributes(),
                                                       expected.value("frame_dicom_sections").toArray().at(v));
     QVERIFY2(sectionDiffering.isEmpty(), qPrintable(QString("volume %1: %2").arg(v + 1).arg(sectionDiffering)));
+    // the slices with elements of their own, which are no attributes of the volume
+    QCOMPARE(expected.value("frame_slices").toArray().size(), expected.value("volumes").toArray().size());
+    const QString slicesDiffering = differingSlices(volume.attributes(), expected.value("frame_slices").toArray().at(v));
+    QVERIFY2(slicesDiffering.isEmpty(), qPrintable(QString("volume %1: %2").arg(v + 1).arg(slicesDiffering)));
+    foreach(const QJsonValue& key, expected.value("no_frame_attributes").toArray().at(v).toArray())
+      QVERIFY2(volume.attributes().contains(key.toString()) == false, qPrintable(where + ": " + key.toString()));
 
     // the matrix: the same values with their header
     QByteArray* matrix = NULL;
