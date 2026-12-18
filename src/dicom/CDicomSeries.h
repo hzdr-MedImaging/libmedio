@@ -142,7 +142,7 @@ const char* const SlicePositionKey = "ImagePositionPatient";
 //!   frame. The functional groups that hold the position, the orientation and the
 //!   spacing of a frame, its scaling, its times and the attributes of a frame are given
 //!   by the elements of their item (Pixel Measures, Frame Content, Plane Position,
-//!   Plane Orientation, Pixel Value Transformation, PET Frame Correction Factors and
+//!   Plane Orientation, Pixel Value Transformation, Frame VOI LUT, PET Frame Correction Factors and
 //!   the unassigned converted attributes of legacy converted images), the other ones
 //!   stay the sequences they are. Without a Pixel Value Transformation the values are
 //!   scaled with the slope and the intercept of the first Real World Value Mapping.

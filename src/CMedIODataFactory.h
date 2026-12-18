@@ -59,7 +59,8 @@ class CMedIODataFactory
 
     //! @brief format of a new file, taken from the extension of its name (any letter case):
     //!        ".v" ECAT, ".nii", ".nii.gz", ".hdr" and ".hdr.gz" NIFTI, ".img" and ".syn" Philips,
-    //!        ".hv" Interfile, ".h5", ".hdf5" and ".hdf" HDF5, ".mnc" HDF5 (a MINC 2 file)
+    //!        ".hv" Interfile, ".h5", ".hdf5" and ".hdf" HDF5, ".mnc" HDF5 (a MINC 2 file),
+    //!        ".dcm" DICOM (a multi-frame image: all images of a series in one file)
     //! @return Unknown for other names, also for the directory of a DICOM series, whose
     //!         name tells no format; identify() determines the format of an existing
     //!         file from its content
@@ -73,7 +74,8 @@ class CMedIODataFactory
     //!        ".syn", Interfile: the header with this name and the data file <name>.v (as STIR,
     //!        see CInterfileFile), HDF5: an image of the layout of docs/hdf5.md (see CHDF5File;
     //!        it can only be opened with HDF5 support), DICOM: a series of PET images in the
-    //!        directory of this name, one file per slice (see CDicomFile; images of other
+    //!        directory of this name, one file per slice, or, for a name with the extension
+    //!        ".dcm", in one file as a multi-frame image (see CDicomFile; images of other
     //!        modalities are refused when their main header is written); Unknown: the format
     //!        of formatOfFileName()
     //! @return the new object (not opened, to be deleted by the caller), NULL if the format

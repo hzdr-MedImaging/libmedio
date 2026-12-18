@@ -129,7 +129,7 @@ LAYOUT = [
 FUNCTIONAL_GROUPS = ('SharedFunctionalGroupsSequence', 'PerFrameFunctionalGroupsSequence')
 HOISTED_GROUPS = (
     'PixelMeasuresSequence', 'FrameContentSequence', 'PlanePositionSequence', 'PlaneOrientationSequence',
-    'PixelValueTransformationSequence', 'PETFrameCorrectionFactorsSequence',
+    'PixelValueTransformationSequence', 'FrameVOILUTSequence', 'PETFrameCorrectionFactorsSequence',
     'UnassignedSharedConvertedAttributesSequence', 'UnassignedPerFrameConvertedAttributesSequence',
 )
 

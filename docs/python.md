@@ -170,6 +170,11 @@ with pmedio.create("study/copy", like=f, format=pmedio.Format.DICOM) as out:   #
   all of them raises a `ValueError` on `close()` and leaves nothing behind.
 - `overwrite=True` replaces a directory that is empty or holds nothing but the
   images of one DICOM series; other directories and files raise an `OSError`.
+- A name with the extension `.dcm` is one file with all slices and frames
+  instead of a directory, a DICOM multi-frame image; the extension tells the
+  format: `pmedio.save("pet.dcm", image)`, `pmedio.create("pet.dcm", like=f)`.
+  `overwrite=True` replaces a file that is a multi-frame image. See
+  [dicom.md](dicom.md#one-file-a-multi-frame-image).
 - The series and its images get new UIDs; `StudyInstanceUID` and
   `FrameOfReferenceUID` of the attributes are kept, and the section `"DICOM"`
   of the attributes is written with its elements, see

@@ -94,6 +94,12 @@ class CDicomFilePrivate;
 //! if it is empty or holds nothing but the images of one DICOM series; a series is not
 //! written into a directory with other files. finish() closes the series and tells
 //! whether it was written.
+//!
+//! A file name with the extension ".dcm" that is no directory is one file with all
+//! images of the new series as its frames instead: a multi-frame image (Legacy Converted
+//! Enhanced PET Image Storage), which is read as the series of these images. It gets its
+//! name when it is complete as well, and an existing file is replaced if it is a
+//! multi-frame image. See docs/dicom.md.
 class CDicomFile : public CMedIOData
 {
   public:

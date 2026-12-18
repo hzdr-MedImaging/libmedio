@@ -29,9 +29,11 @@
 # tests need pydicom; those of the test data and of the fixtures are skipped if
 # the data is not available.
 
+import gc
 import json
 import os
 import pathlib
+import warnings
 
 import numpy as np
 import pytest
@@ -348,10 +350,12 @@ def test_create(tmp_path):
 
 
 def test_format_is_not_taken_from_the_name(tmp_path):
+    """The name of a directory tells no format: a series needs the format. A file with the
+    extension .dcm is a DICOM file (a multi-frame image, see below)."""
     with pytest.raises(ValueError, match="format=pmedio.Format.DICOM"):
         pmedio.create(tmp_path / "series")
     with pytest.raises(ValueError, match="unknown file format"):
-        pmedio.save(tmp_path / "series.dcm", np.zeros(SHAPE, dtype=np.int16))
+        pmedio.save(tmp_path / "series.dicom", np.zeros(SHAPE, dtype=np.int16))
     assert list(tmp_path.iterdir()) == []
 
 
@@ -875,3 +879,204 @@ def test_series_of_other_modalities(tmp_path, name, modality):
     with pytest.raises(ValueError, match="only PET images"):
         pmedio.save(tmp_path / "series", image, format=pmedio.Format.DICOM)
     assert list(tmp_path.iterdir()) == []
+
+
+#=============================================================================================
+# multi-frame images: all images of a series as the frames of one file
+
+LEGACY_CONVERTED_ENHANCED_PET = "1.2.840.10008.5.1.4.1.1.128.1"
+
+
+class FrameImage:
+    """A frame of a multi-frame image as the image of a series of single images: the
+    elements of the image and of the functional groups all frames share, then those of the
+    frame, with the functional groups of the position, the scaling and the unassigned
+    converted attributes taken apart (PS3.4, conversion of enhanced multi-frame images to
+    classic single frame images)."""
+
+    def __init__(self, d, index, pixels):
+        self.pixel_array = pixels
+        self.Rows, self.Columns = d.Rows, d.Columns
+        self.elements = {}
+        groups = [d.SharedFunctionalGroupsSequence[0], d.PerFrameFunctionalGroupsSequence[index]]
+        for group in groups:
+            for sequence in group:
+                for element in sequence.value[0]:
+                    self.elements[element.keyword or str(element.tag)] = element.value
+
+    def __getattr__(self, name):
+        try:
+            return self.elements[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+    def __contains__(self, name):
+        return name in self.elements
+
+
+def read_multi_frame(path):
+    """A multi-frame image read with pydicom: its data set and its frames as images."""
+    d = pydicom.dcmread(path)
+    assert d.file_meta.MediaStorageSOPClassUID == LEGACY_CONVERTED_ENHANCED_PET
+    assert d.file_meta.TransferSyntaxUID == EXPLICIT_VR_LITTLE_ENDIAN
+    assert d.file_meta.MediaStorageSOPInstanceUID == d.SOPInstanceUID
+    assert d.SOPClassUID == LEGACY_CONVERTED_ENHANCED_PET and d.Modality == "PT"
+    frames = int(d.NumberOfFrames)
+    assert len(d.PerFrameFunctionalGroupsSequence) == frames and len(d.SharedFunctionalGroupsSequence) == 1
+    pixels = d.pixel_array.reshape((frames, d.Rows, d.Columns))
+    return d, [FrameImage(d, n, pixels[n]) for n in range(frames)]
+
+
+def test_multi_frame_image(tmp_path):
+    """An image saved as a file with the extension .dcm is one multi-frame image: a Legacy
+    Converted Enhanced PET Image whose frames have the value of every voxel at its position,
+    the frames of the image as its temporal positions."""
+    path = tmp_path / "image.dcm"
+    data = (np.arange(np.prod(SHAPE) * 2, dtype=np.float32).reshape(SHAPE + (2,), order="F") - 11.0) * 0.125
+    image = pmedio.Image(data, affine=OBLIQUE, frame_start=[0.0, 30.0], frame_duration=[30.0, 90.0])
+    image.attributes = {"PatientID": "ID 17", "Units": "BQML", "AcquisitionDateTime": "2026-11-13T16:50:04+01:00",
+                        "RadionuclideHalfLife": 6586.2, "CorrectedImage": ["DECY"],
+                        "RadionuclideCodeSequence": {"CodeMeaning": "^18^Fluorine"}}
+    pmedio.save(path, image)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["image.dcm"]
+
+    d, frames = read_multi_frame(path)
+    assert len(frames) == 2 * SHAPE[2]
+    assert_values(frames, data, OBLIQUE, 2)
+    assert list(d.ImageType) == ["DERIVED", "PRIMARY", "VOLUME", "NONE"]
+    assert (d.PatientID, d.SeriesDate, d.SeriesTime, d.TimezoneOffsetFromUTC) == ("ID 17", "20261113", "165004", "+0100")
+    for uid in (d.SOPInstanceUID, d.SeriesInstanceUID):
+        assert uid.startswith("2.25.")
+
+    # the dimensions of the frames: the volume and the slice in it
+    pointers = [(int(item.DimensionIndexPointer), int(item.FunctionalGroupPointer)) for item in d.DimensionIndexSequence]
+    assert pointers == [(0x00209128, 0x00209111), (0x00209057, 0x00209111)]
+    for n, frame in enumerate(frames):
+        volume, k = divmod(n, SHAPE[2])
+        assert list(frame.DimensionIndexValues) == [volume + 1, k + 1]
+        assert (frame.TemporalPositionIndex, frame.InStackPositionNumber) == (volume + 1, k + 1)
+        # the start of the acquisition of the frame, its duration (ms), and the elements of
+        # the PET images: of all of them, or of the frame
+        assert frame.FrameAcquisitionDateTime == ("20261113165004" if volume == 0 else "20261113165034")
+        assert frame.FrameAcquisitionDuration == (30000.0 if volume == 0 else 90000.0)
+        assert int(frame.ActualFrameDuration) == (30000 if volume == 0 else 90000)
+        assert (frame.Units, frame.DecayCorrection, list(frame.SeriesType)) == ("BQML", "START", ["DYNAMIC", "IMAGE"])
+        assert int(frame.ImageIndex) == n + 1 and int(frame.NumberOfSlices) == SHAPE[2]
+        (code,) = frame.RadiopharmaceuticalInformationSequence[0].RadionuclideCodeSequence
+        assert (code.CodeValue, code.CodingSchemeDesignator) == ("77004003", "SCT")
+    # (what all frames share is given once)
+    assert "Units" in d.SharedFunctionalGroupsSequence[0].UnassignedSharedConvertedAttributesSequence[0]
+    assert "PixelSpacing" in d.SharedFunctionalGroupsSequence[0].PixelMeasuresSequence[0]
+
+    # read again
+    again = pmedio.load(path)
+    assert again.data == pytest.approx(data, abs=float(ROUNDING * np.abs(data).max()))
+    assert np.asarray(again.affine) == pytest.approx(OBLIQUE, abs=1e-9)
+    assert again.frame_start == pytest.approx([0.0, 30.0]) and again.frame_duration == pytest.approx([30.0, 90.0])
+    assert again.attributes["Units"] == "BQML" and again.attributes["PatientID"] == "ID 17"
+
+    # an existing image is replaced only when asked to, a file that is none not at all
+    with pytest.raises(FileExistsError):
+        pmedio.save(path, image)
+    pmedio.save(path, image, overwrite=True)
+    assert pydicom.dcmread(path, stop_before_pixels=True).SOPInstanceUID != d.SOPInstanceUID
+    other = tmp_path / "text.dcm"
+    other.write_text("no DICOM file")
+    with pytest.raises((OSError, ValueError), match="is no multi-frame DICOM image"):
+        pmedio.save(other, image, overwrite=True)
+    assert other.read_text() == "no DICOM file"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["image.dcm", "text.dcm"]
+
+
+@needs_data
+@pytest.mark.parametrize("name", ["pet-static", "pet-dynamic", "pet-bladder-dynamic"])
+def test_series_as_multi_frame_image(tmp_path, name):
+    """The DICOM series of the test data written as multi-frame images: every frame is an
+    image pydicom reads from the source, with its pixels, its position, its scale factor
+    and its elements, and the image is read as the series is."""
+    source = DATA_DIR / "dicom" / name
+    path = tmp_path / "image.dcm"
+    with pmedio.open(source) as f, pmedio.create(path, like=f) as out:
+        numbers = f.frame_numbers()
+        for n in numbers:
+            out.write_volume(f.read_volume(n), n)
+
+    originals = [pydicom.dcmread(p) for p in source.iterdir()]
+    d, frames = read_multi_frame(path)
+    assert len(frames) == len(originals)
+    assert d.StudyInstanceUID == originals[0].StudyInstanceUID and d.FrameOfReferenceUID == originals[0].FrameOfReferenceUID
+    assert d.SeriesInstanceUID != originals[0].SeriesInstanceUID
+    slices = len(frames) // len(numbers)
+    matched = set()
+    for n, frame in enumerate(frames):
+        same = [o for o in originals if float(o.FrameReferenceTime) == pytest.approx(float(frame.FrameReferenceTime), abs=1e-3)
+                and np.abs(np.array(o.ImagePositionPatient, dtype=float) - np.array(frame.ImagePositionPatient, dtype=float)).max() < 0.01]
+        assert len(same) == 1
+        (o,) = same
+        matched.add(o.SOPInstanceUID)
+        assert np.array_equal(frame.pixel_array, o.pixel_array)
+        assert float(frame.RescaleSlope) == pytest.approx(float(o.RescaleSlope), rel=1e-9)
+        assert [float(v) for v in frame.PixelSpacing] == pytest.approx([float(v) for v in o.PixelSpacing], rel=1e-6)
+        for keyword in ("Units", "DecayCorrection", "ActualFrameDuration", "DecayFactor", "ConvolutionKernel",
+                        "AcquisitionDate"):
+            assert getattr(frame, keyword) == o.get(keyword), keyword
+        # (a value of the source with more digits than a decimal string has is written with 16)
+        assert float(frame.ScatterFractionFactor) == pytest.approx(float(o.ScatterFractionFactor), rel=1e-12)
+        assert list(frame.DimensionIndexValues) == [n // slices + 1, n % slices + 1]
+    assert len(matched) == len(originals)
+
+    # the series and the multi-frame image are the same image for libmedio
+    a, b = pmedio.load(source), pmedio.load(path)
+    assert np.array_equal(a.data, b.data)
+    assert np.array_equal(np.asarray(a.affine), np.asarray(b.affine))
+    assert (a.frame_start, a.frame_duration) == (b.frame_start, b.frame_duration)
+    for key in a.attributes:
+        if key not in ("SeriesInstanceUID", "DICOM", "Frames"):
+            assert b.attributes[key] == a.attributes[key], key
+
+
+@needs_data
+@pytest.mark.parametrize("name", ["pet-static", "pet-dynamic"])
+def test_multi_frame_image_of_another_program(tmp_path, name):
+    """A Legacy Converted Enhanced PET Image highdicom makes of a series of the test data is
+    read as the series is: the same values, positions, times and attributes."""
+    highdicom = pytest.importorskip("highdicom")
+    from highdicom.legacy import LegacyConvertedEnhancedPETImage
+
+    source = DATA_DIR / "dicom" / name
+    datasets = [pydicom.dcmread(p) for p in sorted(source.iterdir())]
+    for ds in datasets:
+        ds.AcquisitionNumber = 1          # (the number of the series does not fit the 16 bits of a frame)
+    path = tmp_path / "legacy.dcm"
+    # (highdicom keeps data bases of the frames, which it leaves to the garbage collector)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ResourceWarning)
+        converted = LegacyConvertedEnhancedPETImage(legacy_datasets=datasets, series_instance_uid=highdicom.UID(),
+                                                    series_number=900, sop_instance_uid=highdicom.UID(), instance_number=1)
+        converted.save_as(path)
+        del converted
+        gc.collect()
+
+    a, b = pmedio.load(source), pmedio.load(path)
+    assert np.array_equal(a.data, b.data)
+    assert np.array_equal(np.asarray(a.affine), np.asarray(b.affine))
+    assert (a.frame_start, a.frame_duration) == (b.frame_start, b.frame_duration)
+    for key in a.attributes:
+        if key not in ("SeriesInstanceUID", "SeriesDescription", "SeriesNumber", "DICOM", "Frames"):
+            assert b.attributes[key] == a.attributes[key], key
+    for frame_a, frame_b in zip(a.attributes["Frames"], b.attributes["Frames"]):
+        for key in ("ActualFrameDuration", "FrameReferenceTime", "DecayFactor", "ScatterFractionFactor"):
+            assert frame_b[key] == frame_a[key], key
+
+    # ... and the image libmedio writes of the series is one highdicom reads
+    written = tmp_path / "image.dcm"
+    with pmedio.open(source) as f, pmedio.create(written, like=f) as out:
+        for n in f.frame_numbers():
+            out.write_volume(f.read_volume(n), n)
+    if hasattr(highdicom.legacy, "lceread"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ResourceWarning)
+            image = highdicom.legacy.lceread(written)
+            assert int(image.NumberOfFrames) == len(datasets)
+            del image
+            gc.collect()

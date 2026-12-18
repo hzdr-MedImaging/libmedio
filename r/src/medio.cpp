@@ -198,7 +198,8 @@ CMedIOData::Format targetFormat(const QString& fileName, SEXP format)
     result = CMedIODataFactory::formatOfFileName(fileName);
     if(result == CMedIOData::Unknown)
       fail("unknown file format of '" + fileName + "' (.v: ECAT7, .nii/.nii.gz/.hdr: NIfTI, "
-           ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give the format explicitly, "
+           ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5, .mnc: MINC 2, .dcm: DICOM multi-frame image); "
+           "give the format explicitly, "
            "also to write the directory of a DICOM series (format = \"dicom\")");
   }
 
@@ -427,7 +428,7 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
   }
   if(Rcpp::as<bool>(overwrite) == false && target == CMedIOData::DICOM) {
     if(QFileInfo::exists(name))
-      fail("'" + name + "' exists already (use overwrite = TRUE to replace the series in it)");
+      fail("'" + name + "' exists already (use overwrite = TRUE to replace the series in it, or the multi-frame image)");
   } else if(Rcpp::as<bool>(overwrite) == false) {
     const QStringList names = newFile->fileNames();
     for(int i=0; i < names.size(); i++) {

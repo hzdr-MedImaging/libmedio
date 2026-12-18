@@ -1162,6 +1162,39 @@ void TestMedioConvert::dicomTarget()
     QVERIFY2(result.exitCode == 0, qPrintable(result.error));
     QCOMPARE(difference(output, back, s.format), QString());
   }
+
+  // An output with the extension .dcm is one file with all images as its frames (a
+  // multi-frame image), also without --format: the same frames as the series, in a file
+  // that is replaced by the next conversion
+  const QString image = m_tmp.filePath(alias + ".dcm");
+  result = run(tool(alias), QStringList() << input << image);
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QVERIFY(QFileInfo(image).isFile());
+  QCOMPARE(difference(input, image, CMedIOData::DICOM), QString());
+  QCOMPARE(difference(output, image, CMedIOData::DICOM), QString());
+  QScopedPointer<CMedIOData> multiFrame(openFile(image));
+  QVERIFY(multiFrame.isNull() == false);
+  QCOMPARE(multiFrame->fileNames().size(), 1);
+  QVERIFY(multiFrame->readAttributes(b));
+  QCOMPARE(b.value("DICOM").toObject().value("SOPClassUID").toString(), QString("1.2.840.10008.5.1.4.1.1.128.1"));
+  const QString firstUID = b.value("SeriesInstanceUID").toString();
+  multiFrame.reset();
+  result = run(tool("medioConvert"), QStringList() << input << image);
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  multiFrame.reset(openFile(image));
+  QVERIFY(multiFrame.isNull() == false && multiFrame->readAttributes(b));
+  QVERIFY(b.value("SeriesInstanceUID").toString() != firstUID);
+  multiFrame.reset();
+  if(s.format != CMedIOData::HDF5 || CHDF5File::hasSupport())
+  {
+    const QString back = m_tmp.filePath(alias + "-image-back" + s.extension);
+    result = run(tool(QString("dicom2") + s.name), QStringList() << image << back);
+    QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+    QCOMPARE(difference(image, back, s.format), QString());
+  }
+  // (no other files next to it)
+  QCOMPARE(QDir(m_tmp.path()).entryList(QStringList() << alias + ".dcm*", QDir::AllEntries | QDir::NoDotAndDotDot),
+           QStringList() << alias + ".dcm");
 }
 
 // the directory of a new series: named after the input by default, and an existing one

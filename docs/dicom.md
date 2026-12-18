@@ -7,8 +7,10 @@ needed: the data dictionary and the reader and writer of DICOM files (PS3.10)
 are part of the library.
 
 Series of any modality are read. Written are series of PET images (modality
-`PT`) so far, see [Writing series](#writing-series); MR and CT series are to
-follow.
+`PT`) so far, see [Writing series](#writing-series): as one file per slice in
+a directory, or as one file with all slices and frames, a multi-frame image
+(see [One file: a multi-frame image](#one-file-a-multi-frame-image)). MR and
+CT series are to follow.
 
 ## Series and files
 
@@ -126,7 +128,8 @@ files once. Only the frames that are needed are read from a file.
   their item, as an image of a series of single images has them: Pixel Measures
   (Pixel Spacing, Slice Thickness), Plane Position and Plane Orientation (Image
   Position and Orientation (Patient)), Pixel Value Transformation (Rescale Slope
-  and Intercept), Frame Content (the times and indices of the frame), PET Frame
+  and Intercept), Frame VOI LUT (Window Center and Width), Frame Content (the
+  times and indices of the frame), PET Frame
   Correction Factors (Decay Factor, Dead Time Factor, ...) and the unassigned
   converted attributes of legacy converted images, which hold the elements of
   the images they were made of (Frame Reference Time, Actual Frame Duration,
@@ -481,13 +484,84 @@ image that says it is of another modality (`Modality` in the section `DICOM`
 of its attributes, e.g. a CT or MR series that was read or converted) is
 refused with the reason in `openError()`, and nothing is written: its images
 would need the modules of their own information object. Writing MR and CT
-series is to follow; the Enhanced (multi-frame) objects are not written
-either. A PET series that was read from a multi-frame image (Enhanced PET, a
-legacy converted image) is written as a series of single PET images, one file
-per frame of the source: with the elements of its frames, but without its
-functional groups and dimensions, and with the times of its frames as
-Acquisition Date and Time, Frame Reference Time and Actual Frame Duration of
-the images.
+series is to follow. A PET series that was read from a multi-frame image
+(Enhanced PET, a legacy converted image) is written as a series of single PET
+images, one file per frame of the source: with the elements of its frames, but
+without its functional groups and dimensions, and with the times of its frames
+as Acquisition Date and Time, Frame Reference Time and Actual Frame Duration
+of the images; or as a multi-frame image again, see below.
+
+### One file: a multi-frame image
+
+A series of single images has a file per slice, and per slice of every frame:
+hundreds or thousands of small files that repeat what the series says in each
+of them. DICOM also has images that hold all slices and frames of a series in
+one file, with what all of them share given once and what they differ in given
+per frame (the Enhanced multi-frame images with their functional groups, see
+[Multi-frame images](#multi-frame-images)). libmedio writes such an image if
+the name of the new file has the extension `.dcm` instead of naming a
+directory:
+
+```cpp
+CMedIOData* image = CMedIODataFactory::createForWriting("study/pet.dcm");   // the format of the name
+```
+
+`ecat2dicom image.v pet.dcm`, `medioConvert image.nii pet.dcm`,
+`pmedio.save("pet.dcm", image)` and `writeMedio(image, "pet.dcm")` do the
+same; the extension tells the format, so that it need not be given. Everything
+said about the series of single images holds for the multi-frame image as well
+(values, geometry, identifiers, times, attributes, the values of the slices):
+its frames are the images such a series has.
+
+- **The object** is a Legacy Converted Enhanced PET Image (SOP Class
+  `1.2.840.10008.5.1.4.1.1.128.1`, PS3.3 A.72), the multi-frame image DICOM
+  defines for images that are converted: it needs no more than a PET image
+  has. The Enhanced PET Image (`1.2.840.10008.5.1.4.1.1.130`) is the object
+  of scanners: it requires some 30 more elements the images of other formats
+  cannot give (the anatomic region as a code, the codes of the
+  radiopharmaceutical and of its administration, the serial number of the
+  scanner, the table motion, the source of the attenuation correction, ...),
+  and is not written.
+- **What all frames share** is an element of the image (patient, study, series,
+  equipment) or of the functional groups all frames share: Pixel Measures
+  (Pixel Spacing, Slice Thickness, Spacing Between Slices), Plane Orientation,
+  PET Frame Type, and as Unassigned Shared Converted Attributes all other
+  elements of the PET images that are the same in all of them (Units, Series
+  Type, Decay Correction, the radiopharmaceutical, private elements, ...).
+- **Every frame** has its Plane Position, its Pixel Value Transformation (the
+  Rescale Slope of its slice), its Frame Content (the start of its acquisition
+  as Frame Acquisition DateTime, Frame Reference DateTime, Frame Acquisition
+  Duration, and its place in the dimensions) and as Unassigned Per-Frame
+  Converted Attributes the elements of its PET image that are not the same in
+  all images (Image Index, Frame Reference Time, Actual Frame Duration, Decay
+  Factor, the values of its slice, ...). This is how DICOM converts series of
+  single images into such images (PS3.4), and how they are converted back:
+  libmedio reads the image as the series of these PET images.
+- **Dimensions**: the frames are in the order of the images of a series, frame
+  1 with its slices first, and tell their volume (Temporal Position Index) and
+  their slice (In-Stack Position Number) as Dimension Index Values, so that
+  other programs put them into volumes.
+- **Window**: the frames have the Window Center and Width of the images of the
+  source, if it has them; otherwise one window for all frames that shows all
+  of their values.
+- **The file** gets its name when the image is complete, like the directory of
+  a series; nothing is left behind otherwise. An existing file is replaced if
+  it is a multi-frame image itself; other files are not (an image of a series
+  of single images, files that are no DICOM files), and a directory with the
+  extension `.dcm` is the directory of a series.
+
+Limits:
+
+- The pixels of a file without compression can have 4 GiB: an image with more
+  (e.g. 100 frames of 600 slices of 220 x 220 pixels) is refused and has to be
+  written as a series of single images.
+- The image has no Conversion Source Attributes, which refer to the single
+  images a legacy converted image was made of: the images libmedio makes it of
+  are no stored instances.
+- MR and CT images are not written, as for series of single images.
+- Checked with `dciodvfy` (no errors for the images written of the test data),
+  pydicom and highdicom, which read the images; `dcm2niix` reads their volumes
+  and frames.
 
 ### The directory
 
@@ -652,7 +726,7 @@ Limits of what is written, known from checking the series with `dciodvfy`
 
 | Class | |
 | --- | --- |
-| `CDicomFile` | a series: `seriesOf()`, `setSeriesInstanceUID()`, `openError()`, `numFrames()`, `seriesFileNames()`, `readMainHeader()`, `readSubHeader()`, `readMatrix()`; a new series: `writeMainHeader()`, `writeMatrix()`, `finish()` |
+| `CDicomFile` | a series: `seriesOf()`, `setSeriesInstanceUID()`, `openError()`, `numFrames()`, `seriesFileNames()`, `readMainHeader()`, `readSubHeader()`, `readMatrix()`; a new series (a directory, or a file `.dcm` for a multi-frame image): `writeMainHeader()`, `writeMatrix()`, `finish()` |
 | `CDicomMainHeader` | number of frames and slices, modality, SOP class and the attributes of the series |
 | `CDicomFrameHeader` | a volume: dimensions, data type, scale factors, intercept, affine, frame times and its attributes |
 
@@ -690,6 +764,13 @@ numpy makes of the files pydicom reads. So is a whole body PET series with
 continuous bed motion (`pet-bed-motion`), whose slices have times and factors
 of their own; the values of the slices are compared with the elements pydicom
 reads from the images (`dicom_section.py`).
+
+Multi-frame images written by libmedio are read element by element
+(`testDicomWriter.cpp`: the functional groups, the dimensions, the pixels of
+every frame) and with pydicom, which gives every pixel of every frame at its
+position, and are compared with the series of single images of the same
+source; a Legacy Converted Enhanced PET Image highdicom makes of the test
+series is read as the series is (`python/tests/test_dicom_write.py`).
 
 Written series are compared with what was written by reading their files
 element by element (`testsuite/dicom/testDicomWriter.cpp`), and with pydicom

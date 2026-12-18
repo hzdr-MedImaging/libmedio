@@ -159,7 +159,9 @@ const char* const dicomHelp =
   "file per slice, 16 bit integers with a scale factor per slice) with new series\n"
   "and instance UIDs. Images of another modality than PT are not written. The\n"
   "directory is created; an existing one is only replaced if it is empty or holds\n"
-  "nothing but the images of one DICOM series.\n";
+  "nothing but the images of one DICOM series.\n"
+  "An output with the extension .dcm is one file with all images of the series as\n"
+  "its frames instead (a multi-frame image: Legacy Converted Enhanced PET Image).\n";
 
 QByteArray local(const QString& text)
 {
@@ -234,7 +236,8 @@ void usage(const char* name)
        << "  -f, --format <format>  format of the output: ecat, nifti, philips, interfile," << endl
        << "                         hdf5 or dicom. Default: the format of the output file" << endl
        << "                         name (.v, .nii, .nii.gz, .hdr, .img, .syn, .hv, .h5," << endl
-       << "                         .hdf5, .hdf, .mnc); a DICOM series needs --format dicom" << endl
+       << "                         .hdf5, .hdf, .mnc; .dcm: a DICOM multi-frame image);" << endl
+       << "                         a DICOM series needs --format dicom" << endl
        << "      --layout <layout>  layout of an HDF5 file: medio (MEDIO-IMAGE, the layout of" << endl
        << "                         libmedio, default), itk (an image as ITK reads and" << endl
        << "                         writes it) or minc (a MINC 2 file, default for .mnc)" << endl
@@ -268,8 +271,8 @@ void usageOfAlias(const char* name, const FormatName& source, const FormatName& 
        << "Converts an image file of the format " << source.name << " into the format " << target.name << "." << endl;
   if(dicom)
   {
-    cout << "The output is the directory of the new series. It defaults to the input file" << endl
-         << "name with the extension " << target.extension << "." << endl
+    cout << "The output is the directory of the new series, or a file with the extension" << endl
+         << ".dcm. It defaults to the input file name with the extension " << target.extension << "." << endl
          << endl
          << dicomHelp;
   }
@@ -917,7 +920,8 @@ int main(int argc, char* argv[])
   {
     cerr << "Error: unknown file format of '" << local(files[1]).constData()
          << "' (.v: ECAT7, .nii/.nii.gz/.hdr: NIfTI, .img/.syn: Philips, .hv: Interfile, "
-         << ".h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give it with --format (a DICOM series: --format dicom)" << endl;
+         << ".h5/.hdf5/.hdf: HDF5, .mnc: MINC 2, .dcm: DICOM multi-frame image); give it with --format "
+         << "(a DICOM series: --format dicom)" << endl;
     return 1;
   }
 

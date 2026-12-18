@@ -24,6 +24,7 @@
 #define CDICOMSERIESWRITER_H
 
 #include <QByteArray>
+#include <QFile>
 #include <QJsonObject>
 #include <QSet>
 #include <QString>
@@ -46,6 +47,19 @@
 //! the directory its name when the main header and all frames were written. Until then,
 //! and if writing fails, there is no new directory; an existing directory is only
 //! replaced if it is empty or holds nothing but the images of one DICOM series.
+//!
+//! One multi-frame image: a series whose name is a file with the extension ".dcm" (see
+//! isMultiFramePath()) is written as one file with all of its images as frames, a Legacy
+//! Converted Enhanced PET Image (PS3.3 A.72). The images are made as for a series of
+//! single images, and are converted into the multi-frame image when the series is
+//! finished, as DICOM defines the conversion of single images (PS3.4): the elements of
+//! the patient, study, series and equipment are those of the image, position,
+//! orientation, spacing, scaling, window and times are functional groups, and all other
+//! elements are the unassigned converted attributes of all frames (if all images have
+//! the same value) or of every frame. The frames are in the order of the images, with
+//! their volume and slice as dimensions. The file gets its name when it is complete; an
+//! existing file is only replaced if it is a multi-frame image. The pixels of a file
+//! have at most 4 GiB. See docs/dicom.md.
 //!
 //! The files (PS3.10, explicit VR little endian) hold the images IM000001.dcm, ... of
 //! frame 1, slice 1, 2, ..., frame 2 and so on. Their elements are
@@ -115,6 +129,17 @@ class CDicomSeriesWriter
 
     //! SOP Class UID of the images written: Positron Emission Tomography Image Storage
     static const char* const PETImageStorage;
+    //! SOP Class UID of the multi-frame image written: Legacy Converted Enhanced PET Image Storage
+    static const char* const LegacyConvertedEnhancedPETImageStorage;
+
+    //! @brief true if a path names a multi-frame image, which holds all images of a
+    //!        series in one file: a name with the extension ".dcm" that is no directory.
+    //!        All other paths are the directory of a series of single images.
+    static bool isMultiFramePath(const QString& path);
+
+    //! @brief true if a multi-frame image can be written as this file: there is no such
+    //!        path (but its directory), or it is a DICOM file, which is replaced
+    static bool canWriteFile(const QString& fileName, QString& error);
     //! the most images a PET series can have (Image Index is a 16 bit number)
     static const int MaxImages = 65535;
 
@@ -131,7 +156,11 @@ class CDicomSeriesWriter
     static bool hasImageAxes(const CMedIOVolume& volume, QString* error = NULL);
 
     //! @brief start a new series: creates the temporary directory
+    //! @param directory the directory of the series, or the file of a multi-frame image
+    //!        (see isMultiFramePath())
     bool begin(const QString& directory, QString& error);
+    //! @brief true if the series is written as one multi-frame image
+    bool isMultiFrame() const;
     //! @brief true between begin() and finish() or abort()
     bool isActive() const;
 
@@ -166,9 +195,16 @@ class CDicomSeriesWriter
     CDicomSeriesWriter& operator=(const CDicomSeriesWriter&);
 
     QString imageName(int index) const;
+    CDicomDataSet multiFrameDataSet() const;
 
-    QString m_directory;       //!< the directory of the series
+    QString m_directory;       //!< the directory of the series, or the file of the multi-frame image
     QString m_temporary;       //!< the directory the files are written into
+    bool m_bMultiFrame;        //!< the images are the frames of one file
+    QVector<CDicomDataSet> m_images;   //!< multi-frame: the elements of every image, in the order of the frames
+    QVector<double> m_smallest;        //!< ... and its smallest and largest stored value
+    QVector<double> m_largest;
+    QFile m_pixels;            //!< multi-frame: the pixels of the frames, until the file is written
+    double m_spacing;          //!< distance of the slices of the volumes along their normal (mm), 0 if they have one slice
     bool m_bSeries;
     int m_frames;
     CDicomDataSet m_series;    //!< the elements all images have

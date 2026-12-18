@@ -29,6 +29,7 @@
 #include "config.h"
 
 #include <QFile>
+#include <QBuffer>
 #include <QSaveFile>
 #include <QtEndian>
 
@@ -451,6 +452,24 @@ QByteArray CDicomInstance::implementationVersionName()
 bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet, const QByteArray& pixelData, QString& error)
 {
   ENTER();
+
+#if Q_BYTE_ORDER == Q_BIG_ENDIAN
+  QByteArray pixels = pixelData;
+  for(int i=0; i + 1 < pixels.size(); i += 2)
+    qSwap(pixels.data()[i], pixels.data()[i + 1]);
+#else
+  QByteArray pixels = pixelData;
+#endif
+  QBuffer buffer(&pixels);
+  const bool result = buffer.open(QIODevice::ReadOnly) && write(fileName, dataSet, buffer, pixels.size(), error);
+
+  RETURN(result);
+  return result;
+}
+
+bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet, QIODevice& pixels, qint64 pixelLength, QString& error)
+{
+  ENTER();
   bool result = false;
   error.clear();
 
@@ -460,7 +479,7 @@ bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet
 
   if(sopClass == NULL || sopClass->value.isEmpty() || sopInstance == NULL || sopInstance->value.isEmpty()) {
     error = "the data set has no SOP Class UID or SOP Instance UID";
-  } else if(pixelData.size() % 2 != 0 || dataSet.contains(DicomTag::PixelData)) {
+  } else if(pixelLength < 0 || pixelLength % 2 != 0 || pixelLength > MaxPixelLength || dataSet.contains(DicomTag::PixelData)) {
     error = "invalid pixel data";
   } else {
     // the file meta information: explicit VR little endian, with the length of its group
@@ -484,7 +503,7 @@ bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet
 
     // the element of the pixel data: the VR OW has a length of 4 bytes
     QByteArray pixelHeader = CDicomDataSet::encodeElement(DicomTag::PixelData, "OW", QByteArray());
-    qToLittleEndian(static_cast<quint32>(pixelData.size()), length);
+    qToLittleEndian(static_cast<quint32>(pixelLength), length);
     pixelHeader.replace(pixelHeader.size() - 4, 4, reinterpret_cast<const char*>(length), 4);
 
     // (the file gets its name when it is complete)
@@ -493,17 +512,24 @@ bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet
     if(file.open(QIODevice::WriteOnly) == false) {
       error = QString("the file cannot be created: %1").arg(file.errorString());
     } else {
-#if Q_BYTE_ORDER == Q_BIG_ENDIAN
-      QByteArray pixels = pixelData;
-      for(int i=0; i + 1 < pixels.size(); i += 2)
-        qSwap(pixels.data()[i], pixels.data()[i + 1]);
-#else
-      const QByteArray& pixels = pixelData;
-#endif
       result = file.write(header) == header.size() && file.write(encoded) == encoded.size() &&
-               file.write(pixelHeader) == pixelHeader.size() && file.write(pixels) == pixels.size();
+               file.write(pixelHeader) == pixelHeader.size();
+      // the pixel data in blocks
+      qint64 remaining = pixelLength;
+      QByteArray block;
+      while(result && remaining > 0) {
+        block = pixels.read(qMin(remaining, Q_INT64_C(1) << 22));
+        if(block.isEmpty()) {
+          error = QString("the pixel data cannot be read: %1").arg(pixels.errorString());
+          result = false;
+        } else {
+          result = file.write(block) == block.size();
+          remaining -= block.size();
+        }
+      }
       if(result == false) {
-        error = QString("the file cannot be written: %1").arg(file.errorString());
+        if(error.isEmpty())
+          error = QString("the file cannot be written: %1").arg(file.errorString());
         file.cancelWriting();
       } else if(file.commit() == false) {
         error = QString("the file cannot be written: %1").arg(file.errorString());

@@ -31,16 +31,19 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QMap>
 #include <QRegExp>
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtEndian>
 
 #include <cmath>
+#include <cstring>
 
 #include <rtdebug.h>
 
 const char* const CDicomSeriesWriter::PETImageStorage = "1.2.840.10008.5.1.4.1.1.128";
+const char* const CDicomSeriesWriter::LegacyConvertedEnhancedPETImageStorage = "1.2.840.10008.5.1.4.1.1.128.1";
 
 namespace {
 
@@ -388,7 +391,7 @@ QString unusedName(const QString& directory)
 //=============================================================================================
 
 CDicomSeriesWriter::CDicomSeriesWriter()
-  : m_bSeries(false), m_frames(0), m_reference(0), m_bReferenceKnown(false), m_halfLife(0.0), m_bDecayCorrected(false), m_bDecayNone(false),
+  : m_bMultiFrame(false), m_spacing(0.0), m_bSeries(false), m_frames(0), m_reference(0), m_bReferenceKnown(false), m_halfLife(0.0), m_bDecayCorrected(false), m_bDecayNone(false),
     m_bFloatGeometry(false)
 {
   m_dimensions[0] = m_dimensions[1] = m_dimensions[2] = 0;
@@ -511,13 +514,15 @@ bool CDicomSeriesWriter::begin(const QString& directory, QString& error)
 
   // (without separators at its end)
   const QString path = directory.isEmpty() ? QString() : QDir::cleanPath(directory);
-  bool result = canWriteInto(path, error);
+  const bool multiFrame = isMultiFramePath(path);
+  bool result = multiFrame ? canWriteFile(path, error) : canWriteInto(path, error);
   if(result) {
     QTemporaryDir temporary(path + ".XXXXXX");
     temporary.setAutoRemove(false);
     if(temporary.isValid()) {
       m_directory = path;
       m_temporary = temporary.path();
+      m_bMultiFrame = multiFrame;
     } else {
       error = QString("cannot create a directory next to %1: %2").arg(path, temporary.errorString());
       result = false;
@@ -526,6 +531,39 @@ bool CDicomSeriesWriter::begin(const QString& directory, QString& error)
 
   RETURN(result);
   return result;
+}
+
+bool CDicomSeriesWriter::isMultiFrame() const
+{
+  return m_bMultiFrame;
+}
+
+bool CDicomSeriesWriter::isMultiFramePath(const QString& path)
+{
+  return path.endsWith(".dcm", Qt::CaseInsensitive) && QFileInfo(path).isDir() == false;
+}
+
+bool CDicomSeriesWriter::canWriteFile(const QString& fileName, QString& error)
+{
+  ENTER();
+  error.clear();
+
+  const QFileInfo info(fileName);
+  if(fileName.isEmpty())
+    error = QString("no file is given");
+  else if(info.absoluteDir().exists() == false)
+    error = QString("the directory %1 does not exist").arg(info.absoluteDir().path());
+  else if(info.exists()) {
+    // an existing file is replaced: only a multi-frame image, not e.g. an image of a
+    // series of single images
+    CDicomInstance instance;
+    if(info.isFile() == false || info.isSymLink() || CDicomInstance::isDicomFile(fileName) == false ||
+       instance.read(fileName) == false || instance.dataSet().contains(DicomTag::NumberOfFrames) == false)
+      error = QString("%1 exists and is no multi-frame DICOM image: it is not replaced").arg(fileName);
+  }
+
+  RETURN(error.isEmpty());
+  return error.isEmpty();
 }
 
 bool CDicomSeriesWriter::isActive() const
@@ -820,6 +858,9 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
   else if(nx > 65535 || ny > 65535 || static_cast<qint64>(m_frames) * nz > MaxImages)
     error = QString("a PET series has at most %1 images of 65535 x 65535 pixels (%2 frames of %3 x %4 x %5 voxels)")
             .arg(MaxImages).arg(m_frames).arg(nx).arg(ny).arg(nz);
+  else if(m_bMultiFrame && static_cast<qint64>(m_frames) * nz * nx * ny * 2 > CDicomInstance::MaxPixelLength)
+    error = QString("the pixels of %1 frames of %2 x %3 x %4 voxels are more than the 4 GiB a DICOM file can hold without "
+                    "compression: write a series of single images, into a directory").arg(m_frames).arg(nx).arg(ny).arg(nz);
   else if(m_dimensions[0] != 0 && (nx != m_dimensions[0] || ny != m_dimensions[1] || nz != m_dimensions[2]))
     error = QString("all volumes of a series have the same matrix size (%1 x %2 x %3 instead of %4 x %5 x %6)")
             .arg(nx).arg(ny).arg(nz).arg(m_dimensions[0]).arg(m_dimensions[1]).arg(m_dimensions[2]);
@@ -931,8 +972,9 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
   d.setDecimals(DicomTag::PixelSpacing, QList<double>() << spacing[0] << spacing[1]);
   d.setDecimals(DicomTag::ImageOrientationPatient, orientation);
   d.setUnsigned(DicomTag::NumberOfSlices, static_cast<quint16>(nz));
+  const double distance = std::fabs(m[0][2] * normal[0] + m[1][2] * normal[1] + m[2][2] * normal[2]);
+  m_spacing = (nz > 1) ? (m_bFloatGeometry ? floatPrecision(distance) : distance) : 0.0;
   if(d.hasNumbers(DicomTag::SliceThickness) == false) {
-    const double distance = std::fabs(m[0][2] * normal[0] + m[1][2] * normal[1] + m[2][2] * normal[2]);
     if(nz > 1 || distance > 0.0)
       d.setDecimals(DicomTag::SliceThickness, QList<double>() << (m_bFloatGeometry ? floatPrecision(distance) : distance));
     else
@@ -1016,6 +1058,38 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
     image.setDecimals(Tag::SliceLocation, QList<double>() << location);
     image.setDecimals(DicomTag::RescaleSlope, QList<double>() << slope);
 
+    if(m_bMultiFrame) {
+      // the image is a frame of the file, which is written when the series is complete:
+      // its elements and its pixels (little endian) are kept until then
+      const qint16* stored = reinterpret_cast<const qint16*>(pixels.constData());
+      const int values = pixels.size() / 2;
+      qint16 smallest = values > 0 ? stored[0] : qint16(0), largest = smallest;
+      QByteArray bytes(pixels.size(), '\0');
+      for(int i=0; i < values; i++) {
+        smallest = qMin(smallest, stored[i]);
+        largest = qMax(largest, stored[i]);
+        qToLittleEndian<qint16>(stored[i], reinterpret_cast<uchar*>(bytes.data()) + 2 * i);
+      }
+      if(m_images.size() != m_frames * nz) {
+        m_images.resize(m_frames * nz);
+        m_smallest.resize(m_frames * nz);
+        m_largest.resize(m_frames * nz);
+      }
+      m_images[index - 1] = image;
+      m_smallest[index - 1] = smallest;
+      m_largest[index - 1] = largest;
+      if(m_pixels.isOpen() == false) {
+        m_pixels.setFileName(directory.filePath("pixels"));
+        m_pixels.open(QIODevice::ReadWrite);
+      }
+      if(m_pixels.isOpen() == false || m_pixels.seek(static_cast<qint64>(index - 1) * bytes.size()) == false ||
+         m_pixels.write(bytes) != bytes.size()) {
+        error = QString("%1: %2").arg(m_pixels.fileName(), m_pixels.errorString());
+        result = false;
+      }
+      continue;
+    }
+
     const QString name = directory.filePath(imageName(index));
     QString reason;
     if(CDicomInstance::write(name, image, pixels, reason) == false) {
@@ -1035,6 +1109,448 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
   return result;
 }
 
+namespace {
+
+// DICOM tags of a multi-frame image with functional groups
+namespace MultiFrameTag {
+  const quint32 FrameType = 0x00089007;                               // CS
+  const quint32 PixelPresentation = 0x00089205;                       // CS
+  const quint32 VolumetricProperties = 0x00089206;                    // CS
+  const quint32 VolumeBasedCalculationTechnique = 0x00089207;         // CS
+  const quint32 ContentQualification = 0x00189004;                    // CS
+  const quint32 PETFrameTypeSequence = 0x00189751;                    // SQ
+  const quint32 ContributingEquipmentSequence = 0x0018A001;           // SQ
+  const quint32 ContributionDescription = 0x0018A003;                 // ST
+  const quint32 SoftwareVersions = 0x00181020;                        // LO
+  const quint32 StackID = 0x00209056;                                 // SH
+  const quint32 FrameContentSequence = 0x00209111;                    // SQ
+  const quint32 PlanePositionSequence = 0x00209113;                   // SQ
+  const quint32 PlaneOrientationSequence = 0x00209116;                // SQ
+  const quint32 DimensionOrganizationUID = 0x00209164;                // UI
+  const quint32 FunctionalGroupPointer = 0x00209167;                  // AT
+  const quint32 UnassignedSharedConvertedAttributesSequence = 0x00209170;     // SQ
+  const quint32 UnassignedPerFrameConvertedAttributesSequence = 0x00209171;   // SQ
+  const quint32 DimensionOrganizationSequence = 0x00209221;           // SQ
+  const quint32 DimensionOrganizationType = 0x00209311;               // CS
+  const quint32 WindowCenter = 0x00281050;                            // DS
+  const quint32 WindowWidth = 0x00281051;                             // DS
+  const quint32 RescaleType = 0x00281054;                             // LO
+  const quint32 VOILUTFunction = 0x00281056;                          // CS
+  const quint32 BurnedInAnnotation = 0x00280301;                      // CS
+  const quint32 LossyImageCompression = 0x00282110;                   // CS
+  const quint32 PixelMeasuresSequence = 0x00289110;                   // SQ
+  const quint32 FrameVOILUTSequence = 0x00289132;                     // SQ
+  const quint32 PixelValueTransformationSequence = 0x00289145;        // SQ
+  const quint32 AcquisitionContextSequence = 0x00400555;              // SQ
+  const quint32 PurposeOfReferenceCodeSequence = 0x0040A170;          // SQ
+  const quint32 PresentationLUTShape = 0x20500020;                    // CS
+}
+
+QByteArray unsignedLongs(const QList<quint32>& values)
+{
+  QByteArray bytes(4 * values.size(), '\0');
+  for(int i=0; i < values.size(); i++)
+    qToLittleEndian<quint32>(values.at(i), reinterpret_cast<uchar*>(bytes.data()) + 4 * i);
+  return bytes;
+}
+
+// the value of an element that is a tag (AT)
+QByteArray tagValue(quint32 tag)
+{
+  QByteArray bytes(4, '\0');
+  qToLittleEndian<quint16>(static_cast<quint16>(tag >> 16), reinterpret_cast<uchar*>(bytes.data()));
+  qToLittleEndian<quint16>(static_cast<quint16>(tag & 0xFFFF), reinterpret_cast<uchar*>(bytes.data()) + 2);
+  return bytes;
+}
+
+QByteArray doubleValue(double value)
+{
+  quint64 bits = 0;
+  memcpy(&bits, &value, sizeof(bits));
+  QByteArray bytes(8, '\0');
+  qToLittleEndian<quint64>(bits, reinterpret_cast<uchar*>(bytes.data()));
+  return bytes;
+}
+
+// a sequence with one item
+CDicomDataSet::Element sequenceOf(quint32 tag, const CDicomDataSet& item)
+{
+  CDicomDataSet::Element e(tag, "SQ", QByteArray());
+  e.items << item;
+  return e;
+}
+
+// Elements of the images of a series that are elements of the multi-frame image itself:
+// those of the patient, the study, the series, the frame of reference and the equipment,
+// and those of the image that describe all of its frames (PS3.3 A.72: the modules of
+// the Legacy Converted Enhanced PET Image IOD).
+bool isImageLevelElement(quint32 tag)
+{
+  if((tag >> 16) == 0x0010)   // the patient
+    return true;
+
+  switch(tag) {
+    case DicomTag::SpecificCharacterSet:
+    case 0x00080008:   // Image Type
+    case 0x00080012:   // Instance Creation Date
+    case 0x00080013:   // Instance Creation Time
+    case 0x00080014:   // Instance Creator UID
+    case DicomTag::StudyDate:
+    case DicomTag::SeriesDate:
+    case 0x00080023:   // Content Date
+    case DicomTag::StudyTime:
+    case DicomTag::SeriesTime:
+    case 0x00080033:   // Content Time
+    case 0x00080050:   // Accession Number
+    case DicomTag::Modality:
+    case 0x00080070:   // Manufacturer
+    case 0x00080080:   // Institution Name
+    case 0x00080081:   // Institution Address
+    case 0x00080090:   // Referring Physician's Name
+    case DicomTag::TimezoneOffsetFromUTC:
+    case 0x00081010:   // Station Name
+    case 0x00081030:   // Study Description
+    case 0x0008103E:   // Series Description
+    case 0x00081040:   // Institutional Department Name
+    case 0x00081048:   // Physician(s) of Record
+    case 0x00081050:   // Performing Physician's Name
+    case 0x00081070:   // Operators' Name
+    case 0x00081090:   // Manufacturer's Model Name
+    case 0x00181000:   // Device Serial Number
+    case MultiFrameTag::SoftwareVersions:
+    case 0x00181200:   // Date of Last Calibration
+    case 0x00181201:   // Time of Last Calibration
+    case 0x00185100:   // Patient Position
+    case MultiFrameTag::ContentQualification:
+    case MultiFrameTag::ContributingEquipmentSequence:
+    case 0x0020000D:   // Study Instance UID
+    case DicomTag::SeriesInstanceUID:
+    case 0x00200010:   // Study ID
+    case DicomTag::SeriesNumber:
+    case 0x00200052:   // Frame of Reference UID
+    case 0x00200060:   // Laterality
+    case 0x00201040:   // Position Reference Indicator
+    case MultiFrameTag::BurnedInAnnotation:
+    case MultiFrameTag::LossyImageCompression:
+    case MultiFrameTag::AcquisitionContextSequence:
+    case MultiFrameTag::PresentationLUTShape:
+      return true;
+    default:
+      break;
+  }
+  return false;
+}
+
+// Elements of an image that are given by functional groups or by elements of the
+// multi-frame image, or belong to the single image only
+bool isReplacedElement(quint32 tag)
+{
+  switch(tag) {
+    case DicomTag::SOPClassUID:
+    case DicomTag::SOPInstanceUID:
+    case DicomTag::SamplesPerPixel:
+    case DicomTag::PhotometricInterpretation:
+    case DicomTag::NumberOfFrames:
+    case DicomTag::Rows:
+    case DicomTag::Columns:
+    case DicomTag::BitsAllocated:
+    case DicomTag::BitsStored:
+    case DicomTag::HighBit:
+    case DicomTag::PixelRepresentation:
+    case DicomTag::PixelSpacing:
+    case DicomTag::SliceThickness:
+    case DicomTag::ImageOrientationPatient:
+    case DicomTag::ImagePositionPatient:
+    case DicomTag::RescaleIntercept:
+    case DicomTag::RescaleSlope:
+    case MultiFrameTag::RescaleType:
+    case MultiFrameTag::WindowCenter:
+    case MultiFrameTag::WindowWidth:
+    case MultiFrameTag::VOILUTFunction:
+    case MultiFrameTag::FrameType:
+    case MultiFrameTag::PixelPresentation:
+    case MultiFrameTag::VolumetricProperties:
+    case MultiFrameTag::VolumeBasedCalculationTechnique:
+    // (of a source that is a multi-frame image itself: made anew)
+    case MultiFrameTag::PETFrameTypeSequence:
+    case MultiFrameTag::FrameVOILUTSequence:
+    case DicomTag::TemporalPositionIndex:
+      return true;
+    default:
+      break;
+  }
+  return false;
+}
+
+bool isPrivateElement(quint32 tag)
+{
+  return ((tag >> 16) & 1) != 0 && (tag & 0xFFFF) >= 0x1000;
+}
+
+// the private creators of the private elements of an item, which belong into the same item
+void addPrivateCreators(CDicomDataSet& item, const CDicomDataSet& image)
+{
+  foreach(const CDicomDataSet::Element& e, item.elements()) {
+    const quint32 creator = (e.tag & 0xFFFF0000) | ((e.tag >> 8) & 0xFF);
+    if(isPrivateElement(e.tag) && item.contains(creator) == false && image.contains(creator))
+      item.insert(*image.find(creator));
+  }
+}
+
+} // namespace
+
+// The multi-frame image of the images kept: a Legacy Converted Enhanced PET Image, made as
+// PS3.3 (A.72, C.7.6.16) and PS3.4 (the conversion of classic single frame images)
+// describe it. What all frames share is given once, what the frames differ in with every
+// frame:
+// - the position, orientation and spacing, the scaling and the window of the values, and
+//   the times of a frame in their functional groups,
+// - the elements of the patient, study, series and equipment as elements of the image,
+// - all other elements of the images (the elements of the PET image, private elements)
+//   in the unassigned converted attributes: of all frames if all images have the same
+//   value, otherwise of every frame.
+// The frames are in the order of the images, with the dimensions temporal position and
+// position in the stack. Conversion Source Attributes are not given: the images the
+// frames are made of are no stored instances.
+CDicomDataSet CDicomSeriesWriter::multiFrameDataSet() const
+{
+  const int count = m_images.size();
+  const int slices = qMax(m_dimensions[2], 1);
+  const CDicomDataSet& first = m_images.first();
+
+  // how many images have an element, and whether all of them have the same one
+  QMap<quint32, int> having;
+  QSet<quint32> differing;
+  for(int n=0; n < count; n++) {
+    foreach(const CDicomDataSet::Element& e, m_images.at(n).elements()) {
+      having[e.tag]++;
+      const CDicomDataSet::Element* other = first.find(e.tag);
+      if(other == NULL || CDicomDataSet::sameElement(e, *other) == false)
+        differing.insert(e.tag);
+    }
+  }
+
+  CDicomDataSet d;
+  d.setUtf8(true);
+  CDicomDataSet shared;
+  shared.setUtf8(true);
+  QVector<CDicomDataSet> own(count);
+  for(QMap<quint32, int>::const_iterator it = having.constBegin(); it != having.constEnd(); ++it) {
+    const quint32 tag = it.key();
+    if(isReplacedElement(tag))
+      continue;
+    const bool same = (it.value() == count && differing.contains(tag) == false);
+    if(same && isImageLevelElement(tag)) {
+      d.insert(*first.find(tag));
+    } else if(same) {
+      shared.insert(*first.find(tag));
+    } else {
+      // (an element of the image that the frames differ in is the one of its first frame:
+      // Content Date and Time, which every image has)
+      if(isImageLevelElement(tag) && first.contains(tag))
+        d.insert(*first.find(tag));
+      for(int n=0; n < count; n++) {
+        const CDicomDataSet::Element* e = m_images.at(n).find(tag);
+        if(e != NULL)
+          own[n].insert(*e);
+      }
+    }
+  }
+  addPrivateCreators(shared, first);
+  for(int n=0; n < count; n++)
+    addPrivateCreators(own[n], m_images.at(n));
+
+  // the image
+  d.insert(CDicomDataSet::Element(DicomTag::SOPClassUID, "UI", LegacyConvertedEnhancedPETImageStorage));
+  d.insert(CDicomDataSet::Element(DicomTag::SOPInstanceUID, "UI", createUID()));
+  d.insert(CDicomDataSet::Element(DicomTag::InstanceNumber, "IS", "1"));
+  d.insert(CDicomDataSet::Element(DicomTag::NumberOfFrames, "IS", QByteArray::number(count)));
+  const quint32 pixelElements[] = { DicomTag::SamplesPerPixel, DicomTag::PhotometricInterpretation, DicomTag::Rows,
+                                    DicomTag::Columns, DicomTag::BitsAllocated, DicomTag::BitsStored, DicomTag::HighBit,
+                                    DicomTag::PixelRepresentation };
+  for(unsigned i=0; i < sizeof(pixelElements) / sizeof(pixelElements[0]); i++) {
+    if(first.contains(pixelElements[i]))
+      d.insert(*first.find(pixelElements[i]));
+  }
+  // the kind of the image and of its frames: the first two values of the Image Type of
+  // the images, volumes without a contrast derived from the pixels
+  QStringList type = first.texts(Tag::ImageType);
+  while(type.size() < 2)
+    type << QString(type.isEmpty() ? "DERIVED" : "PRIMARY");
+  if(type.size() < 4)
+    type = QStringList() << type.at(0) << type.at(1) << "VOLUME" << "NONE";
+  const QByteArray imageType = type.mid(0, 4).join("\\").toLatin1();
+  d.insert(CDicomDataSet::Element(Tag::ImageType, "CS", imageType));
+  d.insert(CDicomDataSet::Element(MultiFrameTag::PixelPresentation, "CS", "MONOCHROME"));
+  d.insert(CDicomDataSet::Element(MultiFrameTag::VolumetricProperties, "CS", "VOLUME"));
+  d.insert(CDicomDataSet::Element(MultiFrameTag::VolumeBasedCalculationTechnique, "CS", "NONE"));
+  if(d.text(MultiFrameTag::ContentQualification).isEmpty())
+    d.insert(CDicomDataSet::Element(MultiFrameTag::ContentQualification, "CS", "RESEARCH"));
+  if(d.text(MultiFrameTag::PresentationLUTShape).isEmpty())
+    d.insert(CDicomDataSet::Element(MultiFrameTag::PresentationLUTShape, "CS", "IDENTITY"));
+  if(d.text(MultiFrameTag::BurnedInAnnotation).isEmpty())
+    d.insert(CDicomDataSet::Element(MultiFrameTag::BurnedInAnnotation, "CS", "NO"));
+  if(d.text(MultiFrameTag::LossyImageCompression).isEmpty())
+    d.insert(CDicomDataSet::Element(MultiFrameTag::LossyImageCompression, "CS", "00"));
+  require(d, MultiFrameTag::AcquisitionContextSequence, "SQ");
+
+  // the equipment that made the multi-frame image of the images
+  CDicomDataSet purpose;
+  purpose.insert(CDicomDataSet::Element(DicomTag::CodeValue, "SH", "109106"));
+  purpose.insert(CDicomDataSet::Element(DicomTag::CodingSchemeDesignator, "SH", "DCM"));
+  purpose.insert(CDicomDataSet::Element(DicomTag::CodeMeaning, "LO", "Enhanced Multi-frame Conversion Equipment"));
+  CDicomDataSet equipment;
+  equipment.insert(CDicomDataSet::Element(Tag::Manufacturer, "LO", "libmedio"));
+  equipment.insert(CDicomDataSet::Element(MultiFrameTag::SoftwareVersions, "LO", CDicomInstance::implementationVersionName()));
+  equipment.insert(CDicomDataSet::Element(MultiFrameTag::ContributionDescription, "ST",
+                                          "Legacy Enhanced Image created from Classic Images"));
+  equipment.insert(sequenceOf(MultiFrameTag::PurposeOfReferenceCodeSequence, purpose));
+  CDicomDataSet::Element contributing(MultiFrameTag::ContributingEquipmentSequence, "SQ", QByteArray());
+  if(d.contains(MultiFrameTag::ContributingEquipmentSequence))
+    contributing = *d.find(MultiFrameTag::ContributingEquipmentSequence);
+  contributing.items << equipment;
+  d.insert(contributing);
+
+  // the dimensions of the frames: the volume (temporal position) and the slice in it
+  const QByteArray organization = createUID();
+  CDicomDataSet organizationItem;
+  organizationItem.insert(CDicomDataSet::Element(MultiFrameTag::DimensionOrganizationUID, "UI", organization));
+  d.insert(sequenceOf(MultiFrameTag::DimensionOrganizationSequence, organizationItem));
+  d.insert(CDicomDataSet::Element(MultiFrameTag::DimensionOrganizationType, "CS", m_frames > 1 ? "3D_TEMPORAL" : "3D"));
+  CDicomDataSet::Element dimensions(DicomTag::DimensionIndexSequence, "SQ", QByteArray());
+  const quint32 pointers[] = { DicomTag::TemporalPositionIndex, DicomTag::InStackPositionNumber };
+  for(unsigned i=0; i < sizeof(pointers) / sizeof(pointers[0]); i++) {
+    CDicomDataSet dimension;
+    dimension.insert(CDicomDataSet::Element(MultiFrameTag::DimensionOrganizationUID, "UI", organization));
+    dimension.insert(CDicomDataSet::Element(DicomTag::DimensionIndexPointer, "AT", tagValue(pointers[i])));
+    dimension.insert(CDicomDataSet::Element(MultiFrameTag::FunctionalGroupPointer, "AT",
+                                            tagValue(MultiFrameTag::FrameContentSequence)));
+    dimensions.items << dimension;
+  }
+  d.insert(dimensions);
+
+  // The scaling of the values and their window: of all frames if they are the same,
+  // otherwise of every frame. Images without a window get one for all of them, which
+  // shows all of their values.
+  double lowest = 0.0, highest = 0.0;
+  bool anyValues = false;
+  for(int n=0; n < count; n++) {
+    const CDicomDataSet& image = m_images.at(n);
+    if(image.hasNumbers(MultiFrameTag::WindowCenter) && image.hasNumbers(MultiFrameTag::WindowWidth))
+      continue;
+    const double slope = image.number(DicomTag::RescaleSlope, 1.0);
+    const double a = m_smallest.at(n) * slope, b = m_largest.at(n) * slope;
+    lowest = anyValues ? qMin(lowest, qMin(a, b)) : qMin(a, b);
+    highest = anyValues ? qMax(highest, qMax(a, b)) : qMax(a, b);
+    anyValues = true;
+  }
+  QVector<CDicomDataSet> scaling(count), window(count);
+  bool sameScaling = true, sameWindow = true;
+  for(int n=0; n < count; n++) {
+    const CDicomDataSet& image = m_images.at(n);
+    scaling[n].insert(CDicomDataSet::Element(DicomTag::RescaleIntercept, "DS", "0"));
+    if(image.contains(DicomTag::RescaleIntercept))
+      scaling[n].insert(*image.find(DicomTag::RescaleIntercept));
+    if(image.contains(DicomTag::RescaleSlope))
+      scaling[n].insert(*image.find(DicomTag::RescaleSlope));
+    scaling[n].insert(CDicomDataSet::Element(MultiFrameTag::RescaleType, "LO", "US"));
+    if(image.contains(MultiFrameTag::RescaleType))
+      scaling[n].insert(*image.find(MultiFrameTag::RescaleType));
+
+    if(image.hasNumbers(MultiFrameTag::WindowCenter) && image.hasNumbers(MultiFrameTag::WindowWidth)) {
+      window[n].insert(*image.find(MultiFrameTag::WindowCenter));
+      window[n].insert(*image.find(MultiFrameTag::WindowWidth));
+      if(image.contains(MultiFrameTag::VOILUTFunction))
+        window[n].insert(*image.find(MultiFrameTag::VOILUTFunction));
+    } else {
+      const double width = highest - lowest;
+      window[n].setDecimals(MultiFrameTag::WindowCenter, QList<double>() << (highest + lowest) / 2.0);
+      window[n].setDecimals(MultiFrameTag::WindowWidth, QList<double>() << (width > 0.0 ? width : 1.0));
+      // (a window of less than 1 is one of the exact linear function only)
+      if(width > 0.0 && width < 1.0)
+        window[n].insert(CDicomDataSet::Element(MultiFrameTag::VOILUTFunction, "CS", "LINEAR_EXACT"));
+    }
+    foreach(const CDicomDataSet::Element& e, scaling[n].elements())
+      sameScaling = sameScaling && CDicomDataSet::sameElement(e, *scaling[0].find(e.tag)) && scaling[0].size() == scaling[n].size();
+    foreach(const CDicomDataSet::Element& e, window[n].elements())
+      sameWindow = sameWindow && window[0].contains(e.tag) && CDicomDataSet::sameElement(e, *window[0].find(e.tag)) &&
+                   window[0].size() == window[n].size();
+  }
+
+  // the functional groups all frames share
+  CDicomDataSet groups;
+  CDicomDataSet measures;
+  if(first.contains(DicomTag::PixelSpacing))
+    measures.insert(*first.find(DicomTag::PixelSpacing));
+  if(first.contains(DicomTag::SliceThickness))
+    measures.insert(*first.find(DicomTag::SliceThickness));
+  // (the distance of the slices, which is not their thickness in every series)
+  if(m_spacing > 0.0)
+    measures.setDecimals(DicomTag::SpacingBetweenSlices, QList<double>() << m_spacing);
+  groups.insert(sequenceOf(MultiFrameTag::PixelMeasuresSequence, measures));
+  CDicomDataSet orientation;
+  if(first.contains(DicomTag::ImageOrientationPatient))
+    orientation.insert(*first.find(DicomTag::ImageOrientationPatient));
+  groups.insert(sequenceOf(MultiFrameTag::PlaneOrientationSequence, orientation));
+  CDicomDataSet frameType;
+  frameType.insert(CDicomDataSet::Element(MultiFrameTag::FrameType, "CS", imageType));
+  frameType.insert(CDicomDataSet::Element(MultiFrameTag::PixelPresentation, "CS", "MONOCHROME"));
+  frameType.insert(CDicomDataSet::Element(MultiFrameTag::VolumetricProperties, "CS", "VOLUME"));
+  frameType.insert(CDicomDataSet::Element(MultiFrameTag::VolumeBasedCalculationTechnique, "CS", "NONE"));
+  groups.insert(sequenceOf(MultiFrameTag::PETFrameTypeSequence, frameType));
+  if(sameScaling)
+    groups.insert(sequenceOf(MultiFrameTag::PixelValueTransformationSequence, scaling[0]));
+  if(sameWindow)
+    groups.insert(sequenceOf(MultiFrameTag::FrameVOILUTSequence, window[0]));
+  if(shared.isEmpty() == false)
+    groups.insert(sequenceOf(MultiFrameTag::UnassignedSharedConvertedAttributesSequence, shared));
+  d.insert(sequenceOf(DicomTag::SharedFunctionalGroupsSequence, groups));
+
+  // the functional groups of every frame
+  CDicomDataSet::Element frames(DicomTag::PerFrameFunctionalGroupsSequence, "SQ", QByteArray());
+  for(int n=0; n < count; n++) {
+    const CDicomDataSet& image = m_images.at(n);
+    CDicomDataSet frame;
+
+    // its place in the dimensions and its times, as the dates and times enhanced images
+    // give them with: the start of its acquisition, the time the activity has its mean
+    // at (Frame Reference Time after the start of the series), its duration in ms
+    CDicomDataSet content;
+    const quint32 temporal = static_cast<quint32>(n / slices + 1), inStack = static_cast<quint32>(n % slices + 1);
+    content.insert(CDicomDataSet::Element(MultiFrameTag::StackID, "SH", "1"));
+    content.insert(CDicomDataSet::Element(DicomTag::InStackPositionNumber, "UL", unsignedLongs(QList<quint32>() << inStack)));
+    content.insert(CDicomDataSet::Element(DicomTag::TemporalPositionIndex, "UL", unsignedLongs(QList<quint32>() << temporal)));
+    content.insert(CDicomDataSet::Element(DicomTag::DimensionIndexValues, "UL",
+                                          unsignedLongs(QList<quint32>() << temporal << inStack)));
+    qint64 acquisition = 0;
+    if(parseDateTime(image.text(DicomTag::AcquisitionDate), image.text(DicomTag::AcquisitionTime), acquisition))
+      content.insert(CDicomDataSet::Element(DicomTag::FrameAcquisitionDateTime, "DT", dateValue(acquisition) + timeValue(acquisition)));
+    if(image.hasNumbers(DicomTag::FrameReferenceTime)) {
+      const qint64 reference = m_reference + qRound64(image.number(DicomTag::FrameReferenceTime) * 1000.0);
+      content.insert(CDicomDataSet::Element(DicomTag::FrameReferenceDateTime, "DT", dateValue(reference) + timeValue(reference)));
+    }
+    if(image.hasNumbers(DicomTag::ActualFrameDuration))
+      content.insert(CDicomDataSet::Element(DicomTag::FrameAcquisitionDuration, "FD",
+                                            doubleValue(image.number(DicomTag::ActualFrameDuration))));
+    frame.insert(sequenceOf(MultiFrameTag::FrameContentSequence, content));
+
+    CDicomDataSet position;
+    if(image.contains(DicomTag::ImagePositionPatient))
+      position.insert(*image.find(DicomTag::ImagePositionPatient));
+    frame.insert(sequenceOf(MultiFrameTag::PlanePositionSequence, position));
+    if(sameScaling == false)
+      frame.insert(sequenceOf(MultiFrameTag::PixelValueTransformationSequence, scaling[n]));
+    if(sameWindow == false)
+      frame.insert(sequenceOf(MultiFrameTag::FrameVOILUTSequence, window[n]));
+    if(own[n].isEmpty() == false)
+      frame.insert(sequenceOf(MultiFrameTag::UnassignedPerFrameConvertedAttributesSequence, own[n]));
+    frames.items << frame;
+  }
+  d.insert(frames);
+
+  return d;
+}
+
 bool CDicomSeriesWriter::finish(QString& error)
 {
   ENTER();
@@ -1050,7 +1566,17 @@ bool CDicomSeriesWriter::finish(QString& error)
     error = QString("no main header or no volume was written");
   else if(m_written.size() != m_frames)
     error = QString("only %1 of the %2 frames of the series were written").arg(m_written.size()).arg(m_frames);
-  else if(canWriteInto(m_directory, error)) {
+  else if(m_bMultiFrame) {
+    // the file of the multi-frame image: it gets its name when it is complete
+    if(canWriteFile(m_directory, error)) {
+      const qint64 length = static_cast<qint64>(m_images.size()) * m_dimensions[0] * m_dimensions[1] * 2;
+      QString reason;
+      if(m_pixels.flush() == false || m_pixels.seek(0) == false || m_pixels.size() != length)
+        error = QString("%1: %2").arg(m_pixels.fileName(), m_pixels.errorString());
+      else if(CDicomInstance::write(m_directory, multiFrameDataSet(), m_pixels, length, reason) == false)
+        error = QString("%1: %2").arg(m_directory, reason);
+    }
+  } else if(canWriteInto(m_directory, error)) {
     // the directory gets its name; one that exists is moved aside until then
     QString replaced;
     if(QFileInfo::exists(m_directory)) {
@@ -1072,7 +1598,9 @@ bool CDicomSeriesWriter::finish(QString& error)
   const bool result = error.isEmpty();
   QStringList names;
   const QByteArray uid = result ? m_seriesUID : QByteArray();
-  if(result) {
+  if(result && m_bMultiFrame) {
+    names << m_directory;
+  } else if(result) {
     const QDir directory(m_directory);
     for(int index=1; index <= m_frames * m_dimensions[2]; index++)
       names << directory.filePath(imageName(index));
@@ -1090,10 +1618,17 @@ void CDicomSeriesWriter::abort()
 {
   ENTER();
 
+  if(m_pixels.isOpen())
+    m_pixels.close();
   if(m_temporary.isEmpty() == false)
     QDir(m_temporary).removeRecursively();
   m_temporary.clear();
   m_directory.clear();
+  m_bMultiFrame = false;
+  m_images.clear();
+  m_smallest.clear();
+  m_largest.clear();
+  m_spacing = 0.0;
   m_bSeries = false;
   m_frames = 0;
   m_series.clear();

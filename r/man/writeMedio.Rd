@@ -45,7 +45,8 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
     the data file \code{.v}), \code{.h5}, \code{.hdf5} or \code{.hdf} HDF5,
     \code{.mnc} HDF5 as MINC 2 file. A DICOM series is written into the
     directory of this name if \code{format = "dicom"} is given: the name
-    of a directory tells no format.
+    of a directory tells no format. A file with the extension \code{.dcm}
+    is a DICOM multi-frame image, one file with all slices and frames.
   }
   \item{like}{
     path of a source file of any format whose main header is converted

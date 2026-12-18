@@ -296,6 +296,23 @@ stopifnot(identical(back$format, "dicom"),
 for (key in names(attributes))
   stopifnot(identical(back$attributes[[key]], attributes[[key]]))
 uid <- back$attributes$SeriesInstanceUID
+
+# a file with the extension .dcm is a DICOM multi-frame image: all images of the series as
+# the frames of one file, read as the series is
+multi <- file.path(dir, "image.dcm")
+stopifnot(same_file(writeMedio(image, multi), multi),
+          file.exists(multi), !dir.exists(multi),
+          identical(sort(list.files(dir)), c("image.dcm", "series")))
+again <- readMedio(multi, orientation = "RAS")
+stopifnot(identical(again$format, "dicom"),
+          identical(dim(again$data), dim(back$data)),
+          near(as.vector(again$data), as.vector(back$data), 1e-6),
+          near(again$affine, back$affine, 1e-9),
+          near(again$frame_start, start), near(again$frame_duration, duration),
+          identical(again$attributes$DICOM$SOPClassUID, "1.2.840.10008.5.1.4.1.1.128.1"))
+fails(writeMedio(image, multi), "exists already")
+writeMedio(image, multi, overwrite = TRUE)
+unlink(multi)
 integers <- array(seq_len(prod(shape)) - 7L, dim = shape)
 fails(writeMedio(integers, out, format = "dicom"), "exists already")
 stopifnot(identical(readMedio(out)$attributes$SeriesInstanceUID, uid))

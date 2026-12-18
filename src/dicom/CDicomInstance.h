@@ -31,6 +31,8 @@
 
 #include "CDicomDataSet.h"
 
+class QIODevice;
+
 class QFile;
 
 //! DICOM tags of the file meta information (PS3.10)
@@ -140,6 +142,20 @@ class CDicomInstance
     //!        values in the byte order of this machine
     //! @param error why the file could not be written
     static bool write(const QString& fileName, const CDicomDataSet& dataSet, const QByteArray& pixelData, QString& error);
+
+    //! @brief write a DICOM file whose pixel data is read from a device, e.g. the frames
+    //!        of a multi-frame image that do not fit into the memory at once. No file is
+    //!        left behind if that fails; an existing file is replaced when the new one is
+    //!        complete.
+    //! @param dataSet the data set without pixel data
+    //! @param pixels the device to read the value of Pixel Data (7FE0,0010) from, at its
+    //!        position: 16 bit values in little endian byte order
+    //! @param length the number of bytes of the pixel data (even, at most MaxPixelLength)
+    static bool write(const QString& fileName, const CDicomDataSet& dataSet, QIODevice& pixels, qint64 length, QString& error);
+
+    //! the most bytes the pixel data of a file can have without compression: the length
+    //! of an element is a 32 bit number, whose largest value stands for an undefined length
+    static const qint64 MaxPixelLength = Q_INT64_C(0xFFFFFFFE);
 
     //! @brief the UID of the implementation that write() gives in the file meta
     //!        information, and its name ("LIBMEDIO_" and the version)

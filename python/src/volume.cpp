@@ -372,8 +372,8 @@ CMedIOData::Format createFormat(const QString& fileName, const py::object& forma
   const CMedIOData::Format result = CMedIODataFactory::formatOfFileName(fileName);
   if(result == CMedIOData::Unknown)
     raise(PyExc_ValueError, "unknown file format of '" + fileName + "' (.v: ECAT7, .nii/.nii.gz/.hdr: NIfTI, "
-                            ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5, .mnc: MINC 2); give the format explicitly "
-                            "(a DICOM series: format=pmedio.Format.DICOM)");
+                            ".img/.syn: Philips, .hv: Interfile, .h5/.hdf5/.hdf: HDF5, .mnc: MINC 2, .dcm: DICOM multi-frame "
+                            "image); give the format explicitly (a DICOM series: format=pmedio.Format.DICOM)");
   return result;
 }
 
@@ -1339,7 +1339,8 @@ written, without the frames.
 close the file (files created for writing are completed); a file created without a
 source file is removed if no volume was written, a NIfTI file of several frames if not
 all of them were written (ValueError). An HDF5 file gets its name now: if it cannot be
-completed, there is no new file (OSError). A DICOM series gets its directory now, if all
+completed, there is no new file (OSError). A DICOM series gets its directory (a
+multi-frame image, a name with the extension .dcm: its file) now, if all
 of its frames were written (otherwise ValueError, and nothing is written); an existing
 directory is replaced only if it is empty or holds nothing but the images of one DICOM
 series (otherwise OSError).

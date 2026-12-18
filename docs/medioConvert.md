@@ -32,6 +32,11 @@ the series is complete. An existing directory is replaced if it is empty or
 holds nothing but the images of one DICOM series; a series is not written into
 a directory with other files, and not into the directory of its input.
 
+An output with the extension `.dcm` is one file with all slices and frames
+instead, a DICOM multi-frame image (`medioConvert pet.v pet.dcm`, `ecat2dicom
+pet.v pet.dcm`; the extension tells the format), see
+[One file: a multi-frame image](dicom.md#one-file-a-multi-frame-image).
+
 ## One program per conversion
 The same program is installed under a name per conversion,
 `<source>2<target>`, as symbolic link to `medioConvert` (as copy on Windows):

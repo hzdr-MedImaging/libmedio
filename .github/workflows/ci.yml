@@ -236,7 +236,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $APT_PACKAGES minc-tools
           python -m pip install --upgrade pip
-          python -m pip install nanobind pytest numpy nibabel pydicom h5py SimpleITK
+          python -m pip install nanobind pytest numpy nibabel pydicom h5py SimpleITK highdicom
           echo "PETLIB=$RUNNER_TEMP/petlib" >> "$GITHUB_ENV"
 
       - name: Build librtdebug ${{ env.RTDEBUG_VERSION }}

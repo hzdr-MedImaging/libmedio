@@ -132,6 +132,8 @@ CMedIOData::Format CMedIODataFactory::formatOfFileName(const QString& fileName)
     result = CMedIOData::Interfile;
   else if(name.endsWith(".h5") || name.endsWith(".hdf5") || name.endsWith(".hdf") || name.endsWith(".mnc"))
     result = CMedIOData::HDF5;   // (.mnc: written as MINC 2 file, see CHDF5File::setNewFileLayout())
+  else if(name.endsWith(".dcm"))
+    result = CMedIOData::DICOM;  // (a multi-frame image; the directory of a series has no extension of its own)
 
   RETURN(result);
   return result;
@@ -169,7 +171,8 @@ CMedIOData* CMedIODataFactory::createForWriting(const QString& fileName, CMedIOD
     break;
 
     case CMedIOData::DICOM:
-      // (the file name is the directory of the new series)
+      // (the file name is the directory of the new series, or with the extension .dcm the
+      // file of a multi-frame image)
       result = new CDicomFile(fileName);
     break;
 

@@ -225,6 +225,7 @@ bool isHoistedGroup(quint32 tag)
     case 0x00209170:   // Unassigned Shared Converted Attributes Sequence
     case 0x00209171:   // Unassigned Per-Frame Converted Attributes Sequence
     case 0x00289110:   // Pixel Measures Sequence
+    case 0x00289132:   // Frame VOI LUT Sequence
     case 0x00289145:   // Pixel Value Transformation Sequence
       return true;
     default:

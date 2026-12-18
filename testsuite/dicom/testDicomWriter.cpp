@@ -263,6 +263,10 @@ class TestDicomWriter : public QObject
     void elementsWithDefaults();
     void floatGeometry_data();
     void floatGeometry();
+    void multiFrameImage();
+    void multiFrameImageFile();
+    void multiFrameImageOfSeries_data();
+    void multiFrameImageOfSeries();
     void seriesWithoutFrameTimes();
     void rewrittenSeries();
     void multiFrameSource_data();
@@ -287,14 +291,16 @@ void TestDicomWriter::initTestCase()
   QVERIFY(m_tmp.isValid());
 }
 
-// a DICOM series is a format to write; it is not known by the name of its directory
+// a DICOM series is a format to write; it is not known by the name of its directory, but
+// a file with the extension .dcm is a DICOM file: a multi-frame image
 void TestDicomWriter::factory()
 {
   CMedIOData::Format format = CMedIOData::Unknown;
   QVERIFY(CMedIODataFactory::formatFromName("dicom", format));
   QCOMPARE(format, CMedIOData::DICOM);
   QCOMPARE(CMedIODataFactory::formatOfFileName(m_tmp.filePath("series")), CMedIOData::Unknown);
-  QCOMPARE(CMedIODataFactory::formatOfFileName(m_tmp.filePath("series.dcm")), CMedIOData::Unknown);
+  QCOMPARE(CMedIODataFactory::formatOfFileName(m_tmp.filePath("series.dcm")), CMedIOData::DICOM);
+  QCOMPARE(CMedIODataFactory::formatOfFileName(m_tmp.filePath("IMAGE.DCM")), CMedIOData::DICOM);
 
   QScopedPointer<CMedIOData> file(CMedIODataFactory::createForWriting(m_tmp.filePath("factory"), CMedIOData::DICOM));
   QVERIFY(file.isNull() == false);
@@ -1254,6 +1260,462 @@ void TestDicomWriter::floatGeometry()
   }
 }
 
+//-----------------------------------------------------------------------------------------
+// A series written as one multi-frame image: a file with the extension .dcm in place of
+// the directory of a series. It is a Legacy Converted Enhanced PET Image (PS3.3 A.72)
+// whose frames are the images the series of single images has: what all of them share is
+// given once (elements of the image, the functional groups all frames share), what they
+// differ in with every frame.
+// Expected values: the elements as the standard defines the object (the functional groups
+// and their elements, the dimensions), the values of the test volume, and the series of
+// single images written of the same volumes, which a multi-frame image has to be read as.
+
+void TestDicomWriter::multiFrameImage()
+{
+  const quint32 SharedGroups = 0x52009229, PerFrameGroups = 0x52009230;
+  const quint32 PixelMeasures = 0x00289110, PlaneOrientation = 0x00209116, PETFrameType = 0x00189751;
+  const quint32 UnassignedShared = 0x00209170, UnassignedPerFrame = 0x00209171, FrameContent = 0x00209111;
+  const quint32 PlanePosition = 0x00209113, PixelValueTransformation = 0x00289145, FrameVOILUT = 0x00289132;
+
+  QJsonObject section;
+  section["StationName"] = "PET 1";
+  section["(0009,0010)"] = QJsonObject{{"vr", "LO"}, {"Value", "LIBMEDIO TEST"}};
+  section["(0009,1001)"] = QJsonObject{{"vr", "LO"}, {"Value", "private text"}};
+  QJsonObject main;
+  main["PatientName"] = QString::fromUtf8("M\xC3\xBCller^J\xC3\xB6rg");
+  main["PatientID"] = "ID 17";
+  main["StudyInstanceUID"] = "1.2.826.0.1.3680043.8.498.1";
+  main["FrameOfReferenceUID"] = "1.2.826.0.1.3680043.8.498.2";
+  main["AcquisitionDateTime"] = "2026-11-13T16:50:04.5+01:00";
+  main["Radiopharmaceutical"] = "FDG";
+  main["RadionuclideHalfLife"] = 6586.2;
+  main["RadionuclideCodeSequence"] = QJsonObject{{"CodeMeaning", "^18^Fluorine"}};
+  main["Units"] = "BQML";
+  main["CorrectedImage"] = QJsonArray() << "DECY" << "ATTN";
+  main["DICOM"] = section;
+  QList<QJsonObject> frames;
+  for(int f = 0; f < 2; f++)
+  {
+    QJsonObject frame;
+    frame["DeadTimeFactor"] = 1.5 + f;
+    frame["DICOM"] = QJsonObject{{"AcquisitionNumber", 7 + f}, {"(0009,0010)", QJsonObject{{"vr", "LO"}, {"Value", "LIBMEDIO TEST"}}},
+                                 {"(0009,1002)", QJsonObject{{"vr", "LO"}, {"Value", QString("frame %1").arg(f + 1)}}}};
+    frames << frame;
+  }
+
+  QVERIFY(QDir(m_tmp.path()).mkpath("multi-frame"));
+  const QDir parent(m_tmp.filePath("multi-frame"));
+  const QString name = parent.filePath("image.dcm");
+  const QString classic = parent.filePath("series");
+  QString error;
+  QVERIFY2(writeSeriesOf(name, main, frames, &error), qPrintable(error));
+  QVERIFY2(writeSeriesOf(classic, main, frames, &error), qPrintable(error));
+  // one file, and nothing else
+  QCOMPARE(entries(parent.path()), QStringList() << "image.dcm" << "series");
+  QVERIFY(QFileInfo(name).isFile());
+
+  CDicomInstance instance;
+  QVERIFY2(instance.read(name), qPrintable(instance.error()));
+  const CDicomDataSet& d = instance.dataSet();
+  const int count = 2 * Nz;
+
+  // the image
+  QCOMPARE(instance.metaInformation().text(Tag::MediaStorageSOPClassUID), QString("1.2.840.10008.5.1.4.1.1.128.1"));
+  QCOMPARE(instance.metaInformation().text(Tag::TransferSyntaxUID), QString("1.2.840.10008.1.2.1"));
+  QCOMPARE(d.text(DicomTag::SOPClassUID), QString("1.2.840.10008.5.1.4.1.1.128.1"));
+  QVERIFY(isNewUID(d.text(DicomTag::SOPInstanceUID)) && isNewUID(d.text(DicomTag::SeriesInstanceUID)));
+  QCOMPARE(d.text(DicomTag::Modality), QString("PT"));
+  QCOMPARE(int(d.number(DicomTag::NumberOfFrames)), count);
+  QCOMPARE(int(d.number(DicomTag::Rows)), Ny);
+  QCOMPARE(int(d.number(DicomTag::Columns)), Nx);
+  QCOMPARE(int(d.number(DicomTag::BitsAllocated)), 16);
+  QCOMPARE(d.texts(Tag::ImageType), QStringList() << "DERIVED" << "PRIMARY" << "VOLUME" << "NONE");
+  QCOMPARE(d.text(0x00089205), QString("MONOCHROME"));      // Pixel Presentation
+  QCOMPARE(d.text(0x00089206), QString("VOLUME"));          // Volumetric Properties
+  QCOMPARE(d.text(0x00089207), QString("NONE"));            // Volume Based Calculation Technique
+  QCOMPARE(d.text(0x00189004), QString("RESEARCH"));        // Content Qualification
+  QCOMPARE(d.text(0x20500020), QString("IDENTITY"));        // Presentation LUT Shape
+  QCOMPARE(d.text(0x00280301), QString("NO"));              // Burned In Annotation
+  QCOMPARE(d.text(0x00282110), QString("00"));              // Lossy Image Compression
+  QVERIFY(d.find(0x00400555) != NULL && d.find(0x00400555)->items.isEmpty());   // Acquisition Context Sequence
+  // (the elements of the patient, the study and the series are elements of the image)
+  QCOMPARE(d.text(Tag::SpecificCharacterSet), QString("ISO_IR 192"));
+  QCOMPARE(d.text(Tag::PatientName), QString::fromUtf8("M\xC3\xBCller^J\xC3\xB6rg"));
+  QCOMPARE(d.text(Tag::StudyInstanceUID), QString("1.2.826.0.1.3680043.8.498.1"));
+  QCOMPARE(d.text(Tag::FrameOfReferenceUID), QString("1.2.826.0.1.3680043.8.498.2"));
+  QCOMPARE(d.text(DicomTag::SeriesDate), QString("20261113"));
+  QCOMPARE(d.text(DicomTag::SeriesTime), QString("165004.5"));
+  QCOMPARE(d.text(0x00081010), QString("PET 1"));           // Station Name
+  QCOMPARE(d.text(Tag::ContentDate), QString("20261113"));
+  QCOMPARE(d.text(Tag::ContentTime), QString("165004.5"));
+  // the equipment that made it: (109106, DCM, "Enhanced Multi-frame Conversion Equipment")
+  const CDicomDataSet::Element* equipment = d.find(0x0018A001);
+  QVERIFY(equipment != NULL && equipment->items.size() == 1);
+  QCOMPARE(equipment->items[0].text(0x00080070), QString("libmedio"));
+  QVERIFY(equipment->items[0].find(0x0040A170) != NULL && equipment->items[0].find(0x0040A170)->items.size() == 1);
+  QCOMPARE(equipment->items[0].find(0x0040A170)->items[0].text(DicomTag::CodeValue), QString("109106"));
+  // no elements of single images
+  foreach(quint32 tag, QList<quint32>() << DicomTag::ImagePositionPatient << DicomTag::ImageOrientationPatient
+                                        << DicomTag::PixelSpacing << DicomTag::RescaleSlope << DicomTag::ImageIndex
+                                        << Tag::Units << Tag::SeriesType << DicomTag::FrameReferenceTime)
+    QVERIFY2(d.contains(tag) == false, qPrintable(CMedIOHeaderDictionary::tagString(tag)));
+
+  // the dimensions: the volume and the slice in it, both of the Frame Content Sequence
+  const CDicomDataSet::Element* dimensions = d.find(DicomTag::DimensionIndexSequence);
+  QVERIFY(dimensions != NULL && dimensions->items.size() == 2);
+  QCOMPARE(dimensions->items[0].find(DicomTag::DimensionIndexPointer)->value, QByteArray("\x20\x00\x28\x91", 4));
+  QCOMPARE(dimensions->items[1].find(DicomTag::DimensionIndexPointer)->value, QByteArray("\x20\x00\x57\x90", 4));
+  QCOMPARE(dimensions->items[0].find(0x00209167)->value, QByteArray("\x20\x00\x11\x91", 4));
+  QCOMPARE(d.text(0x00209311), QString("3D_TEMPORAL"));
+  QVERIFY(d.find(0x00209221) != NULL && d.find(0x00209221)->items.size() == 1);
+  QCOMPARE(dimensions->items[0].text(0x00209164), d.find(0x00209221)->items[0].text(0x00209164));
+
+  // what all frames share
+  const CDicomDataSet::Element* shared = d.find(SharedGroups);
+  QVERIFY(shared != NULL && shared->items.size() == 1);
+  const CDicomDataSet& groups = shared->items[0];
+  QVERIFY(groups.find(PixelMeasures) != NULL && groups.find(PixelMeasures)->items.size() == 1);
+  const CDicomDataSet& measures = groups.find(PixelMeasures)->items[0];
+  QCOMPARE(measures.number(DicomTag::PixelSpacing, 0.0, 0), 2.5);   // between the rows
+  QCOMPARE(measures.number(DicomTag::PixelSpacing, 0.0, 1), 2.0);
+  QCOMPARE(measures.number(DicomTag::SliceThickness), 3.0);
+  QCOMPARE(measures.number(DicomTag::SpacingBetweenSlices), 3.0);
+  QVERIFY(groups.find(PlaneOrientation) != NULL && groups.find(PlaneOrientation)->items.size() == 1);
+  QCOMPARE(groups.find(PlaneOrientation)->items[0].texts(DicomTag::ImageOrientationPatient),
+           QStringList() << "1" << "0" << "0" << "0" << "1" << "0");
+  QVERIFY(groups.find(PETFrameType) != NULL && groups.find(PETFrameType)->items.size() == 1);
+  QCOMPARE(groups.find(PETFrameType)->items[0].texts(0x00089007), QStringList() << "DERIVED" << "PRIMARY" << "VOLUME" << "NONE");
+  QCOMPARE(groups.find(PETFrameType)->items[0].text(0x00089206), QString("VOLUME"));
+  // (every slice has its scale factor)
+  QVERIFY(groups.contains(PixelValueTransformation) == false);
+  // the window of all frames: all of their values
+  QVERIFY(groups.find(FrameVOILUT) != NULL && groups.find(FrameVOILUT)->items.size() == 1);
+  const double windowCenter = groups.find(FrameVOILUT)->items[0].number(0x00281050);
+  const double windowWidth = groups.find(FrameVOILUT)->items[0].number(0x00281051);
+  double smallest = 1e30, largest = -1e30;
+  // the elements of the PET images that are the same in all of them
+  QVERIFY(groups.find(UnassignedShared) != NULL && groups.find(UnassignedShared)->items.size() == 1);
+  const CDicomDataSet& unassigned = groups.find(UnassignedShared)->items[0];
+  QCOMPARE(unassigned.text(Tag::Units), QString("BQML"));
+  QCOMPARE(unassigned.texts(Tag::SeriesType), QStringList() << "DYNAMIC" << "IMAGE");
+  QCOMPARE(unassigned.text(Tag::DecayCorrection), QString("START"));
+  QCOMPARE(unassigned.texts(Tag::CorrectedImage), QStringList() << "DECY" << "ATTN");
+  QCOMPARE(int(unassigned.number(DicomTag::NumberOfSlices)), Nz);
+  QCOMPARE(int(unassigned.number(Tag::NumberOfTimeSlices)), 2);
+  QCOMPARE(unassigned.text(0x00090010), QString("LIBMEDIO TEST"));
+  QCOMPARE(unassigned.text(0x00091001), QString("private text"));
+  const CDicomDataSet::Element* tracer = unassigned.find(DicomTag::RadiopharmaceuticalInformationSequence);
+  QVERIFY(tracer != NULL && tracer->items.size() == 1);
+  QCOMPARE(tracer->items[0].find(Tag::RadionuclideCodeSequence)->items[0].text(DicomTag::CodeValue), QString("77004003"));
+  QVERIFY(unassigned.contains(DicomTag::AcquisitionNumber) == false && unassigned.contains(DicomTag::ImageIndex) == false);
+
+  // every frame
+  const CDicomDataSet::Element* perFrame = d.find(PerFrameGroups);
+  QVERIFY(perFrame != NULL && perFrame->items.size() == count);
+  QByteArray pixels;
+  for(int n = 0; n < count; n++)
+  {
+    const int f = n / Nz, k = n % Nz;
+    const CDicomDataSet& frame = perFrame->items[n];
+    QVERIFY(frame.find(FrameContent) != NULL && frame.find(FrameContent)->items.size() == 1);
+    const CDicomDataSet& content = frame.find(FrameContent)->items[0];
+    QList<double> index;
+    QVERIFY(content.numbers(DicomTag::DimensionIndexValues, index));
+    QCOMPARE(index, QList<double>() << f + 1 << k + 1);
+    QCOMPARE(content.number(DicomTag::TemporalPositionIndex), double(f + 1));
+    QCOMPARE(content.number(DicomTag::InStackPositionNumber), double(k + 1));
+    QCOMPARE(content.text(0x00209056), QString("1"));       // Stack ID
+    // the start of the acquisition of the frame (300 s per frame), its duration in ms
+    QCOMPARE(content.text(DicomTag::FrameAcquisitionDateTime), QString(f == 0 ? "20261113165004.5" : "20261113165504.5"));
+    QCOMPARE(content.number(DicomTag::FrameAcquisitionDuration), 300000.0);
+    QVERIFY(content.text(DicomTag::FrameReferenceDateTime).startsWith(f == 0 ? "2026111316523" : "2026111316573"));
+
+    QVERIFY(frame.find(PlanePosition) != NULL && frame.find(PlanePosition)->items.size() == 1);
+    QList<double> position;
+    QVERIFY(frame.find(PlanePosition)->items[0].numbers(DicomTag::ImagePositionPatient, position));
+    QCOMPARE(position, QList<double>() << -3.0 << -2.0 << 30.0 - 3.0 * k);
+
+    QVERIFY(frame.find(PixelValueTransformation) != NULL && frame.find(PixelValueTransformation)->items.size() == 1);
+    const CDicomDataSet& scaling = frame.find(PixelValueTransformation)->items[0];
+    const double slope = scaling.number(DicomTag::RescaleSlope);
+    QCOMPARE(scaling.number(DicomTag::RescaleIntercept, -1.0), 0.0);
+    QCOMPARE(scaling.text(0x00281054), QString("US"));
+    QVERIFY(slope > 0.0);
+
+    // the pixels of the frame: the values of the test volume, rounded to 16 bits
+    QVERIFY2(instance.readPixelData(pixels, 2, qint64(n) * Nx * Ny * 2, Nx * Ny * 2), qPrintable(instance.error()));
+    QCOMPARE(pixels.size(), Nx * Ny * 2);
+    const qint16* stored = reinterpret_cast<const qint16*>(pixels.constData());
+    for(int j = 0; j < Ny; j++)
+    {
+      for(int i = 0; i < Nx; i++)
+      {
+        const double value = stored[i + Nx * j] * slope;
+        QVERIFY(std::fabs(value - testValue(i, j, k, f)) <= 0.6 * slope);
+        smallest = qMin(smallest, value);
+        largest = qMax(largest, value);
+      }
+    }
+    QVERIFY(frame.contains(FrameVOILUT) == false);
+
+    // the elements of the PET image of the frame that not all images have with the same value
+    QVERIFY(frame.find(UnassignedPerFrame) != NULL && frame.find(UnassignedPerFrame)->items.size() == 1);
+    const CDicomDataSet& own = frame.find(UnassignedPerFrame)->items[0];
+    QCOMPARE(int(own.number(DicomTag::ImageIndex)), n + 1);
+    QCOMPARE(int(own.number(DicomTag::InstanceNumber)), n + 1);
+    QCOMPARE(int(own.number(DicomTag::AcquisitionNumber)), 7 + f);
+    QCOMPARE(own.number(Tag::DeadTimeFactor), 1.5 + f);
+    QCOMPARE(own.text(DicomTag::AcquisitionTime), QString(f == 0 ? "165004.5" : "165504.5"));
+    QVERIFY(own.hasNumbers(DicomTag::FrameReferenceTime) && own.hasNumbers(Tag::DecayFactor));
+    // (a private element with its creator, which the items of the other frames have as well)
+    QCOMPARE(own.text(0x00090010), QString("LIBMEDIO TEST"));
+    QCOMPARE(own.text(0x00091002), QString("frame %1").arg(f + 1));
+    QVERIFY(own.contains(Tag::Units) == false && own.contains(DicomTag::ImagePositionPatient) == false);
+  }
+
+  QVERIFY(std::fabs(windowCenter - (smallest + largest) / 2.0) < 1e-6 * largest);
+  QVERIFY(std::fabs(windowWidth - (largest - smallest)) < 1e-6 * largest);
+
+  // read as a series: the volumes, times and attributes of the series of single images
+  CDicomFile multi(name), single(classic);
+  QVERIFY2(multi.open(QIODevice::ReadOnly), qPrintable(multi.openError()));
+  QVERIFY2(single.open(QIODevice::ReadOnly), qPrintable(single.openError()));
+  QCOMPARE(multi.numFrames(), 2);
+  QCOMPARE(multi.seriesFileNames(), QStringList() << name);
+  for(short frame = 1; frame <= 2; frame++)
+  {
+    CMedIOVolume v, w;
+    QVERIFY(single.readVolume(v, frame) && multi.readVolume(w, frame));
+    QVERIFY(w.hasSameGeometry(v));
+    QCOMPARE(w.data(), v.data());
+    for(int k = 0; k < Nz; k++)
+      QCOMPARE(w.scaleFactor(k), v.scaleFactor(k));
+    QCOMPARE(w.frameStart(), v.frameStart());
+    QCOMPARE(w.frameDuration(), v.frameDuration());
+    QJsonObject a = v.attributes(), b = w.attributes();
+    QVERIFY(a.isEmpty() == false);
+    // (the times of a frame as enhanced images give them are elements of the frame)
+    QJsonObject sectionA = a.take("DICOM").toObject(), sectionB = b.take("DICOM").toObject();
+    QCOMPARE(b, a);
+    foreach(const QString& key, sectionA.keys())
+      QVERIFY2(sectionB.value(key) == sectionA.value(key), qPrintable(key));
+  }
+  QJsonObject a, b;
+  QVERIFY(single.readAttributes(a) && multi.readAttributes(b));
+  foreach(const QString& key, a.keys())
+  {
+    if(key != "SeriesInstanceUID" && key != "DICOM" && key != "Frames")
+      QVERIFY2(b.value(key) == a.value(key), qPrintable(key));
+  }
+  const QJsonObject mainA = a.value("DICOM").toObject(), mainB = b.value("DICOM").toObject();
+  foreach(const QString& key, mainA.keys())
+  {
+    if(key != "SOPClassUID" && key != "ImageType")
+      QVERIFY2(mainB.value(key) == mainA.value(key), qPrintable(key));
+  }
+  QCOMPARE(mainB.value("SOPClassUID").toString(), QString("1.2.840.10008.5.1.4.1.1.128.1"));
+}
+
+//-----------------------------------------------------------------------------------------
+// The file of a multi-frame image: it gets its name when the image is complete, nothing
+// is left behind otherwise, and an existing file is only replaced if it is a multi-frame
+// image itself.
+
+void TestDicomWriter::multiFrameImageFile()
+{
+  QVERIFY(QDir(m_tmp.path()).mkpath("multi-frame-file"));
+  const QDir parent(m_tmp.filePath("multi-frame-file"));
+  const QString name = parent.filePath("image.dcm");
+  CDicomMainHeader mainHeader;
+  mainHeader.setNumFrames(2);
+
+  // incomplete: no file
+  for(int written = 0; written < 2; written++)
+  {
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader));
+    if(written == 1)
+      QVERIFY(file.writeVolume(testVolume(1, 10.0, 10.0), 2));
+    QVERIFY(QFileInfo::exists(name) == false);
+    file.close();
+    QVERIFY2(file.openError().contains(written == 1 ? "only 1 of the 2 frames" : "no volume was written"), qPrintable(file.openError()));
+    QVERIFY(entries(parent.path()).isEmpty());
+  }
+
+  // complete, the frames written in the other order; its file is the file of the object
+  {
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader));
+    QVERIFY(file.writeVolume(testVolume(1, 10.0, 10.0), 2) && file.writeVolume(testVolume(0, 0.0, 10.0), 1));
+    QVERIFY(QFileInfo::exists(name) == false);
+    QVERIFY2(file.finish(), qPrintable(file.openError()));
+    QCOMPARE(file.seriesFileNames(), QStringList() << name);
+  }
+  QCOMPARE(entries(parent.path()), QStringList() << "image.dcm");
+  CDicomFile first(name);
+  QVERIFY(first.open(QIODevice::ReadOnly));
+  const QString uid = first.seriesInstanceUID();
+  // (the slices of a series are along the normal of the images: the last plane written first)
+  CMedIOVolume v;
+  QVERIFY(first.readVolume(v, 2));
+  QVERIFY2(std::fabs(v.value(0) - testValue(0, 0, Nz - 1, 1)) < 0.1, qPrintable(QString::number(v.value(0))));
+  first.close();
+
+  // replaced by a new image, and not touched by one that fails
+  {
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader) && file.writeVolume(testVolume(0, 0.0, 10.0), 1));
+    QVERIFY(file.finish() == false);
+  }
+  CDicomFile kept(name);
+  QVERIFY(kept.open(QIODevice::ReadOnly));
+  QCOMPARE(kept.seriesInstanceUID(), uid);
+  kept.close();
+  QString error;
+  QVERIFY2(writeTestSeries(name, &error), qPrintable(error));
+  CDicomFile replaced(name);
+  QVERIFY(replaced.open(QIODevice::ReadOnly));
+  QVERIFY(replaced.seriesInstanceUID() != uid);
+  replaced.close();
+  QCOMPARE(entries(parent.path()), QStringList() << "image.dcm");
+
+  // not replaced: a file that is no multi-frame image; a directory of this name is the
+  // directory of a series
+  const QString text = parent.filePath("text.dcm");
+  {
+    QFile file(text);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.write("no DICOM file") > 0);
+  }
+  QVERIFY(writeTestSeries(text, &error) == false);
+  QVERIFY2(error.contains("is no multi-frame DICOM image: it is not replaced"), qPrintable(error));
+  QCOMPARE(QFileInfo(text).size(), qint64(13));
+  QVERIFY(writeTestSeries(parent.filePath("missing/image.dcm"), &error) == false);
+  QVERIFY2(error.contains("does not exist"), qPrintable(error));
+  QVERIFY(QDir(parent.path()).mkdir("directory.dcm"));
+  QVERIFY2(writeTestSeries(parent.filePath("directory.dcm"), &error), qPrintable(error));
+  QCOMPARE(entries(parent.filePath("directory.dcm")).size(), 2 * Nz);
+}
+
+//-----------------------------------------------------------------------------------------
+// Series of the fixtures written as multi-frame images, with the format independent
+// interface: a series whose slices have values of their own (pet-bed-motion: they are the
+// values of the frames), a gated series, and series that are multi-frame images
+// themselves. Read again, they have the volumes, the times and the attributes of the
+// source, and the series of single images written of the multi-frame image has the
+// images of the source.
+
+void TestDicomWriter::multiFrameImageOfSeries_data()
+{
+  QTest::addColumn<QString>("series");
+  QTest::newRow("pet-oblique") << "pet-oblique";
+  QTest::newRow("pet-bed-motion") << "pet-bed-motion";
+  QTest::newRow("pet-gated") << "pet-gated";
+  QTest::newRow("enhanced-pet") << "enhanced-pet";
+  QTest::newRow("legacy-pet") << "legacy-pet";
+  QTest::newRow("rle") << "rle";
+}
+
+// copies a series with the format independent interface
+static bool copySeries(const QString& source, const QString& target)
+{
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(source));
+  QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(target, CMedIOData::DICOM));
+  CMedIOHeader* header = NULL;
+  if(in.isNull() || out.isNull() || in->open(QIODevice::ReadOnly) == false || in->readMainHeader(header, CMedIOData::DICOM) == false)
+    return false;
+  QScopedPointer<CMedIOHeader> mainHeader(header);
+  if(out->open(QIODevice::WriteOnly) == false || out->writeMainHeader(*mainHeader) == false)
+    return false;
+  foreach(short frame, in->frameNumbers())
+  {
+    CMedIOVolume v;
+    if(in->readVolume(v, frame) == false || out->writeVolume(v, frame) == false)
+      return false;
+  }
+  out->close();
+  return out->errorStatus() == CMedIOData::MERR_Ok;
+}
+
+void TestDicomWriter::multiFrameImageOfSeries()
+{
+  QFETCH(QString, series);
+
+  // the series as series of single images, as multi-frame image, and the multi-frame
+  // image as series of single images again
+  const QString source = fixture("series/" + series);
+  const QString classic = m_tmp.filePath("of-" + series + "-classic");
+  const QString name = m_tmp.filePath("of-" + series + ".dcm");
+  const QString again = m_tmp.filePath("of-" + series + "-again");
+  QVERIFY(copySeries(source, classic));
+  QVERIFY(copySeries(source, name));
+  QVERIFY(QFileInfo(name).isFile());
+  QVERIFY(copySeries(name, again));
+  QVERIFY(QFileInfo(again).isDir());
+
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(source));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  QScopedPointer<CMedIOData> single(CMedIODataFactory::create(classic));
+  QVERIFY(single.isNull() == false && single->open(QIODevice::ReadOnly));
+  foreach(const QString& written, QStringList() << name << again)
+  {
+    QCOMPARE(CMedIODataFactory::identify(written), CMedIOData::DICOM);
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::create(written));
+    QVERIFY2(out.isNull() == false && out->open(QIODevice::ReadOnly), qPrintable(written));
+    QCOMPARE(out->frameNumbers(), in->frameNumbers());
+    QCOMPARE(out->fileNames().size(), written == name ? 1 : single->fileNames().size());
+    foreach(short frame, in->frameNumbers())
+    {
+      // the volumes of the source
+      CMedIOVolume v, w, c;
+      QVERIFY(in->readVolume(v, frame) && out->readVolume(w, frame) && single->readVolume(c, frame));
+      QVERIFY2(w.hasSameGeometry(v), qPrintable(written));
+      QCOMPARE(w.dataType(), v.dataType());
+      for(qint64 i = 0; i < v.voxelCount(); i++)
+      {
+        QCOMPARE(w.storedValue(i), v.storedValue(i));
+        QCOMPARE(w.value(i), v.value(i));
+      }
+      QCOMPARE(w.frameStart(), v.frameStart());
+      QCOMPARE(w.frameDuration(), v.frameDuration());
+
+      // the frame attributes and the values of the slices: those of the series of single
+      // images (which has e.g. the Decay Factor of decay corrected images and no values
+      // an image has only as element of an enhanced image)
+      QJsonObject a = c.attributes(), b = w.attributes();
+      const QJsonArray slicesA = a.take("Slices").toArray(), slicesB = b.take("Slices").toArray();
+      const QJsonObject sectionA = a.take("DICOM").toObject(), sectionB = b.take("DICOM").toObject();
+      QVERIFY2(b == a, qPrintable(written));
+      foreach(const QString& key, sectionA.keys())
+        QVERIFY2(sectionB.value(key) == sectionA.value(key), qPrintable(written + ": " + key));
+      QCOMPARE(slicesB.size(), slicesA.size());
+      for(int k = 0; k < slicesA.size(); k++)
+      {
+        QJsonObject sliceA = slicesA.at(k).toObject(), sliceB = slicesB.at(k).toObject();
+        sliceA.remove("ImagePositionPatient");
+        sliceB.remove("ImagePositionPatient");
+        const QJsonObject elementsA = sliceA.take("DICOM").toObject(), elementsB = sliceB.take("DICOM").toObject();
+        QVERIFY2(sliceB == sliceA, qPrintable(QString("%1: slice %2").arg(written).arg(k + 1)));
+        foreach(const QString& key, elementsA.keys())
+          QVERIFY2(elementsB.value(key) == elementsA.value(key), qPrintable(QString("%1: slice %2, %3").arg(written).arg(k + 1).arg(key)));
+      }
+    }
+    QJsonObject a, b;
+    QVERIFY(single->readAttributes(a) && out->readAttributes(b));
+    foreach(const QString& key, a.keys())
+    {
+      if(key != "SeriesInstanceUID" && key != "DICOM" && key != "Frames")
+        QVERIFY2(b.value(key) == a.value(key), qPrintable(written + ": " + key));
+    }
+    // (the kind of the frames is made anew for a multi-frame image)
+    const QJsonObject mainA = a.value("DICOM").toObject(), mainB = b.value("DICOM").toObject();
+    foreach(const QString& key, mainA.keys())
+    {
+      if(key != "SOPClassUID" && key != "ImageType" && key != "PETFrameTypeSequence")
+        QVERIFY2(mainB.value(key) == mainA.value(key), qPrintable(written + ": " + key));
+    }
+  }
+}
+
 void TestDicomWriter::seriesWithoutFrameTimes()
 {
   const QString name = m_tmp.filePath("static");
@@ -2042,10 +2504,21 @@ void TestDicomWriter::directory()
   QVERIFY2(missing.openError().contains("does not exist"), qPrintable(missing.openError()));
   QVERIFY(missing.errorStatus() != CMedIOData::MERR_Ok);
   const QString image = QDir(name).filePath("IM000001.dcm");
+  // (a name with the extension .dcm is the file of a multi-frame image: an image of a
+  // series of single images is not replaced by one; other files are no directories)
   CDicomFile onFile(image);
   QVERIFY(onFile.open(QIODevice::WriteOnly) == false);
-  QVERIFY2(onFile.openError().contains("is a file"), qPrintable(onFile.openError()));
+  QVERIFY2(onFile.openError().contains("is no multi-frame DICOM image: it is not replaced"), qPrintable(onFile.openError()));
   QVERIFY(QFileInfo(image).isFile());
+  const QString other = parent.filePath("other.bin");
+  {
+    QFile file(other);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.write("no DICOM file") > 0);
+  }
+  CDicomFile onOtherFile(other);
+  QVERIFY(onOtherFile.open(QIODevice::WriteOnly) == false);
+  QVERIFY2(onOtherFile.openError().contains("is a file"), qPrintable(onOtherFile.openError()));
+  QVERIFY(QFile::remove(other));
   QCOMPARE(entries(parent.path()), QStringList() << "series");
 }
 
