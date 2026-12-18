@@ -157,15 +157,35 @@ The files and keys:
     position (mm)` if `end horizontal bed position (mm)` is lower, otherwise
     `start horizontal bed position (mm) + (planes - 1) * dz`. These formulas
     are used only where `%image info` is not given.
-- With continuous bed motion every slice has its own start time, duration and
-  decay factor. The DICOM series of that sample gives plane k those of
-  `%image info[k + 1]`, i.e. not of the entry with its z position: either the
-  DICOM export or the order of these elements differs from the z positions.
+- With continuous bed motion every slice has its own start time, duration,
+  decay factor and scatter fraction. **An entry of `%image info` describes the
+  plane at its z position with all of its elements**, also with these: found
+  with a reconstruction of 583 planes scanned "out" (head first supine, the
+  bed moving out of the gantry, so that the field of view passes from the feet
+  to the head):
+  - the minimum and maximum of every plane of the data file are those of the
+    entry with its z position (`%image info[planes - k]` for plane k), not of
+    `%image info[k + 1]`;
+  - that entry has the times and factors that fit the scan: the plane at the
+    feet (the lowest z, `%image info[1]`) starts with the scan and has the
+    smallest decay factor, the plane at the head (the highest z, `%image
+    info[planes]`) starts last and has the largest one.
+
   libmedio uses one start time and duration per frame (`!image relative start
-  time (sec)`, `!image duration (sec)`), so this does not affect the images.
-  The values of the planes are given as the values of the slices of the frame
-  the way the DICOM series has them: plane k with those of `%image info[k + 1]`
-  (see `Slices` in the table of the attributes below).
+  time (sec)`, `!image duration (sec)`) and gives the values of the planes as
+  the values of the slices of the frame (see `Slices` in the table of the
+  attributes below): plane k with those of the entry at its z position.
+
+  **The DICOM series IF2Dicom makes of a scan "out" have these values at the
+  wrong slices**: image k + 1 (plane k) gets the times and factors of `%image
+  info[k + 1]`, whatever the scan direction, so that the slice at the head has
+  the Acquisition Time and Decay Factor of the slice at the feet and the other
+  way round (Acquisition Time, Actual Frame Duration, Frame Reference Time,
+  Decay Factor and Scatter Fraction Factor of every slice; the positions and
+  the pixel values of the images are right). For scans "in" (the step and shoot
+  samples) both orders are the same. A DICOM series libmedio writes of the
+  Interfile image has the values at the slices they belong to, and therefore
+  differs from the series of IF2Dicom in these elements for scans "out".
 
 ## Phases
 
@@ -359,7 +379,7 @@ private.
   | `ActualFrameDuration` (frames) | the duration of the frame |
   | `DecayFactor` (frames) | Siemens: element 10 of `%image info[n]`, if the header says that the values are decay corrected (`%decay correction` other than `none`, or `decay correction` in `applied corrections`) and all planes have the same readable factor; otherwise not set |
   | `ScatterFractionFactor` (frames) | Siemens: element 11 of `%image info[n]`, if all planes have the same readable value above 0; as Siemens gives it, in percent (`41.9496`), also in the DICOM series |
-  | `Slices` (frames) | Siemens, continuous bed motion: if the planes differ in the elements 10 to 13 of their `%image info[n]`, an object per plane of the data file with its position (`ImagePositionPatient`) and what they differ in: `ActualFrameDuration` (element 13) and `FrameReferenceTime` (the middle of the acquisition of the plane: the start of the frame, element 12 and half of element 13), `DecayFactor` (element 10, of decay corrected values) and `ScatterFractionFactor` (element 11). Plane k has the values of `%image info[k + 1]`, as the images of the DICOM series of the reconstruction have them (IF2Dicom). The frame itself has none of these values then. See [DICOM](dicom.md#the-values-of-the-slices): a DICOM series written of the image has them in its images |
+  | `Slices` (frames) | Siemens, continuous bed motion: if the planes differ in the elements 10 to 13 of their `%image info[n]`, an object per plane of the data file with its position (`ImagePositionPatient`) and what they differ in: `ActualFrameDuration` (element 13) and `FrameReferenceTime` (the middle of the acquisition of the plane: the start of the frame, element 12 and half of element 13), `DecayFactor` (element 10, of decay corrected values) and `ScatterFractionFactor` (element 11). A plane has the values of the entry at its z position (element 2, within a twentieth of the distance of the planes), which is the entry that describes it (see above; not `%image info[k + 1]` for plane k, as in the DICOM series IF2Dicom makes of scans "out"). If not every plane has the one entry at its position, the slices are not given and a warning is logged. The frame itself has none of these values then. See [DICOM](dicom.md#the-values-of-the-slices): a DICOM series written of the image has them in its images |
 
   The corrections of `applied corrections` and their terms of DICOM Corrected
   Image (0028,0051): `normalization` is `NORM`, `deadtime` `DTIM`, an entry that
@@ -518,12 +538,7 @@ difference < 1e-7, STIR stores float32) and frame timing.
 ## Open questions
 
 - Siemens: how several bed positions are stored (data sets `<frame>_<bed>`?);
-  the position of the voxels for other patient orientations than HFS; the
-  order of the time elements of `%image info` with continuous bed motion (see
-  above): the values of the slices follow the DICOM series of the
-  reconstructions, which give plane k the elements of `%image info[k + 1]`
-  whatever the z position of that entry; whether this or the z position tells
-  the plane the elements belong to is not verified.
+  the position of the voxels for other patient orientations than HFS.
 - The meaning of `origin (mm)` (PMOD), to be verified with files whose
   positions are known.
 

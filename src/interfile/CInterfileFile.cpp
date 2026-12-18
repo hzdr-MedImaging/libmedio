@@ -778,9 +778,13 @@ bool CInterfileFile::readSubHeader(CInterfileFrameHeader*& subHeader, short fram
   QJsonObject attributes = InterfileMapping::frameAttributes(set.keys, begin, end, f.duration, f.scanDataType, f.tofBin, index);
   // (Siemens: the planes of an acquisition with continuous bed motion have times and
   // factors of their own)
-  const QJsonArray slices = InterfileMapping::sliceAttributes(set.keys, begin, end, f.startTime, m, f.dims[2]);
+  bool unassigned = false;
+  const QJsonArray slices = InterfileMapping::sliceAttributes(set.keys, begin, end, f.startTime, m, f.dims[2], &unassigned);
   if(slices.isEmpty() == false)
     attributes["Slices"] = slices;
+  else if(unassigned)
+    W("frame %d: the entries of \"%%image info\" are not at the positions of the planes: the times and factors of the "
+      "slices are not given", frame);
   MedIOHeaderMapping::transfer(attributes, *subHeader);
 
   m_iErrStatus = MERR_Ok;

@@ -96,6 +96,9 @@ CMedIOData* openFile(const QString& fileName)
 // A factor with commas gives the decay correction factor, the scatter fraction, the start
 // and the duration (s) of its plane ("1.02,26.9,0.0,900"). zStep: the distance of the z
 // positions of the image info from entry to entry (negative: scan direction "in").
+// An entry describes the plane at its z position, as in the headers of e7_tools: it has
+// the minimum, mean and maximum of that plane of the data file, whose planes are from the
+// highest to the lowest z (plane p has the values 6 p + 1 ... 6 p + 6).
 // Returns the name of the main header, empty if a file cannot be written.
 QString writeSiemensImage(const QString& directory, const QString& name, const QByteArray& radiopharmaceutical,
                           const QByteArray& decayCorrection, const QStringList& factors,
@@ -131,9 +134,13 @@ QString writeSiemensImage(const QString& directory, const QString& name, const Q
       text += QString("%image info[%1]:={%2,%3,-362.166,-546.248,0.0}\r\n")
                   .arg(n).arg(n - 1).arg(-844.986 + (n - 1) * zStep, 0, 'g', 10).toLatin1();
     else
-      text += QString("%image info[%1]:={%2,%3,-362.166,-546.248,0.0,9.44855,1853.48,1,0.0,%4,1.07825e+009,no slice}\r\n")
+    {
+      const int plane = (zStep < 0.0) ? n - 1 : factors.size() - n;
+      text += QString("%image info[%1]:={%2,%3,-362.166,-546.248,%5,%6,%7,1,0.0,%4,1.07825e+009,no slice}\r\n")
                   .arg(n).arg(n - 1).arg(-844.986 + (n - 1) * zStep, 0, 'g', 10)
-                  .arg(factors.at(n - 1).contains(',') ? factors.at(n - 1) : factors.at(n - 1) + ", 26.9159,0.0,900").toLatin1();
+                  .arg(factors.at(n - 1).contains(',') ? factors.at(n - 1) : factors.at(n - 1) + ", 26.9159,0.0,900")
+                  .arg(6 * plane + 1).arg(6 * plane + 3.5).arg(6 * plane + 6).toLatin1();
+    }
   }
 
   QByteArray values(2 * 3 * 4 * 4, '\0');
@@ -1109,25 +1116,35 @@ void TestInterfileFile::siemensSeriesType()
 // Siemens (e7_tools), continuous bed motion: every plane has its own decay correction
 // factor, scatter fraction, start and duration in its "%image info[n]" (values 10 to
 // 13). They are the values of the slices of the frame ("Slices" of its attributes).
-// Plane k of the data file (the planes are from the highest to the lowest z) gets the
-// values of "%image info[k + 1]", whichever z that entry has: this is how the DICOM
-// series of such a reconstruction (IF2Dicom) give them to their images (image index
-// k + 1), see docs/interfile.md. The Frame Reference Time of a slice is the middle of
+// An entry describes the plane at its z position (its 2nd value): its minimum and maximum
+// (5th and 7th value) are those of that plane of the data file. The entries are in the
+// order of the scan and the planes of the data file from the highest to the lowest z, so
+// that plane k is "%image info[k + 1]" for the scan direction "in" and "%image
+// info[planes - k]" for "out" (found with a scan of 583 planes, see docs/interfile.md;
+// the DICOM series IF2Dicom makes of a scan "out" give plane k the times and factors of
+// "%image info[k + 1]", which are those of another plane).
+// The test tells the entry of a plane by its minimum and maximum in the data file, not by
+// the z positions libmedio reads. The Frame Reference Time of a slice is the middle of
 // its acquisition, and a DICOM series written of the image has the slices with their
-// times and factors.
+// times and factors at their positions.
 
 void TestInterfileFile::siemensBedMotion_data()
 {
-  QTest::addColumn<double>("zStep");   // of the z of the image info from entry to entry
-  QTest::newRow("scan direction in") << -2.027;
-  QTest::newRow("scan direction out") << 2.027;
+  QTest::addColumn<double>("zStep");      // of the z of the image info from entry to entry
+  QTest::addColumn<bool>("assignable");   // every plane has the one entry at its position
+  QTest::newRow("scan direction in") << -2.027 << true;
+  QTest::newRow("scan direction out") << 2.027 << true;
+  // two entries at the same position, none at another one: the slices are not given
+  QTest::newRow("entries not at the planes") << 2.027 << false;
 }
 
 void TestInterfileFile::siemensBedMotion()
 {
   QFETCH(double, zStep);
+  QFETCH(bool, assignable);
 
   // decay correction factor, scatter fraction, start (s) and duration (s) of the entries
+  // 1 to 4: in the order of the scan, which lasts 435 s
   const double decay[4] = { 1.00311, 1.00523, 1.01911, 1.04359 };
   const double scatter[4] = { 25.6481, 25.6481, 27.1054, 24.9 };
   const double start[4] = { 0.0, 0.0, 120.5, 375.915 };
@@ -1142,6 +1159,37 @@ void TestInterfileFile::siemensBedMotion()
                                            QByteArray(ReferenceTimeKeys) + "horizontal bed translation:=continuous\r\n",
                                            info, "Bq/ml", zStep);
   QVERIFY(source.isEmpty() == false);
+
+  // the entries of the header: minimum and maximum of their plane
+  const QString headerName = QString(source).replace(".mhdr", "_000_000.v.hdr");
+  QFile header(headerName);
+  QVERIFY(header.open(QIODevice::ReadOnly));
+  QByteArray text = header.readAll();
+  header.close();
+  double entryMinimum[4], entryMaximum[4];
+  int entries = 0;
+  foreach(const QByteArray& line, text.split('\n'))
+  {
+    if(line.startsWith("%image info[") == false)
+      continue;
+    const QList<QByteArray> values = line.mid(line.indexOf('{') + 1).split(',');
+    QVERIFY(values.size() == 15 && entries < 4);
+    entryMinimum[entries] = values.at(4).toDouble();
+    entryMaximum[entries] = values.at(6).toDouble();
+    QCOMPARE(values.at(9).toDouble(), decay[entries]);
+    entries++;
+  }
+  QCOMPARE(entries, 4);
+  if(assignable == false)
+  {
+    // the 2nd entry gets the z of the 3rd one
+    const QByteArray second = "%image info[2]:={1," + QByteArray::number(-844.986 + zStep, 'g', 10) + ",";
+    const QByteArray moved = "%image info[2]:={1," + QByteArray::number(-844.986 + 2 * zStep, 'g', 10) + ",";
+    QVERIFY(text.contains(second));
+    text.replace(second, moved);
+    QVERIFY(header.open(QIODevice::WriteOnly) && header.write(text) == text.size());
+    header.close();
+  }
 
   QScopedPointer<CMedIOData> file(openFile(source));
   QVERIFY(file.isNull() == false);
@@ -1158,19 +1206,50 @@ void TestInterfileFile::siemensBedMotion()
   QVERIFY(v.attributes().contains("ScatterFractionFactor") == false);
   QCOMPARE(v.attributes().value("ActualFrameDuration").toDouble(), 900000.0);
   const QJsonArray slices = v.attributes().value("Slices").toArray();
+  if(assignable == false)
+  {
+    QVERIFY(v.attributes().contains("Slices") == false);
+    return;
+  }
+
+  // the entry of every plane: the one with its minimum and maximum
+  int entryOf[4];
+  for(int k = 0; k < 4; k++)
+  {
+    double minimum = v.value(k * 6), maximum = v.value(k * 6);
+    for(int i = 0; i < 6; i++)
+    {
+      minimum = qMin(minimum, v.value(k * 6 + i));
+      maximum = qMax(maximum, v.value(k * 6 + i));
+    }
+    entryOf[k] = -1;
+    for(int n = 0; n < 4; n++)
+    {
+      if(entryMinimum[n] == minimum && entryMaximum[n] == maximum)
+      {
+        QCOMPARE(entryOf[k], -1);
+        entryOf[k] = n;
+      }
+    }
+    QVERIFY(entryOf[k] >= 0);
+    // ("%image info[k + 1]" or "%image info[planes - k]")
+    QCOMPARE(entryOf[k], zStep < 0.0 ? k : 3 - k);
+  }
+
   QCOMPARE(slices.size(), 4);
   for(int k = 0; k < 4; k++)
   {
+    const int n = entryOf[k];
     const QJsonObject slice = slices.at(k).toObject();
     const QJsonArray position = slice.value("ImagePositionPatient").toArray();
     QCOMPARE(position.size(), 3);
     QCOMPARE(position.at(0).toDouble(), -362.166);
     QCOMPARE(position.at(1).toDouble(), -546.248);
     QVERIFY(std::fabs(position.at(2).toDouble() - (highest - k * 2.027)) < 1e-6);
-    QCOMPARE(slice.value("ActualFrameDuration").toDouble(), std::floor(duration[k] * 1000.0 + 0.5));
-    QVERIFY(std::fabs(slice.value("FrameReferenceTime").toDouble() - (start[k] + duration[k] / 2.0) * 1000.0) < 1e-6);
-    QCOMPARE(slice.value("DecayFactor").toDouble(), decay[k]);
-    QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[k]);
+    QCOMPARE(slice.value("ActualFrameDuration").toDouble(), std::floor(duration[n] * 1000.0 + 0.5));
+    QVERIFY(std::fabs(slice.value("FrameReferenceTime").toDouble() - (start[n] + duration[n] / 2.0) * 1000.0) < 1e-6);
+    QCOMPARE(slice.value("DecayFactor").toDouble(), decay[n]);
+    QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[n]);
   }
   QJsonObject attributes;
   QVERIFY(file->readAttributes(attributes));
@@ -1196,13 +1275,22 @@ void TestInterfileFile::siemensBedMotion()
   const QStringList times = QStringList() << "171323" << "171323" << "171523.5" << "171938.915";
   for(int k = 0; k < 4; k++)
   {
+    const int n = entryOf[k];
     const QJsonObject slice = written.at(3 - k).toObject();
     QVERIFY(std::fabs(slice.value("ImagePositionPatient").toArray().at(2).toDouble() - (highest - k * 2.027)) < 1e-6);
-    QCOMPARE(slice.value("ActualFrameDuration").toDouble(), std::floor(duration[k] * 1000.0 + 0.5));
-    QVERIFY(std::fabs(slice.value("FrameReferenceTime").toDouble() - (start[k] + duration[k] / 2.0) * 1000.0) < 1e-6);
-    QCOMPARE(slice.value("DecayFactor").toDouble(), decay[k]);
-    QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[k]);
-    QCOMPARE(slice.value("DICOM").toObject().value("AcquisitionTime").toString(), times.at(k));
+    QCOMPARE(slice.value("ActualFrameDuration").toDouble(), std::floor(duration[n] * 1000.0 + 0.5));
+    QVERIFY(std::fabs(slice.value("FrameReferenceTime").toDouble() - (start[n] + duration[n] / 2.0) * 1000.0) < 1e-6);
+    QCOMPARE(slice.value("DecayFactor").toDouble(), decay[n]);
+    QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[n]);
+    QCOMPARE(slice.value("DICOM").toObject().value("AcquisitionTime").toString(), times.at(n));
+  }
+  // scan direction "out": the plane with the highest z was acquired last
+  if(zStep > 0.0)
+  {
+    QCOMPARE(written.at(3).toObject().value("DecayFactor").toDouble(), 1.04359);
+    QCOMPARE(written.at(3).toObject().value("DICOM").toObject().value("AcquisitionTime").toString(), QString("171938.915"));
+    QCOMPARE(written.at(0).toObject().value("DecayFactor").toDouble(), 1.00311);
+    QCOMPARE(written.at(0).toObject().value("DICOM").toObject().value("AcquisitionTime").toString(), QString("171323"));
   }
   QVERIFY(series->readAttributes(attributes));
   QCOMPARE(attributes.value("AcquisitionDateTime").toString(), QString("2026-03-10T17:13:23Z"));

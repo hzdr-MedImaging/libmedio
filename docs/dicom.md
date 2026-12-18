@@ -440,6 +440,13 @@ can only be the value of all of its slices. Therefore
 }
 ```
 
+The values are given as the images have them. The DICOM series the Siemens
+software (IF2Dicom) makes of scans with continuous bed motion in the scan
+direction "out" have the times and factors of the slices in the reverse order
+of the slices (the slice at the head with those of the slice at the feet, see
+[Interfile](interfile.md#images-of-siemens-reconstructions)): libmedio reads
+them as they are, and does not correct them.
+
 A frame whose slices differ in nothing but their pixels and positions has no
 `Slices`, which is the case for most series. `Slices` is kept like the section
 `DICOM` (by the header objects, the conversions, NIfTI and HDF5 files), and a

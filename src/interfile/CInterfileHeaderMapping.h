@@ -81,14 +81,16 @@ QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, doub
 //!        in: ActualFrameDuration (ms) and FrameReferenceTime (ms, the middle of the
 //!        acquisition of the plane after the start of the series), DecayFactor and
 //!        ScatterFractionFactor, of the values 13, 12, 10 and 11 of "%image info[n]".
-//!        Plane k has the values of "%image info[k + 1]", as the DICOM series of the
-//!        reconstructions give them to their images. Empty if the planes do not differ
-//!        or have no image info.
+//!        A plane has the values of the entry with its z position (the 2nd value), which
+//!        is the entry that describes it (docs/interfile.md). Empty if the planes do not
+//!        differ or have no image info.
 //! @param startTime start of the frame (s)
 //! @param affine position of the voxels of the frame (LPS, mm)
 //! @param planes number of planes of the frame
+//! @param unassigned set to true if the planes differ, but not every plane has the one
+//!        entry at its position: the slices are not given then
 QJsonArray sliceAttributes(const CInterfileKeys& keys, int begin, int end, double startTime, const double affine[3][4],
-                           int planes);
+                           int planes, bool* unassigned = NULL);
 
 //! @brief the keys of a header written by libmedio for the attributes of a main header
 //!        (key as written, value), read again by mainAttributes(): patient, study,

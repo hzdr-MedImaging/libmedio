@@ -896,10 +896,14 @@ bool differ(const QVector<double>& values)
 } // namespace
 
 QJsonArray sliceAttributes(const CInterfileKeys& keys, int begin, int end, double startTime, const double affine[3][4],
-                           int planes)
+                           int planes, bool* unassigned)
 {
-  // the values of the planes in the order of their "%image info[n]", n = 1 ... planes
-  QVector<double> decay(planes, 0.0), scatter(planes, 0.0), start(planes, 0.0), duration(planes, 0.0);
+  if(unassigned)
+    *unassigned = false;
+
+  // the values of the entries "%image info[n]", n = 1 ... planes, and their z positions
+  const int ImageInfoZ = 1;
+  QVector<double> z(planes, 0.0), decay(planes, 0.0), scatter(planes, 0.0), start(planes, 0.0), duration(planes, 0.0);
   QVector<bool> found(planes, false);
   bool decayGiven = true;
   bool scatterGiven = true;
@@ -913,6 +917,7 @@ QJsonArray sliceAttributes(const CInterfileKeys& keys, int begin, int end, doubl
     const QStringList info = CInterfileKeys::toList(key.value);
     const int n = key.indices.size() == 1 ? key.indices.first() : 0;
     if(n < 1 || n > planes || found.at(n - 1) || info.size() <= ImageInfoDuration ||
+       toNumber(info.at(ImageInfoZ).trimmed(), &z[n - 1]) == false ||
        toNumber(info.at(ImageInfoStart).trimmed(), &start[n - 1]) == false ||
        toNumber(info.at(ImageInfoDuration).trimmed(), &duration[n - 1]) == false || duration.at(n - 1) <= 0.0)
       return QJsonArray();
@@ -932,24 +937,57 @@ QJsonArray sliceAttributes(const CInterfileKeys& keys, int begin, int end, doubl
   if(times == false && decays == false && scatters == false)
     return QJsonArray();
 
-  // Plane k of the data file gets the values of "%image info[k + 1]", as the DICOM series
-  // of the reconstructions give them to their images (IF2Dicom: image index k + 1), with
-  // the Frame Reference Time in the middle of its acquisition, as in these series.
+  // An entry describes the plane at its z position: its minimum and maximum are those of
+  // that plane of the data file, and so are its times and factors. The entries are in
+  // the order of the scan, the planes of the data file from the highest to the lowest z,
+  // so that plane k is the entry k + 1 only if the scan ran towards lower z (see
+  // docs/interfile.md). Every plane needs the one entry at its position, within a
+  // twentieth of the distance of the planes.
+  const double tolerance = 0.05 * std::fabs(affine[2][2]);
+  QVector<int> entryOf(planes, -1);
+  QVector<bool> used(planes, false);
+  for(int k = 0; k < planes; k++)
+  {
+    const double position = affine[2][3] + k * affine[2][2];
+    for(int n = 0; n < planes; n++)
+    {
+      if(std::fabs(z.at(n) - position) > tolerance)
+        continue;
+      if(entryOf.at(k) >= 0 || used.at(n))
+      {
+        // (two entries at the position of a plane, or an entry at those of two planes)
+        if(unassigned)
+          *unassigned = true;
+        return QJsonArray();
+      }
+      entryOf[k] = n;
+      used[n] = true;
+    }
+    if(entryOf.at(k) < 0)
+    {
+      if(unassigned)
+        *unassigned = true;
+      return QJsonArray();
+    }
+  }
+
+  // (the Frame Reference Time in the middle of the acquisition of the plane)
   QJsonArray slices;
   for(int k = 0; k < planes; k++)
   {
+    const int n = entryOf.at(k);
     QJsonObject slice;
     slice["ImagePositionPatient"] = QJsonArray() << affine[0][3] + k * affine[0][2] << affine[1][3] + k * affine[1][2]
                                                  << affine[2][3] + k * affine[2][2];
     if(times)
     {
-      slice["ActualFrameDuration"] = std::floor(duration.at(k) * 1000.0 + 0.5);
-      slice["FrameReferenceTime"] = (startTime + start.at(k) + duration.at(k) / 2.0) * 1000.0;
+      slice["ActualFrameDuration"] = std::floor(duration.at(n) * 1000.0 + 0.5);
+      slice["FrameReferenceTime"] = (startTime + start.at(n) + duration.at(n) / 2.0) * 1000.0;
     }
     if(decays)
-      slice["DecayFactor"] = decay.at(k);
+      slice["DecayFactor"] = decay.at(n);
     if(scatters)
-      slice["ScatterFractionFactor"] = scatter.at(k);
+      slice["ScatterFractionFactor"] = scatter.at(n);
     slices.append(slice);
   }
   return slices;
