@@ -2465,18 +2465,9 @@ bool CHDF5File::finish()
   {
     // the complete file gets its name, replacing an existing file, whose access rights it
     // takes; otherwise nothing is left
-    quint32 mode = 0;
-    if(result && QFile::exists(fileName()) && MedIOFileMode::read(fileName(), mode) &&
-       MedIOFileMode::apply(temporaryName, mode) == false)
-      W("cannot give %s the access rights of the file it replaces", qPrintable(fileName()));
-    if(result && QFile::exists(fileName()) && QFile::remove(fileName()) == false)
+    if(result && MedIOFileMode::replace(fileName(), temporaryName) == false)
     {
-      error = QString("cannot replace the existing file");
-      result = false;
-    }
-    if(result && QFile::rename(temporaryName, fileName()) == false)
-    {
-      error = QString("cannot rename the temporary file %1").arg(temporaryName);
+      error = QString("cannot rename the temporary file %1 to %2").arg(temporaryName, fileName());
       result = false;
     }
     if(result == false && temporaryName.isEmpty() == false)

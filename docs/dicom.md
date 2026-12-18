@@ -573,7 +573,8 @@ its frames are the images such a series has.
   of single images, files that are no DICOM files), and a directory with the
   extension `.dcm` is the directory of a series. A new file has the access
   rights the umask of the process gives (`0666 & ~umask`), one that replaces a
-  file the rights of that file.
+  file the rights of that file, whether it was writable or not (the rights of
+  its directory decide whether a file can be replaced).
 
 Limits:
 

@@ -389,7 +389,8 @@ and writes it like this:
   one is left as it is. A new file has the access rights the umask of the
   process gives (`0666 & ~umask`, like the files of the other formats; the HDF5
   library creates it under the temporary name), a file that replaces one the
-  rights of that file.
+  rights of that file, whether it was writable or not (the rights of its
+  directory decide whether a file can be replaced).
 - The `QFile` of a file opened for writing is not opened (that would create or
   truncate the file of that name); only its open state is set.
 

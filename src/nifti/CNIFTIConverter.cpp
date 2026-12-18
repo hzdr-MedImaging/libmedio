@@ -38,6 +38,7 @@
 #include "CPhilipsMainHeader.h"
 #include "CPhilipsSubHeader.h"
 #include "CPhilipsSubHeaderImage.h"
+#include "MedIOFileMode.h"
 #include "MedIOLimits.h"
 
 #include <QByteArray>
@@ -576,11 +577,18 @@ bool saveNifti(const EcatImage& image, const QString& niftiFileName, const CNIFT
   // the JSON sidecar file once the NIfTI file is complete
   bool sidecarWritten = false;
   if(result && options.jsonSidecar) {
+    // (an existing file that is not writable is replaced by a new one with its access rights)
     QFile sidecar(niftiSidecarFileName(niftiFileName));
+    MedIOFileMode::Rights rights;
     sidecarWritten = sidecar.open(QIODevice::WriteOnly | QIODevice::Truncate);
+    if(sidecarWritten == false && MedIOFileMode::removeUnwritable(sidecar.fileName(), rights))
+      sidecarWritten = sidecar.open(QIODevice::WriteOnly | QIODevice::Truncate);
     result = sidecarWritten &&
              sidecar.write(QJsonDocument(sidecarJson).toJson(QJsonDocument::Indented)) > 0 &&
              sidecar.flush();
+    sidecar.close();
+    if(result && MedIOFileMode::restore(sidecar.fileName(), rights) == false)
+      W("cannot give %s the access rights of the file it replaces", sidecar.fileName().toLocal8Bit().constData());
   }
 
   if(result == false) {

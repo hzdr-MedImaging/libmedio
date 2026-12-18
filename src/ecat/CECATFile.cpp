@@ -30,6 +30,7 @@
 #include "CECAT7SubHeaderPolarMap.h"
 #include "CECAT7SubHeaderScan.h"
 #include "CECAT7SubHeaderScan3D.h"
+#include "MedIOFileMode.h"
 
 #include <QDataStream>
 #include <QFileInfo>
@@ -237,6 +238,8 @@ bool CECATFile::open(QIODevice::OpenModeFlag mode)
   ENTER();
 
   bool result = false;
+  // the access rights of a file that a new file replaces
+  MedIOFileMode::Rights replaced;
   
   // first we check if we already have some valid MainHeader/MainDirectory
   // combination and if so we need to delete it first.
@@ -368,8 +371,9 @@ bool CECATFile::open(QIODevice::OpenModeFlag mode)
     // make sure the file is removed upon opening it
     // we don't do a plain QFile::remove() here because otherwise
     // QFile will close and free our data.
+    // (the new file gets the access rights of the one it replaces, see below)
     if(result)
-      QFile::remove(fileName());
+      MedIOFileMode::removeReplaced(fileName(), replaced);
   }
 
   // only if we succeeded with our mainheader/dirlisting loading
@@ -385,6 +389,8 @@ bool CECATFile::open(QIODevice::OpenModeFlag mode)
     // because we need to read in data as we write as well 
     if((result = QFile::open(mode|QIODevice::ReadOnly)) == false)
       QFile::close();
+    else if(MedIOFileMode::restore(fileName(), replaced) == false)
+      W("cannot give %s the access rights of the file it replaces", fileName().toLocal8Bit().constData());
   }
     
   if(result == false)

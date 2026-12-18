@@ -137,7 +137,16 @@ for(int k=0; k < frames.size(); k++) {
   with the class of the file, `fileNames()` lists all files a file consists
   of (both files of a NIfTI header/image pair, header and data file of
   Interfile) to check for existing files,
-  and `removeFiles()` removes them if writing fails. `requiredFrames()` gives
+  and `removeFiles()` removes them if writing fails. On Unix, new files and
+  directories have the access rights the umask of the process gives
+  (`0666 & ~umask`, `0777 & ~umask`), and a file or directory that replaces an
+  existing one takes its access rights in every format, whether a file was
+  writable or not. ECAT7, Philips, NIfTI and Interfile files replace existing
+  files when they are opened for writing (ECAT7, Philips and NIfTI files remove
+  them and create new ones), so that these are gone if writing fails; the
+  directory of a DICOM series, the file of a multi-frame DICOM image and HDF5
+  files are written under a temporary name next to their target and keep an
+  existing one until they are complete. `requiredFrames()` gives
   the number of frames a NIfTI main header needs; `readAttributes()` returns
   the header attributes of a file incl. those of every frame (see
   [Format independent header attributes](header-attributes.md)).

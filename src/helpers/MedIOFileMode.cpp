@@ -28,6 +28,7 @@
 #include <QUuid>
 
 #ifdef Q_OS_UNIX
+#include <cstdio>
 #include <sys/stat.h>
 #include <sys/types.h>
 #endif
@@ -106,6 +107,54 @@ bool apply(const QString& path, quint32 mode)
   Q_UNUSED(mode);
   return false;
 #endif
+}
+
+bool replace(const QString& fileName, const QString& temporaryName)
+{
+  quint32 mode = 0;
+  if(read(fileName, mode))
+    apply(temporaryName, mode);
+
+#ifdef Q_OS_UNIX
+  // (replaces a file of that name in one step)
+  return std::rename(QFile::encodeName(temporaryName).constData(), QFile::encodeName(fileName).constData()) == 0;
+#else
+  if(QFile::exists(fileName) && QFile::remove(fileName) == false)
+    return false;
+  return QFile::rename(temporaryName, fileName);
+#endif
+}
+
+bool removeReplaced(const QString& fileName, Rights& rights)
+{
+  rights = Rights();
+  const QFileInfo info(fileName);
+  if(info.exists() == false && info.isSymLink() == false)
+    return true;
+
+  rights.known = read(fileName, rights.mode);
+  return QFile::remove(fileName);
+}
+
+bool removeUnwritable(const QString& fileName, Rights& rights)
+{
+#ifdef Q_OS_UNIX
+  Rights replaced;
+  if(QFileInfo(fileName).isFile() == false || read(fileName, replaced.mode) == false || QFile::remove(fileName) == false)
+    return false;
+  replaced.known = true;
+  rights = replaced;
+  return true;
+#else
+  Q_UNUSED(fileName);
+  Q_UNUSED(rights);
+  return false;
+#endif
+}
+
+bool restore(const QString& fileName, const Rights& rights)
+{
+  return rights.known == false || apply(fileName, rights.mode);
 }
 
 } // namespace MedIOFileMode

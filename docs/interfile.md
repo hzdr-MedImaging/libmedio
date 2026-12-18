@@ -451,6 +451,14 @@ with their positions:
   takes `.hv` as Interfile (`formatOfFileName()`, `createForWriting()`). The
   data file has the extension of ECAT7 files, but ECAT7 is identified by its
   magic number and the header next to an Interfile data file names it.
+- **Access rights and existing files** (Unix): new files are created like every
+  new file, with the rights the umask of the process gives (`0666 & ~umask`).
+  An existing header and data file are written anew and keep their access
+  rights; one that is not writable is replaced by a new file with its rights
+  (the rights of its directory decide whether a file can be replaced). The
+  existing files are emptied when the new file is opened for writing, not when
+  it is complete: if writing fails they are gone, as the incomplete new files
+  are removed.
 - The keys of STIR 6 (`!version of keys := STIR6.0`, `!imaging modality := PT`,
   `!PET data type := Image`, `imagedata byte order := LITTLEENDIAN`, `!number
   format`, `!matrix size [i]`, `scaling factor (mm/pixel) [i]`, `first pixel

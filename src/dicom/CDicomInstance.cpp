@@ -25,12 +25,12 @@
 #include "CDicomCodec.h"
 #include "CDicomDictionary.h"
 #include "CDicomSeries.h"
+#include "MedIOFileMode.h"
 #include "MedIOLimits.h"
 #include "config.h"
 
-#include <QFile>
 #include <QBuffer>
-#include <QSaveFile>
+#include <QFile>
 #include <QtEndian>
 
 #include <cstring>
@@ -506,10 +506,13 @@ bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet
     qToLittleEndian(static_cast<quint32>(pixelLength), length);
     pixelHeader.replace(pixelHeader.size() - 4, 4, reinterpret_cast<const char*>(length), 4);
 
-    // (the file gets its name when it is complete)
-    QSaveFile file(fileName);
-    file.setDirectWriteFallback(false);
-    if(file.open(QIODevice::WriteOnly) == false) {
+    // The file is written under another name in its directory and gets its name when
+    // it is complete: an existing file is kept until then, and nothing is left if
+    // writing fails. It is created like every new file, with the access rights the umask
+    // gives; one that replaces a file takes the rights of that file, whether it was
+    // writable or not (QSaveFile refuses to replace a file that is not writable).
+    QFile file(MedIOFileMode::unusedName(fileName, ".tmp"));
+    if(file.fileName().isEmpty() || file.open(QIODevice::WriteOnly) == false) {
       error = QString("the file cannot be created: %1").arg(file.errorString());
     } else {
       result = file.write(header) == header.size() && file.write(encoded) == encoded.size() &&
@@ -527,14 +530,16 @@ bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet
           remaining -= block.size();
         }
       }
-      if(result == false) {
-        if(error.isEmpty())
-          error = QString("the file cannot be written: %1").arg(file.errorString());
-        file.cancelWriting();
-      } else if(file.commit() == false) {
+      result = result && file.flush();
+      if(result == false && error.isEmpty())
         error = QString("the file cannot be written: %1").arg(file.errorString());
+      file.close();
+      if(result && MedIOFileMode::replace(fileName, file.fileName()) == false) {
+        error = QString("the file cannot be written: it cannot replace %1").arg(fileName);
         result = false;
       }
+      if(result == false)
+        file.remove();
     }
   }
 

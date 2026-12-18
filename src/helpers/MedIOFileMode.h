@@ -56,6 +56,44 @@ bool read(const QString& path, quint32& mode);
 //! @return false if they cannot be set, and on systems without modes (Windows)
 bool apply(const QString& path, quint32 mode);
 
+//! @brief Gives a complete file that was written under another name in the same
+//!        directory (unusedName()) its name. It takes the place of an existing file of
+//!        that name, whatever the rights of that file are, and gets its access rights.
+//!        The file that is replaced is there until the new one has its name (on Windows
+//!        it is removed first).
+//! @return false if the file cannot get its name; it still has its temporary name then
+bool replace(const QString& fileName, const QString& temporaryName);
+
+//! The access rights of a file that a new file of the same name replaces.
+struct Rights
+{
+  Rights() : known(false), mode(0) {}
+
+  bool known;     //!< there was a file, and its rights could be read
+  quint32 mode;   //!< as read() gives it
+};
+
+//! @brief Removes a file that a new file of the same name is to replace and gives its
+//!        access rights. A file can be removed whatever its own rights are (they are
+//!        those of its directory that count), so that also a file that is not writable
+//!        is replaced, as by the formats that rename a complete file to its name.
+//! @return false if there is a file that cannot be removed; true also if there is none
+bool removeReplaced(const QString& fileName, Rights& rights);
+
+//! @brief For a file that could not be opened for writing because its access rights do
+//!        not allow it: removes it and gives its rights, so that the file can be created
+//!        anew. The writers that write into an existing file (it keeps its rights, links
+//!        and owner then) replace a file that is not writable this way.
+//! @return true if the file was removed; false if there is no such file, if it cannot be
+//!         removed, and on systems without modes (Windows), where nothing is done
+bool removeUnwritable(const QString& fileName, Rights& rights);
+
+//! @brief gives a new file the access rights of the file it replaces (removeReplaced(),
+//!        removeUnwritable());
+//!        a file that replaces none keeps the rights it was created with
+//! @return false if the rights of a replaced file cannot be set
+bool restore(const QString& fileName, const Rights& rights);
+
 } // namespace MedIOFileMode
 
 #endif // MEDIOFILEMODE_H

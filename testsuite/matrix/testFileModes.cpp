@@ -24,7 +24,9 @@
 // multi-frame image, HDF5 and MINC 2 files) must not hand on the rights of a temporary
 // file or directory, which is one for the user alone (0600, 0700): the members of a group
 // could not read results in a directory they share. What replaces an existing directory
-// or file of these formats takes its access rights.
+// or file takes its access rights, in every format and for every file of a target (the
+// header and image file of a NIfTI pair, the header and data file of an Interfile image),
+// and an existing file is replaced whether it is writable or not.
 //
 // The expected modes are those of a directory made with mkdir and of a file made with
 // open in the same test, under the same umask. Only on systems with a umask (Unix); the
@@ -62,7 +64,7 @@ struct Target
   const char* second;          // another file the format writes (NULL: none)
   CMedIOData::Format format;
   CHDF5File::Layout layout;    // of an HDF5 file
-  bool temporary;              // made under a temporary name: takes the rights of what it replaces
+  bool temporary;              // made under a temporary name: an existing target is kept until it is complete
 };
 
 const Target Targets[] = {
@@ -73,8 +75,11 @@ const Target Targets[] = {
   { "MINC 2", "image.mnc", NULL, CMedIOData::HDF5, CHDF5File::MINC2Image, true },
   { "NIfTI", "image.nii", NULL, CMedIOData::NIFTI, CHDF5File::NoLayout, false },
   { "NIfTI compressed", "image.nii.gz", NULL, CMedIOData::NIFTI, CHDF5File::NoLayout, false },
+  { "NIfTI pair", "image.hdr", "image.img", CMedIOData::NIFTI, CHDF5File::NoLayout, false },
+  { "NIfTI pair compressed", "image.hdr.gz", "image.img.gz", CMedIOData::NIFTI, CHDF5File::NoLayout, false },
   { "ECAT7", "image.v", NULL, CMedIOData::ECAT, CHDF5File::NoLayout, false },
-  { "Interfile", "image.hv", "image.v", CMedIOData::Interfile, CHDF5File::NoLayout, false }
+  { "Interfile", "image.hv", "image.v", CMedIOData::Interfile, CHDF5File::NoLayout, false },
+  { "Philips", "philips.img", NULL, CMedIOData::Philips, CHDF5File::NoLayout, false }
 };
 const int TargetCount = int(sizeof(Targets) / sizeof(Targets[0]));
 
@@ -91,6 +96,13 @@ class Umask
 
     mode_t m_previous;
 };
+
+// the group of a file or directory; -1 if it does not exist
+qint64 groupOf(const QString& path)
+{
+  struct stat status;
+  return ::stat(QFile::encodeName(path).constData(), &status) == 0 ? qint64(status.st_gid) : -1;
+}
 
 // the mode of a file or directory without its type; -1 if it does not exist
 int modeOf(const QString& path)
@@ -181,6 +193,8 @@ class TestFileModes : public QObject
     void newFiles();
     void replaced_data();
     void replaced();
+    void groupDirectory_data();
+    void groupDirectory();
     void nothingLeft_data();
     void nothingLeft();
 };
@@ -188,6 +202,10 @@ class TestFileModes : public QObject
 void TestFileModes::initTestCase()
 {
   QVERIFY(m_tmp.isValid());
+  // temporary files of the writers go into a directory of the test, which has to be
+  // empty when a file is written
+  QVERIFY(QDir().mkdir(m_tmp.filePath("tmp")));
+  qputenv("TMPDIR", QFile::encodeName(m_tmp.filePath("tmp")));
 }
 
 #ifndef Q_OS_UNIX
@@ -208,6 +226,8 @@ void TestFileModes::newFiles_data() {}
 void TestFileModes::newFiles() { QSKIP("the access rights of new files are tested on systems with a umask"); }
 void TestFileModes::replaced_data() {}
 void TestFileModes::replaced() { QSKIP("the access rights of new files are tested on systems with a umask"); }
+void TestFileModes::groupDirectory_data() {}
+void TestFileModes::groupDirectory() { QSKIP("the access rights of new files are tested on systems with a umask"); }
 void TestFileModes::nothingLeft_data() {}
 void TestFileModes::nothingLeft() { QSKIP("the access rights of new files are tested on systems with a umask"); }
 
@@ -243,6 +263,18 @@ static bool makeDirectory(const QString& path, int mask, int& directoryMode, int
   fileMode = modeOf(file.fileName());
   file.remove();
   return directoryMode == (0777 & ~mask) && fileMode == (0666 & ~mask);
+}
+
+// the files of an image that is no directory: with a text in place of their content
+static bool writeMarker(const QString& base, const QStringList& names)
+{
+  foreach(const QString& name, names)
+  {
+    QFile file(QDir(base).filePath(name));
+    if(file.open(QIODevice::WriteOnly | QIODevice::Truncate) == false || file.write("old") != 3)
+      return false;
+  }
+  return true;
 }
 
 // the names a target has in its directory
@@ -331,6 +363,7 @@ void TestFileModes::newFiles()
   const QString name = QDir(base).filePath(QString::fromLatin1(target.file));
   QVERIFY2(writeImage(name, target, true, error), qPrintable(error));
   QCOMPARE(entriesOf(base), namesOf(target));
+  QVERIFY2(entriesOf(m_tmp.filePath("tmp")).isEmpty(), qPrintable(entriesOf(m_tmp.filePath("tmp")).join(", ")));
 
   foreach(const QString& entry, entriesOf(base))
   {
@@ -350,13 +383,16 @@ void TestFileModes::newFiles()
 }
 
 //-----------------------------------------------------------------------------------------
-// What is written under a temporary name and replaces an existing directory or file
-// takes its access rights (a directory also its set-group-ID bit, with which the files
-// in it get its group); the files of a series are new files.
+// What replaces an existing directory or file takes its access rights (a directory also
+// its set-group-ID bit, with which the files in it get its group); the files of a series
+// are new files. A file is replaced whether it is writable or not: the rights of its
+// directory decide whether a file can be replaced, as for every program that writes a
+// new file and renames it. (The super user can write every file, so that only a run as
+// another user tells whether a file that is not writable is replaced.)
 
 void TestFileModes::replaced_data()
 {
-  addTargets(true);
+  addTargets(false);
 }
 
 void TestFileModes::replaced()
@@ -377,33 +413,136 @@ void TestFileModes::replaced()
   const QString name = QDir(base).filePath(QString::fromLatin1(target.file));
   QVERIFY2(writeImage(name, target, true, error), qPrintable(error));
   const bool directory = QFileInfo(name).isDir();
+  const QStringList names = namesOf(target);
 
-  // other rights than those of the umask; a directory with the set-group-ID bit, if the
-  // file system keeps it
-  const QByteArray encoded = QFile::encodeName(name);
-  if(directory == false || ::chmod(encoded.constData(), 02750) != 0 || modeOf(name) != 02750)
-    QCOMPARE(::chmod(encoded.constData(), directory ? 0750 : 0640), 0);
-  const int before = modeOf(name);
-  QCOMPARE(before & 0777, directory ? 0750 : 0640);
-  QVERIFY(before != (directory ? directoryMode : fileMode));
-
-  QVERIFY2(writeImage(name, target, true, error), qPrintable(error));
-  QCOMPARE(entriesOf(base), namesOf(target));
-  QCOMPARE(modeOf(name), before);
   if(directory)
   {
+    // other rights than those of the umask, with the set-group-ID bit if the file
+    // system keeps it
+    const QByteArray encoded = QFile::encodeName(name);
+    if(::chmod(encoded.constData(), 02750) != 0 || modeOf(name) != 02750)
+      QCOMPARE(::chmod(encoded.constData(), 0750), 0);
+    const int before = modeOf(name);
+    QCOMPARE(before & 0777, 0750);
+
+    QVERIFY2(writeImage(name, target, true, error), qPrintable(error));
+    QCOMPARE(entriesOf(base), names);
+    QCOMPARE(modeOf(name), before);
     QVERIFY(entriesOf(name).isEmpty() == false);
     foreach(const QString& image, entriesOf(name))
       QCOMPARE(modeOf(QDir(name).filePath(image)), fileMode);
-  }
 
-  // ... and a directory for the user alone stays one
-  if(directory)
-  {
+    // ... and a directory for the user alone stays one
     QCOMPARE(::chmod(encoded.constData(), 0700), 0);
     QVERIFY2(writeImage(name, target, true, error), qPrintable(error));
     QCOMPARE(modeOf(name), 0700);
-    QCOMPARE(entriesOf(base), namesOf(target));
+    QCOMPARE(entriesOf(base), names);
+    return;
+  }
+
+  // files: one the group may read, and one nobody may write; every file of the target
+  QList<qint64> sizes;
+  foreach(const QString& file, names)
+    sizes << QFileInfo(QDir(base).filePath(file)).size();
+  const int modes[] = { 0640, 0440 };
+  for(int m = 0; m < 2; m++)
+  {
+    // (a multi-frame image only replaces a multi-frame image)
+    if(target.format != CMedIOData::DICOM)
+      QVERIFY(writeMarker(base, names));
+    foreach(const QString& file, names)
+      QCOMPARE(::chmod(QFile::encodeName(QDir(base).filePath(file)).constData(), static_cast<mode_t>(modes[m])), 0);
+    QVERIFY(modes[m] != fileMode);
+
+    QVERIFY2(writeImage(name, target, true, error), qPrintable(QString("%1 (mode %2)").arg(error).arg(modes[m], 0, 8)));
+    QCOMPARE(entriesOf(base), names);
+    QVERIFY2(entriesOf(m_tmp.filePath("tmp")).isEmpty(), qPrintable(entriesOf(m_tmp.filePath("tmp")).join(", ")));
+    for(int i = 0; i < names.size(); i++)
+    {
+      const QString path = QDir(base).filePath(names.at(i));
+      QVERIFY2(modeOf(path) == modes[m], qPrintable(QString("%1: %2").arg(names.at(i)).arg(modeOf(path), 0, 8)));
+      // (the new file, not the old one; the size of a DICOM file depends on its UIDs)
+      if(target.format != CMedIOData::DICOM)
+        QCOMPARE(QFileInfo(path).size(), sizes.at(i));
+      QVERIFY(QFileInfo(path).size() > 3);
+    }
+  }
+}
+
+//-----------------------------------------------------------------------------------------
+// In a directory with the set-group-ID bit (a directory a group shares: what is created
+// in it gets its group) new files and directories are what a file made with open and a
+// directory made with mkdir are there, with their group, and a file or directory that
+// replaces one has its rights and that group.
+
+void TestFileModes::groupDirectory_data()
+{
+  addTargets(false);
+}
+
+void TestFileModes::groupDirectory()
+{
+  QFETCH(int, index);
+  QFETCH(int, mask);
+  const Target& target = Targets[index];
+  if(target.format == CMedIOData::HDF5 && CHDF5File::hasSupport() == false)
+    QSKIP("no HDF5 support");
+
+  const Umask umask(static_cast<mode_t>(mask));
+  int directoryMode = 0, fileMode = 0;
+  const QString base = m_tmp.filePath(QString("group-%1-%2").arg(index).arg(mask));
+  if(makeDirectory(base, mask, directoryMode, fileMode) == false)
+    QSKIP("the file system has no access rights of the umask");
+  if(::chmod(QFile::encodeName(base).constData(), static_cast<mode_t>(02000 | directoryMode)) != 0 ||
+     (modeOf(base) & 02000) == 0)
+    QSKIP("the set-group-ID bit of a directory cannot be set");
+
+  // what a new directory and a new file are in this directory
+  const QString referenceDirectory = QDir(base).filePath("reference");
+  QVERIFY(QDir().mkdir(referenceDirectory));
+  QFile referenceFile(QDir(referenceDirectory).filePath("file"));
+  QVERIFY(referenceFile.open(QIODevice::WriteOnly));
+  referenceFile.close();
+  const int newDirectoryMode = modeOf(referenceDirectory), newFileMode = modeOf(referenceFile.fileName());
+  const qint64 group = groupOf(referenceDirectory);
+  QCOMPARE(groupOf(referenceFile.fileName()), group);
+  QCOMPARE(group, groupOf(base));
+  QVERIFY(QDir(referenceDirectory).removeRecursively());
+
+  QString error;
+  const QString name = QDir(base).filePath(QString::fromLatin1(target.file));
+  const QStringList names = namesOf(target);
+  QVERIFY2(writeImage(name, target, true, error), qPrintable(error));
+  QCOMPARE(entriesOf(base), names);
+  const bool directory = QFileInfo(name).isDir();
+  foreach(const QString& entry, names)
+  {
+    const QString path = QDir(base).filePath(entry);
+    QVERIFY2(modeOf(path) == (directory ? newDirectoryMode : newFileMode),
+             qPrintable(QString("%1: %2").arg(entry).arg(modeOf(path), 0, 8)));
+    QCOMPARE(groupOf(path), group);
+  }
+  if(directory)
+  {
+    foreach(const QString& image, entriesOf(name))
+    {
+      QCOMPARE(modeOf(QDir(name).filePath(image)), newFileMode);
+      QCOMPARE(groupOf(QDir(name).filePath(image)), group);
+    }
+  }
+
+  // replaced: the rights of the directory or file that was there
+  const int other = directory ? ((newDirectoryMode & 07000) | 0750) : 0640;
+  foreach(const QString& entry, names)
+    QCOMPARE(::chmod(QFile::encodeName(QDir(base).filePath(entry)).constData(), static_cast<mode_t>(other)), 0);
+  const int before = modeOf(name);
+  QVERIFY2(writeImage(name, target, true, error), qPrintable(error));
+  QCOMPARE(entriesOf(base), names);
+  foreach(const QString& entry, names)
+  {
+    const QString path = QDir(base).filePath(entry);
+    QVERIFY2(modeOf(path) == before, qPrintable(QString("%1: %2").arg(entry).arg(modeOf(path), 0, 8)));
+    QCOMPARE(groupOf(path), group);
   }
 }
 

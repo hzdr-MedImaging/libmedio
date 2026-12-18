@@ -28,6 +28,7 @@
 #include "CInterfileMainHeader.h"
 #include "CInterfileSinogramCompression.h"
 #include "CMedIOHeaderMapping.h"
+#include "MedIOFileMode.h"
 #include "MedIOLimits.h"
 
 #include <QDir>
@@ -530,21 +531,36 @@ bool CInterfileFile::open(QIODevice::OpenModeFlag mode)
 
   if(mode == QIODevice::WriteOnly)
   {
-    // a new file: the header and the data file
+    // a new file: the header and the data file. Existing files are written anew; one
+    // that is not writable is replaced by a new file with its access rights.
     const QString data = dataFileNameOf(fileName());
     m_pData->data.setFileName(data);
-    if(QFile::open(QIODevice::WriteOnly | QIODevice::Truncate) == false)
+    MedIOFileMode::Rights headerRights, dataRights;
+    bool opened = QFile::open(QIODevice::WriteOnly | QIODevice::Truncate);
+    if(opened == false && MedIOFileMode::removeUnwritable(fileName(), headerRights))
+      opened = QFile::open(QIODevice::WriteOnly | QIODevice::Truncate);
+    if(opened == false)
       error = QString("cannot create '%1': %2").arg(fileName(), QFile::errorString());
-    else if(m_pData->data.open(QIODevice::ReadWrite | QIODevice::Truncate) == false)
-    {
-      error = QString("cannot create '%1': %2").arg(data, m_pData->data.errorString());
-      QFile::close();
-    }
     else
     {
-      m_pData->writing = true;
-      m_pData->headerFile = fileName();
-      result = true;
+      opened = m_pData->data.open(QIODevice::ReadWrite | QIODevice::Truncate);
+      if(opened == false && MedIOFileMode::removeUnwritable(data, dataRights))
+        opened = m_pData->data.open(QIODevice::ReadWrite | QIODevice::Truncate);
+      if(opened == false)
+      {
+        error = QString("cannot create '%1': %2").arg(data, m_pData->data.errorString());
+        QFile::close();
+        // (not left with other rights than it had)
+        MedIOFileMode::restore(fileName(), headerRights);
+      }
+      else
+      {
+        if(MedIOFileMode::restore(fileName(), headerRights) == false || MedIOFileMode::restore(data, dataRights) == false)
+          W("cannot give '%s' the access rights of the file it replaces", qPrintable(fileName()));
+        m_pData->writing = true;
+        m_pData->headerFile = fileName();
+        result = true;
+      }
     }
 
     if(result == false)
