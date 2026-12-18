@@ -398,6 +398,86 @@ def test_multi_frame_image():
     assert image.frame_duration == pytest.approx(series["frame_duration_s"])
 
 
+ALL_CORRECTIONS = ["DECY", "ATTN", "SCAT", "DTIM", "MOTN", "PMOT", "CLN", "RAN", "RADL", "DCAL", "NORM"]
+# the corrections of the fixture (generate_fixtures.py)
+FIXTURE_CORRECTIONS = ["DECY", "ATTN", "SCAT", "DTIM", "CLN", "RAN", "DCAL", "NORM"]
+CORRECTION_FLAGS = ["DecayCorrected", "AttenuationCorrected", "ScatterCorrected", "DeadTimeCorrected",
+                    "GantryMotionCorrected", "PatientMotionCorrected", "CountLossNormalizationCorrected",
+                    "RandomsCorrected", "NonUniformRadialSamplingCorrected", "SensitivityCalibrated",
+                    "DetectorNormalizationCorrection"]
+
+
+@needs_fixtures
+@pytest.mark.parametrize("changes, corrected_image, decay_correction", [
+    # the fixture: corrected to the start of the acquisition (17:04:56.25)
+    pytest.param({}, FIXTURE_CORRECTIONS, "START", id="start of the acquisition"),
+    pytest.param({"DecayCorrectionDateTime": "20260603170456"}, FIXTURE_CORRECTIONS, "START", id="within a second"),
+    pytest.param({"SeriesDate": "20260603", "SeriesTime": "170000", "DecayCorrectionDateTime": "20260603170000"},
+                 FIXTURE_CORRECTIONS, "START", id="time of the series"),
+    # (the start of the administration of the fixture)
+    pytest.param({"DecayCorrectionDateTime": "20260603162000"}, FIXTURE_CORRECTIONS, "ADMIN", id="administration"),
+    pytest.param({"SeriesDate": "20260603", "SeriesTime": "170000", "DecayCorrectionDateTime": "20260603165000"},
+                 FIXTURE_CORRECTIONS, None, id="another time"),
+    pytest.param({"DecayCorrectionDateTime": None}, FIXTURE_CORRECTIONS, None, id="no time"),
+    pytest.param({"DecayCorrected": "NO", "DecayCorrectionDateTime": None}, FIXTURE_CORRECTIONS[1:], "NONE",
+                 id="not decay corrected"),
+    pytest.param({"GantryMotionCorrected": "YES", "PatientMotionCorrected": "YES", "NonUniformRadialSamplingCorrected": "YES"},
+                 ALL_CORRECTIONS, "START", id="all corrections"),
+    pytest.param(dict({keyword: "NO" for keyword in CORRECTION_FLAGS}, DecayCorrectionDateTime=None), None, "NONE",
+                 id="no corrections"),
+    pytest.param(dict({keyword: None for keyword in CORRECTION_FLAGS}, DecayCorrectionDateTime=None), None, None,
+                 id="no elements"),
+    # the same time in another time zone; a time with a zone is not compared with one without
+    pytest.param({"TimezoneOffsetFromUTC": "+0200", "DecayCorrectionDateTime": "20260603150456.25+0000"},
+                 FIXTURE_CORRECTIONS, "START", id="time zones"),
+    pytest.param({"TimezoneOffsetFromUTC": "+0200", "DecayCorrectionDateTime": "20260603142000+0000"},
+                 FIXTURE_CORRECTIONS, "ADMIN", id="administration, time zones"),
+    pytest.param({"DecayCorrectionDateTime": "20260603170456.25+0200"}, FIXTURE_CORRECTIONS, None, id="zone and none"),
+    # the elements of the single images, if the image has them
+    pytest.param({"CorrectedImage": ["NORM", "ATTN"], "DecayCorrection": "ADMIN"}, ["NORM", "ATTN"], "ADMIN",
+                 id="elements of single images"),
+])
+def test_corrections_of_enhanced_pet(tmp_path, changes, corrected_image, decay_correction):
+    """An Enhanced PET image tells its corrections with an element each (PS3.3 C.8.22.3):
+    they are the terms of the attribute CorrectedImage (C.8.9.1), and DecayCorrection tells
+    the time of the Decay Correction DateTime. The images are the fixture, changed with pydicom."""
+    pydicom = pytest.importorskip("pydicom")
+    image = pydicom.dcmread(FIXTURE_DIR / "series" / "enhanced-pet" / "enhanced-pet.dcm")
+    for keyword, value in changes.items():
+        if value is None:
+            delattr(image, keyword)
+        else:
+            setattr(image, keyword, value)
+    image.save_as(tmp_path / "image.dcm")
+
+    with pmedio.open(tmp_path / "image.dcm") as f:
+        attributes = f.attributes()
+    assert attributes.get("CorrectedImage") == corrected_image
+    assert attributes.get("DecayCorrection") == decay_correction
+    # the elements of the image are kept as they are
+    for keyword in CORRECTION_FLAGS:
+        assert attributes["DICOM"].get(keyword) == (str(image[keyword].value) if keyword in image else None)
+    assert ("DecayCorrectionDateTime" in attributes) == ("DecayCorrectionDateTime" in image)
+
+    # a series of single images written of it has the corrections (pydicom reads them)
+    with pmedio.open(tmp_path / "image.dcm") as f, pmedio.create(tmp_path / "series", like=f,
+                                                                 format=pmedio.Format.DICOM) as out:
+        for n in f.frame_numbers():
+            out.write_volume(f.read_volume(n), n)
+    files = sorted((tmp_path / "series").iterdir())
+    assert len(files) == 6
+    for path in files:
+        written = pydicom.dcmread(path)
+        terms = written.get("CorrectedImage") or []
+        assert ([terms] if isinstance(terms, str) else list(terms)) == (corrected_image or [])
+        if decay_correction is not None:
+            assert written.DecayCorrection == decay_correction
+        else:
+            # (a PET image needs the element: without a term of the source, START for
+            # decay corrected values and NONE for others)
+            assert written.DecayCorrection == ("START" if "DECY" in (corrected_image or []) else "NONE")
+
+
 @needs_fixtures
 @pytest.mark.parametrize("extension", ["nii", "h5", "v"])
 def test_other_elements_in_other_formats(tmp_path, extension):

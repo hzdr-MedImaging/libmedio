@@ -73,7 +73,8 @@ Multi-frame images, whose frames are the slices of the volumes:
   series/enhanced-pet/    Enhanced PET, one file with two frames of three slices with oblique
                           axes: the position, scale factor, times and correction factors of
                           every frame in its functional groups; the unit of the values in a
-                          real world value mapping
+                          real world value mapping, the corrections in the elements of the
+                          Enhanced PET image (Decay Corrected, ..., Decay Correction DateTime)
   series/enhanced-mr/     Enhanced MR, a volume of four slices in two files (implicit VR),
                           unsigned 12 bit values, shared scaling with an intercept
   series/legacy-pet/      Legacy Converted Enhanced PET in explicit VR big endian: the
@@ -627,8 +628,21 @@ def make_multiframe_series(out, made):
     ds = series_dataset(9, 1, '1.2.840.10008.5.1.4.1.1.130', 'PT', 'Enhanced PET', ('ORIGINAL', 'PRIMARY', 'VOLUME', 'NONE'))
     ds.AcquisitionDateTime = date_time(0)
     ds.ContentQualification = 'RESEARCH'
+    # the corrections, as an Enhanced PET image tells them: of a series of single images they
+    # are the terms of Corrected Image, and Decay Correction START (the values are corrected
+    # to the start of the acquisition)
     ds.DecayCorrected = 'YES'
     ds.AttenuationCorrected = 'YES'
+    ds.ScatterCorrected = 'YES'
+    ds.DeadTimeCorrected = 'YES'
+    ds.GantryMotionCorrected = 'NO'
+    ds.PatientMotionCorrected = 'NO'
+    ds.CountLossNormalizationCorrected = 'YES'
+    ds.RandomsCorrected = 'YES'
+    ds.NonUniformRadialSamplingCorrected = 'NO'
+    ds.SensitivityCalibrated = 'YES'
+    ds.DetectorNormalizationCorrection = 'YES'
+    ds.DecayCorrectionDateTime = date_time(0)
     ds.RadiopharmaceuticalInformationSequence = one_item(
         Radiopharmaceutical='FDG', RadiopharmaceuticalStartDateTime='20260603162000', RadionuclideTotalDose='250000000',
         RadionuclideHalfLife='6586.2')
@@ -674,7 +688,9 @@ def make_multiframe_series(out, made):
         'frame_start_s': [0, 10], 'frame_duration_s': [10, 30],
         'attributes': {'AcquisitionDateTime': '2026-06-03T17:04:56.25', 'Units': 'BQML', 'Radiopharmaceutical': 'FDG',
                        'RadiopharmaceuticalStartDateTime': '2026-06-03T16:20:00', 'RadionuclideHalfLife': 6586.2,
-                       'PatientName': 'Series^Test'},
+                       'PatientName': 'Series^Test', 'DecayCorrection': 'START',
+                       'DecayCorrectionDateTime': '2026-06-03T17:04:56.25',
+                       'CorrectedImage': ['DECY', 'ATTN', 'SCAT', 'DTIM', 'CLN', 'RAN', 'DCAL', 'NORM']},
         'frame_attributes': [{'ActualFrameDuration': 10000, 'DecayFactor': 1.01, 'DeadTimeFactor': 1.05,
                               'ScatterFractionFactor': 0.3},
                              {'ActualFrameDuration': 30000, 'DecayFactor': 1.03, 'DeadTimeFactor': 1.06,

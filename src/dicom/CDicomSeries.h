@@ -64,6 +64,18 @@ namespace DicomTag {
   const quint32 FrameAcquisitionDateTime = 0x00189074;           // (0018,9074) DT
   const quint32 FrameReferenceDateTime = 0x00189151;             // (0018,9151) DT
   const quint32 FrameAcquisitionDuration = 0x00189220;           // (0018,9220) FD
+  const quint32 DecayCorrectionDateTime = 0x00189701;            // (0018,9701) DT
+  const quint32 DecayCorrected = 0x00189758;                     // (0018,9758) CS
+  const quint32 AttenuationCorrected = 0x00189759;               // (0018,9759) CS
+  const quint32 ScatterCorrected = 0x00189760;                   // (0018,9760) CS
+  const quint32 DeadTimeCorrected = 0x00189761;                  // (0018,9761) CS
+  const quint32 GantryMotionCorrected = 0x00189762;              // (0018,9762) CS
+  const quint32 PatientMotionCorrected = 0x00189763;             // (0018,9763) CS
+  const quint32 CountLossNormalizationCorrected = 0x00189764;    // (0018,9764) CS
+  const quint32 RandomsCorrected = 0x00189765;                   // (0018,9765) CS
+  const quint32 NonUniformRadialSamplingCorrected = 0x00189766;  // (0018,9766) CS
+  const quint32 SensitivityCalibrated = 0x00189767;              // (0018,9767) CS
+  const quint32 DetectorNormalizationCorrection = 0x00189768;    // (0018,9768) CS
   const quint32 SeriesInstanceUID = 0x0020000E;                  // (0020,000E) UI
   const quint32 SeriesNumber = 0x00200011;                       // (0020,0011) IS
   const quint32 AcquisitionNumber = 0x00200012;                  // (0020,0012) IS
@@ -82,6 +94,7 @@ namespace DicomTag {
   const quint32 Rows = 0x00280010;                               // (0028,0010) US
   const quint32 Columns = 0x00280011;                            // (0028,0011) US
   const quint32 PixelSpacing = 0x00280030;                       // (0028,0030) DS
+  const quint32 CorrectedImage = 0x00280051;                     // (0028,0051) CS
   const quint32 BitsAllocated = 0x00280100;                      // (0028,0100) US
   const quint32 BitsStored = 0x00280101;                         // (0028,0101) US
   const quint32 HighBit = 0x00280102;                            // (0028,0102) US
@@ -96,6 +109,7 @@ namespace DicomTag {
   const quint32 SliceVector = 0x00540080;                        // (0054,0080) US
   const quint32 NumberOfSlices = 0x00540081;                     // (0054,0081) US
   const quint32 Units = 0x00541001;                              // (0054,1001) CS
+  const quint32 DecayCorrection = 0x00541102;                    // (0054,1102) CS
   const quint32 FrameReferenceTime = 0x00541300;                 // (0054,1300) DS
   const quint32 ImageIndex = 0x00541330;                         // (0054,1330) US
   const quint32 GridFrameOffsetVector = 0x3004000C;              // (3004,000C) DS

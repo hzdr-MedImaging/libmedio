@@ -2054,18 +2054,19 @@ void TestDicomWriter::gatedSource()
 void TestDicomWriter::multiFrameSource_data()
 {
   QTest::addColumn<QString>("name");
-  QTest::addColumn<bool>("decayCorrection");   // the attributes tell the decay correction
+  QTest::addColumn<QStringList>("corrections");   // the terms of Corrected Image
 
-  // (an Enhanced PET image tells its decay correction with elements of its own, which are
-  // kept in the section "DICOM"; they are not the DecayCorrection of the attributes)
-  QTest::newRow("Enhanced PET") << "enhanced-pet" << false;
-  QTest::newRow("Legacy Converted Enhanced PET") << "legacy-pet" << true;
+  // (an Enhanced PET image tells its corrections with elements of its own, which are the
+  // attributes CorrectedImage and DecayCorrection: see generate_fixtures.py)
+  QTest::newRow("Enhanced PET") << "enhanced-pet"
+                                << (QStringList() << "DECY" << "ATTN" << "SCAT" << "DTIM" << "CLN" << "RAN" << "DCAL" << "NORM");
+  QTest::newRow("Legacy Converted Enhanced PET") << "legacy-pet" << QStringList();
 }
 
 void TestDicomWriter::multiFrameSource()
 {
   QFETCH(QString, name);
-  QFETCH(bool, decayCorrection);
+  QFETCH(QStringList, corrections);
 
   const QString source = fixture("series/" + name);
   const QString target = m_tmp.filePath("from-" + name);
@@ -2127,7 +2128,13 @@ void TestDicomWriter::multiFrameSource()
     if(key != "SeriesInstanceUID" && key != "Frames" && key != "DICOM")
       QVERIFY2(b.value(key) == a.value(key), qPrintable(key));
   }
-  QCOMPARE(b.value("DecayCorrection").toString(), decayCorrection ? QString("START") : QString("NONE"));
+  // the corrections: the values are corrected for the decay to the start of the acquisition
+  QCOMPARE(a.value("DecayCorrection").toString(), QString("START"));
+  QCOMPARE(b.value("DecayCorrection").toString(), QString("START"));
+  QStringList terms;
+  foreach(const QJsonValue& term, b.value("CorrectedImage").toArray())
+    terms << term.toString();
+  QCOMPARE(terms, corrections);
 
   const QJsonArray framesA = a.value("Frames").toArray(), framesB = b.value("Frames").toArray();
   QCOMPARE(framesB.size(), framesA.size());
@@ -2136,8 +2143,7 @@ void TestDicomWriter::multiFrameSource()
     const QJsonObject frameA = framesA.at(f).toObject(), frameB = framesB.at(f).toObject();
     QCOMPARE(frameB.value("ActualFrameDuration"), frameA.value("ActualFrameDuration"));
     QVERIFY(frameA.contains("DecayFactor"));
-    // (images without decay correction have no decay factor)
-    QCOMPARE(frameB.value("DecayFactor"), decayCorrection ? frameA.value("DecayFactor") : QJsonValue(QJsonValue::Undefined));
+    QCOMPARE(frameB.value("DecayFactor"), frameA.value("DecayFactor"));
     if(frameA.contains("DeadTimeFactor"))
       QCOMPARE(frameB.value("DeadTimeFactor"), frameA.value("DeadTimeFactor"));
     if(frameA.contains("FrameReferenceTime"))

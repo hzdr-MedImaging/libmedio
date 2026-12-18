@@ -151,10 +151,33 @@ files once. Only the frames that are needed are read from a file.
     (`Bq/ml` is `BQML`, `{counts}` is `CNTS`, `g/ml` is `GML`, ...), and
     `AcquisitionDateTime` of an image without one is the Frame Acquisition
     DateTime of its first frame.
-  - The elements of the Enhanced objects are given as they are, in the section
-    `DICOM`; they are not translated into the elements and attributes of the
-    single images (e.g. Decay Corrected of an Enhanced PET image is not the
-    attribute `DecayCorrection`).
+  - The corrections of an Enhanced PET image, which tells each of them with an
+    element of its own (PS3.3 C.8.22.3), are the attributes a PET image of a
+    series of single images has, if the image does not have their elements:
+    - `CorrectedImage` has the term of every correction the image says to be
+      made (`YES`), in this order: `DECY` (Decay Corrected), `ATTN` (Attenuation
+      Corrected), `SCAT` (Scatter Corrected), `DTIM` (Dead Time Corrected),
+      `MOTN` (Gantry Motion Corrected), `PMOT` (Patient Motion Corrected), `CLN`
+      (Count Loss Normalization Corrected), `RAN` (Randoms Corrected), `RADL`
+      (Non-uniform Radial Sampling Corrected), `DCAL` (Sensitivity Calibrated),
+      `NORM` (Detector Normalization Correction).
+    - `DecayCorrection` is `NONE` if Decay Corrected is `NO`. If it is `YES`, it
+      tells the time of Decay Correction DateTime (the attribute
+      `DecayCorrectionDateTime`): `START` if that is the start of the
+      acquisition (Acquisition DateTime) or the date and time of the series,
+      `ADMIN` if it is the start of the administration (Radiopharmaceutical
+      Start DateTime), each within a second. The times are compared with their
+      time zones (their own one or Timezone Offset From UTC); a time with a
+      zone is not compared with one without. DICOM has no term for another
+      time: then there is no `DecayCorrection`, `CorrectedImage` has `DECY`
+      and `DecayCorrectionDateTime` tells the time.
+    So a series of single images written of an Enhanced PET image has its
+    corrections.
+  - The other elements of the Enhanced objects are given as they are, in the
+    section `DICOM`, also those of the corrections; they are not translated
+    into the elements and attributes of the single images (e.g. the
+    Reconstruction Algorithm of the PET Reconstruction Sequence is not the
+    attribute `ReconstructionMethod`).
 - **NM images**: reconstructed tomographic images (Image Type `RECON TOMO` and
   `RECON GATED TOMO`). The first slice has the Image Position and Orientation
   (Patient) of the Detector Information Sequence, the slice of every frame is
@@ -771,6 +794,12 @@ every frame) and with pydicom, which gives every pixel of every frame at its
 position, and are compared with the series of single images of the same
 source; a Legacy Converted Enhanced PET Image highdicom makes of the test
 series is read as the series is (`python/tests/test_dicom_write.py`).
+
+The Enhanced PET image of the fixtures tells its corrections with the elements
+of that object; the attributes expected of it are those of
+`generate_fixtures.py`, and copies of the image changed with pydicom have
+other corrections, times of the decay correction and time zones
+(`python/tests/test_dicom.py`).
 
 Written series are compared with what was written by reading their files
 element by element (`testsuite/dicom/testDicomWriter.cpp`), and with pydicom

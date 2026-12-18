@@ -124,6 +124,80 @@ QByteArray dateTimeValue(const CDicomDataSet& d, const QString& da, const QStrin
   return value.toLatin1();
 }
 
+// a date and time (DT) of a data set in ms since 1970: UTC if it has a time zone, its own
+// one or the one of the data set (zoned), otherwise as it is written
+bool instant(const CDicomDataSet& d, const QString& dt, qint64& ms, bool& zoned)
+{
+  if(dateTime(dt, ms) == false)
+    return false;
+
+  QString zone = dt.trimmed().right(5);
+  if(QRegExp("^[+-]\\d{4}$").exactMatch(zone) == false)
+    zone = d.text(DicomTag::TimezoneOffsetFromUTC).trimmed();
+  zoned = QRegExp("^[+-]\\d{4}$").exactMatch(zone);
+  if(zoned) {
+    const qint64 offset = (zone.mid(1, 2).toInt() * 60 + zone.mid(3, 2).toInt()) * Q_INT64_C(60000);
+    ms -= (zone[0] == QChar('-')) ? -offset : offset;
+  }
+  return true;
+}
+
+// true if two dates and times (DT) of a data set are the same time, within a second
+bool sameInstant(const CDicomDataSet& d, const QString& dt, const QString& other)
+{
+  qint64 a = 0, b = 0;
+  bool zonedA = false, zonedB = false;
+  return instant(d, dt, a, zonedA) && instant(d, other, b, zonedB) && zonedA == zonedB && qAbs(a - b) < 1000;
+}
+
+// The corrections of an Enhanced PET image (PS3.3 C.8.22.3) as a PET image of a series of
+// single images gives them (C.8.9.1), if it does not have these elements: Corrected Image
+// has the term of every correction the image says to be made, and Decay Correction tells
+// the time of Decay Correction DateTime: the start of the acquisition (or the date and time
+// of the series, the reference of the times of single images) or the start of the
+// administration. There is no term for another time.
+void setCorrections(CDicomDataSet& d)
+{
+  static const struct { quint32 tag; const char* term; } corrections[] = {
+    { DicomTag::DecayCorrected, "DECY" },                    { DicomTag::AttenuationCorrected, "ATTN" },
+    { DicomTag::ScatterCorrected, "SCAT" },                  { DicomTag::DeadTimeCorrected, "DTIM" },
+    { DicomTag::GantryMotionCorrected, "MOTN" },             { DicomTag::PatientMotionCorrected, "PMOT" },
+    { DicomTag::CountLossNormalizationCorrected, "CLN" },    { DicomTag::RandomsCorrected, "RAN" },
+    { DicomTag::NonUniformRadialSamplingCorrected, "RADL" }, { DicomTag::SensitivityCalibrated, "DCAL" },
+    { DicomTag::DetectorNormalizationCorrection, "NORM" }
+  };
+
+  if(d.text(DicomTag::CorrectedImage).isEmpty()) {
+    QByteArray terms;
+    for(unsigned i=0; i < sizeof(corrections) / sizeof(corrections[0]); i++) {
+      if(d.text(corrections[i].tag) == "YES")
+        terms += (terms.isEmpty() ? "" : "\\") + QByteArray(corrections[i].term);
+    }
+    if(terms.isEmpty() == false)
+      d.insert(CDicomDataSet::Element(DicomTag::CorrectedImage, "CS", terms));
+  }
+
+  const QString corrected = d.text(DicomTag::DecayCorrected);
+  if(d.text(DicomTag::DecayCorrection).isEmpty() == false || (corrected != "YES" && corrected != "NO"))
+    return;
+
+  QByteArray term;
+  if(corrected == "NO") {
+    term = "NONE";
+  } else {
+    const QString time = d.text(DicomTag::DecayCorrectionDateTime);
+    const CDicomDataSet::Element* sequence = d.find(DicomTag::RadiopharmaceuticalInformationSequence);
+    if(sameInstant(d, time, d.text(DicomTag::AcquisitionDateTime)) ||
+       sameInstant(d, time, QString::fromLatin1(dateTimeValue(d, d.text(DicomTag::SeriesDate), d.text(DicomTag::SeriesTime)))))
+      term = "START";
+    else if(sequence != NULL && sequence->items.isEmpty() == false &&
+            sameInstant(d, time, sequence->items.first().text(DicomTag::RadiopharmaceuticalStartDateTime)))
+      term = "ADMIN";
+  }
+  if(term.isEmpty() == false)
+    d.insert(CDicomDataSet::Element(DicomTag::DecayCorrection, "CS", term));
+}
+
 // a time or a date and time of the attributes without the zeros at the end of the
 // fraction of its seconds ("17:40:00.000000" is "17:40:00"), as the other formats give them
 QString withoutFractionZeros(const QString& text)
@@ -1626,6 +1700,9 @@ bool CDicomSeries::setAttributes(QString& error)
         }
       }
     }
+
+    // the corrections an Enhanced PET image tells with elements of its own
+    setCorrections(d);
 
     m_attributes = attributesOf(d, CMedIOHeaderDictionary::MainHeader);
   }

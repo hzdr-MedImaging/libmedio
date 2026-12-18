@@ -1218,6 +1218,18 @@
    {
     "attributes": {
      "AcquisitionDateTime": "2026-06-03T17:04:56.25",
+     "CorrectedImage": [
+      "DECY",
+      "ATTN",
+      "SCAT",
+      "DTIM",
+      "CLN",
+      "RAN",
+      "DCAL",
+      "NORM"
+     ],
+     "DecayCorrection": "START",
+     "DecayCorrectionDateTime": "2026-06-03T17:04:56.25",
      "PatientName": "Series^Test",
      "RadionuclideHalfLife": 6586.2,
      "Radiopharmaceutical": "FDG",
@@ -1230,7 +1242,11 @@
     "dicom_section": {
      "AttenuationCorrected": "YES",
      "ContentQualification": "RESEARCH",
+     "CountLossNormalizationCorrected": "YES",
+     "DeadTimeCorrected": "YES",
      "DecayCorrected": "YES",
+     "DetectorNormalizationCorrection": "YES",
+     "GantryMotionCorrected": "NO",
      "ImageType": [
       "ORIGINAL",
       "PRIMARY",
@@ -1238,6 +1254,7 @@
       "NONE"
      ],
      "Modality": "PT",
+     "NonUniformRadialSamplingCorrected": "NO",
      "PETFrameTypeSequence": [
       {
        "FrameType": [
@@ -1248,8 +1265,12 @@
        ]
       }
      ],
+     "PatientMotionCorrected": "NO",
+     "RandomsCorrected": "YES",
      "RescaleType": "US",
      "SOPClassUID": "1.2.840.10008.5.1.4.1.1.130",
+     "ScatterCorrected": "YES",
+     "SensitivityCalibrated": "YES",
      "SeriesDate": "20260603",
      "SeriesTime": "170456.000000",
      "SliceSensitivityFactor": 1.0,
