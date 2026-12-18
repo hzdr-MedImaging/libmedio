@@ -221,6 +221,36 @@ c++ -std=c++11 -fPIC app.cpp -o app $(pkg-config --cflags --libs medio)
 Qt5 requires position independent code (`-fPIC`); the CMake targets add it.
 The conda package has the shared library only.
 
+#### Static library
+
+`libmedio.a` does not bring its dependencies: an application that links it
+also links Qt5Core, zlib, pthread, librtdebug (Debug builds of libmedio) and,
+if libmedio was built with HDF5 support (`libmedio_HAS_HDF5`), the HDF5
+library. Otherwise linking fails with undefined symbols such as `H5Pcreate`.
+The CMake target `libmedio::medio-static` brings all of them. With pkg-config
+they are in `Libs.private` of `medio.pc` and only given with `--static`; as
+`-lmedio` selects `libmedio.so` where it is installed next to `libmedio.a`,
+the archive is named explicitly (`-l:` of the GNU and LLVM linkers):
+
+```bash
+c++ -std=c++11 -fPIC app.cpp -o app \
+    $(pkg-config --static --cflags --libs medio | sed 's/-lmedio /-l:libmedio.a /')
+```
+
+`Libs.private` names the HDF5 library that libmedio was built with, usually
+the shared one. To link HDF5 statically as well, take its archive and the
+libraries it needs from the HDF5 compiler wrapper `h5cc` (the pkg-config file
+of HDF5 in Debian/Ubuntu does not list them) and give them after `libmedio.a`:
+
+```bash
+c++ -std=c++11 -fPIC app.cpp -o app $(pkg-config --cflags medio) \
+    -L$(pkg-config --variable=libdir medio) -l:libmedio.a \
+    $(pkg-config --libs Qt5Core) $(h5cc -noshlib -show | cut -d' ' -f2-)
+```
+
+Only one HDF5 library may be loaded in a process: no other library of the
+application may link the shared HDF5 library then.
+
 ### Python and R from source
 
 The Python package is then built from the checkout, the R package compiles
