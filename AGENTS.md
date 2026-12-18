@@ -52,7 +52,8 @@ testsuite/                 # QtTest/CTest test suite
   common/MedIOTestData.h   # enumerates the test data for data-driven tests
   ecat/, nifti/, philips/  # tests per format; nifti/data holds synthetic NIfTI fixtures
   matrix/, attributes/     # format independent matrix access and attributes (CMedIOVolume, CMedIOHeaderDictionary),
-                           # conversions between all writable formats (testConversions)
+                           # conversions between all writable formats (testConversions), the access rights of
+                           # written files and directories (testFileModes)
   tools/                   # the command line tools (medioConvert and its names <source>2<target>, e.g. ecat2nifti)
   interfile/               # Interfile header syntax, image layout, reading the test datasets and writing,
                            # sinograms (data/: planes of a compressed sinogram and their values)

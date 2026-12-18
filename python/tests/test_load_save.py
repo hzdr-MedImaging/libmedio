@@ -25,7 +25,9 @@
 # expected values.
 
 import io
+import os
 import pathlib
+import stat
 
 import numpy as np
 import pytest
@@ -835,6 +837,46 @@ def test_image_errors():
     with pytest.raises(ValueError):
         pmedio.Image(np.zeros(SHAPE, dtype=np.int16), affine=np.eye(3))
 
+
+
+@pytest.mark.skipif(os.name != "posix", reason="access rights of the umask: on Unix")
+@pytest.mark.parametrize("mask", [0o007, 0o022])
+def test_access_rights_of_saved_files(tmp_path, mask):
+    """Files and directories save() writes have the access rights every new file and directory
+    gets, those of the umask of the process (0666 & ~umask, 0777 & ~umask): also the directory
+    of a DICOM series, which is made under a temporary name and must not keep the rights of a
+    temporary directory (0700). A series or multi-frame image that replaces an existing one
+    takes its rights."""
+    def mode(path):
+        return stat.S_IMODE(os.stat(path).st_mode)
+
+    image = pmedio.Image(np.arange(24, dtype=np.float32).reshape(4, 3, 2), affine=np.diag([2.0, 2.0, 3.0, 1.0])[:3],
+                         frame_start=[0.0], frame_duration=[60.0])
+    targets = [("series", {"format": pmedio.Format.DICOM}), ("image.dcm", {}), ("image.nii", {}), ("image.nii.gz", {}),
+               ("image.v", {}), ("header.hv", {})]
+
+    previous = os.umask(mask)
+    try:
+        directory = tmp_path / "results"
+        directory.mkdir()
+        if mode(directory) != 0o777 & ~mask:
+            pytest.skip("the file system has no access rights of the umask")
+        for name, arguments in targets:
+            image.save(directory / name, **arguments)
+        for path in directory.iterdir():
+            assert mode(path) == (0o777 if path.is_dir() else 0o666) & ~mask, path.name
+        assert {mode(path) for path in (directory / "series").iterdir()} == {0o666 & ~mask}
+        assert sorted(path.name for path in directory.iterdir()) == sorted([name for name, _ in targets] + ["header.v"])
+
+        # replaced: the rights of the directory or file that was there
+        for name, arguments in targets:
+            if name in ("series", "image.dcm"):
+                os.chmod(directory / name, 0o750 if name == "series" else 0o640)
+                image.save(directory / name, overwrite=True, **arguments)
+                assert mode(directory / name) == (0o750 if name == "series" else 0o640), name
+        assert {mode(path) for path in (directory / "series").iterdir()} == {0o666 & ~mask}
+    finally:
+        os.umask(previous)
 
 
 def test_save_frame_attributes(tmp_path):

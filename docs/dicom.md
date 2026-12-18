@@ -571,7 +571,9 @@ its frames are the images such a series has.
   a series; nothing is left behind otherwise. An existing file is replaced if
   it is a multi-frame image itself; other files are not (an image of a series
   of single images, files that are no DICOM files), and a directory with the
-  extension `.dcm` is the directory of a series.
+  extension `.dcm` is the directory of a series. A new file has the access
+  rights the umask of the process gives (`0666 & ~umask`), one that replaces a
+  file the rights of that file.
 
 Limits:
 
@@ -600,6 +602,14 @@ Limits:
   images of one DICOM series, and only when the new series is complete. A
   series is not written into a directory with other files or sub directories,
   not over a file, and not into a directory whose parent does not exist.
+- **Access rights** (Unix): the directory and its files are created like every
+  new directory and file, with the rights the umask of the process gives
+  (`0777 & ~umask` and `0666 & ~umask`: `drwxrwx---` and `-rw-rw----` with the
+  umask 007 of a directory a group shares), not for the user alone as a
+  temporary directory usually is. A directory that replaces an existing one
+  takes its access rights, with its set-group-ID and sticky bits, as a file
+  that replaces one does; the files in it are new files with the rights of the
+  umask. Its owner and group are those of a new directory.
 
 ### The images
 

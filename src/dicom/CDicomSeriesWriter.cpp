@@ -25,6 +25,7 @@
 #include "CDicomSeries.h"
 #include "CMedIOHeaderDictionary.h"
 #include "CMedIOHeaderMapping.h"
+#include "MedIOFileMode.h"
 #include "MedIOLimits.h"
 
 #include <QDateTime>
@@ -33,7 +34,6 @@
 #include <QJsonArray>
 #include <QMap>
 #include <QRegExp>
-#include <QTemporaryDir>
 #include <QUuid>
 #include <QtEndian>
 
@@ -378,14 +378,6 @@ QFileInfoList entriesOf(const QString& directory)
   return QDir(directory).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
 }
 
-// a name next to a directory that is not used: the name with a suffix
-QString unusedName(const QString& directory)
-{
-  QTemporaryDir unique(directory + ".XXXXXX");
-  // (the directory made is removed again: only its name is needed)
-  return unique.isValid() ? unique.path() : QString();
-}
-
 } // namespace
 
 //=============================================================================================
@@ -517,14 +509,17 @@ bool CDicomSeriesWriter::begin(const QString& directory, QString& error)
   const bool multiFrame = isMultiFramePath(path);
   bool result = multiFrame ? canWriteFile(path, error) : canWriteInto(path, error);
   if(result) {
-    QTemporaryDir temporary(path + ".XXXXXX");
-    temporary.setAutoRemove(false);
-    if(temporary.isValid()) {
+    // the directory the images are written into, which gets the name of the series when
+    // it is complete (for a multi-frame image: the directory of its pixels, which is
+    // removed). It is created like every new directory, with the access rights the umask
+    // gives, not for the user alone as a QTemporaryDir is.
+    const QString temporary = MedIOFileMode::createDirectory(path);
+    if(temporary.isEmpty() == false) {
       m_directory = path;
-      m_temporary = temporary.path();
+      m_temporary = temporary;
       m_bMultiFrame = multiFrame;
     } else {
-      error = QString("cannot create a directory next to %1: %2").arg(path, temporary.errorString());
+      error = QString("cannot create a directory next to %1").arg(path);
       result = false;
     }
   }
@@ -1577,17 +1572,29 @@ bool CDicomSeriesWriter::finish(QString& error)
         error = QString("%1: %2").arg(m_directory, reason);
     }
   } else if(canWriteInto(m_directory, error)) {
-    // the directory gets its name; one that exists is moved aside until then
+    // the directory gets its name; one that exists is moved aside until then. The new
+    // directory takes the place of the one it replaces with its access rights, as a file
+    // that replaces one does (its files are new ones).
     QString replaced;
+    quint32 own = 0, mode = 0;
+    bool changed = false;
     if(QFileInfo::exists(m_directory)) {
-      replaced = unusedName(m_directory);
+      const bool known = MedIOFileMode::read(m_directory, mode) && MedIOFileMode::read(m_temporary, own);
+      replaced = MedIOFileMode::unusedName(m_directory);
       if(replaced.isEmpty() || QDir().rename(m_directory, replaced) == false) {
         error = QString("cannot replace the directory %1").arg(m_directory);
         replaced.clear();
+      } else if(known && mode != own) {
+        changed = MedIOFileMode::apply(m_temporary, mode);
+        if(changed == false)
+          W("cannot give %s the access rights of the directory it replaces", qPrintable(m_directory));
       }
     }
     if(error.isEmpty() && QDir().rename(m_temporary, m_directory) == false) {
       error = QString("cannot rename the directory %1 to %2").arg(m_temporary, m_directory);
+      // (so that it can be removed)
+      if(changed)
+        MedIOFileMode::apply(m_temporary, own);
       if(replaced.isEmpty() == false)
         QDir().rename(replaced, m_directory);
     } else if(error.isEmpty() && replaced.isEmpty() == false) {
