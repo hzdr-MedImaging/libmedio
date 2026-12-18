@@ -63,6 +63,9 @@ namespace Tag {
   const quint32 ImplementationVersionName = 0x00020013;
   const quint32 SpecificCharacterSet = 0x00080005;
   const quint32 ImageType = 0x00080008;
+  const quint32 ContentDate = 0x00080023;
+  const quint32 ContentTime = 0x00080033;
+  const quint32 CollimatorType = 0x00181181;
   const quint32 AccessionNumber = 0x00080050;
   const quint32 PatientName = 0x00100010;
   const quint32 PatientID = 0x00100020;
@@ -253,6 +256,11 @@ class TestDicomWriter : public QObject
     void attributes();
     void decayCorrection_data();
     void decayCorrection();
+    void timeZone_data();
+    void timeZone();
+    void radionuclideCode_data();
+    void radionuclideCode();
+    void elementsWithDefaults();
     void seriesWithoutFrameTimes();
     void rewrittenSeries();
     void multiFrameSource_data();
@@ -937,6 +945,234 @@ void TestDicomWriter::decayCorrection()
   }
 }
 
+//-----------------------------------------------------------------------------------------
+// The times of a series are written in the time zone of the attribute
+// TimezoneOffsetFromUTC (also given as element of the section DICOM), with that offset:
+// the times of the day, which have no zone of their own, and the dates with times. Without
+// it they are in the zone of AcquisitionDateTime, as before.
+
+void TestDicomWriter::timeZone_data()
+{
+  QTest::addColumn<QString>("offset");         // TimezoneOffsetFromUTC, empty: none
+  QTest::addColumn<bool>("inSection");         // given as element of the section DICOM
+  QTest::addColumn<QString>("seriesDate");
+  QTest::addColumn<QString>("seriesTime");
+  QTest::addColumn<QString>("secondFrame");    // Acquisition Time of the second frame
+  QTest::addColumn<QString>("administration"); // Radiopharmaceutical Start Time
+  QTest::addColumn<QString>("zone");
+
+  // the acquisition starts at 23:50:04.5 UTC, the administration at 22:40:00 UTC, the
+  // second frame 300 s after the first one
+  QTest::newRow("as the attributes") << "" << false << "20261113" << "235004.5" << "235504.5" << "224000" << "+0000";
+  QTest::newRow("+0100") << "+0100" << false << "20261114" << "005004.5" << "005504.5" << "234000" << "+0100";
+  QTest::newRow("+0100, section") << "+0100" << true << "20261114" << "005004.5" << "005504.5" << "234000" << "+0100";
+  QTest::newRow("-0330") << "-0330" << false << "20261113" << "202004.5" << "202504.5" << "191000" << "-0330";
+  QTest::newRow("+0000") << "+0000" << false << "20261113" << "235004.5" << "235504.5" << "224000" << "+0000";
+}
+
+void TestDicomWriter::timeZone()
+{
+  QFETCH(QString, offset);
+  QFETCH(bool, inSection);
+  QFETCH(QString, seriesDate);
+  QFETCH(QString, seriesTime);
+  QFETCH(QString, secondFrame);
+  QFETCH(QString, administration);
+  QFETCH(QString, zone);
+
+  QJsonObject main;
+  main["AcquisitionDateTime"] = "2026-11-13T23:50:04.5Z";
+  main["RadiopharmaceuticalStartDateTime"] = "2026-11-13T22:40:00Z";
+  main["DecayCorrectionDateTime"] = "2026-11-13T23:50:04.5Z";
+  main["Radiopharmaceutical"] = "FDG";
+  main["RadionuclideHalfLife"] = 6586.2;
+  main["CorrectedImage"] = QJsonArray() << "DECY";
+  QJsonObject section;
+  // (the study started before the series: its date and time are given as elements, in
+  // the zone of the series)
+  section["StudyDate"] = "20261113";
+  section["StudyTime"] = "164648.898";
+  if(offset.isEmpty() == false && inSection)
+    section["TimezoneOffsetFromUTC"] = offset;
+  else if(offset.isEmpty() == false)
+    main["TimezoneOffsetFromUTC"] = offset;
+  main["DICOM"] = section;
+
+  const QString name = m_tmp.filePath(QString("zone-%1").arg(QTest::currentDataTag()).replace(' ', '_').replace(',', ""));
+  QString error;
+  QVERIFY2(writeSeriesOf(name, main, QList<QJsonObject>() << QJsonObject() << QJsonObject(), &error), qPrintable(error));
+
+  QList<Image> images;
+  QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), 2 * Nz);
+  const QString day = seriesDate.mid(0, 8);
+  for(int n = 0; n < images.size(); n++)
+  {
+    const CDicomDataSet& d = images[n].d;
+    QCOMPARE(d.text(DicomTag::TimezoneOffsetFromUTC), zone);
+    QCOMPARE(d.text(DicomTag::SeriesDate), seriesDate);
+    QCOMPARE(d.text(DicomTag::SeriesTime), seriesTime);
+    QCOMPARE(d.text(DicomTag::AcquisitionDate), seriesDate);
+    QCOMPARE(d.text(DicomTag::AcquisitionTime), n < Nz ? seriesTime : secondFrame);
+    QCOMPARE(d.text(Tag::ContentDate), d.text(DicomTag::AcquisitionDate));
+    QCOMPARE(d.text(Tag::ContentTime), d.text(DicomTag::AcquisitionTime));
+    QCOMPARE(d.text(DicomTag::StudyDate), QString("20261113"));
+    QCOMPARE(d.text(DicomTag::StudyTime), QString("164648.898"));
+    QCOMPARE(d.text(Tag::DecayCorrection), QString("START"));
+    // the dates with times: in the zone given; as the attributes have them without one
+    QCOMPARE(d.text(0x00189701), offset.isEmpty() ? QString("20261113235004.5+0000") : seriesDate + seriesTime + zone);
+    const CDicomDataSet::Element* sequence = d.find(DicomTag::RadiopharmaceuticalInformationSequence);
+    QVERIFY(sequence != NULL && sequence->items.size() == 1);
+    QCOMPARE(sequence->items[0].text(DicomTag::RadiopharmaceuticalStartTime), administration);
+    const QString administrationDay = (administration > seriesTime) ? QString("20261113") : seriesDate;
+    QCOMPARE(sequence->items[0].text(DicomTag::RadiopharmaceuticalStartDateTime),
+             offset.isEmpty() ? QString("20261113224000+0000") : administrationDay + administration + zone);
+  }
+
+  // read again: the same times
+  QScopedPointer<CMedIOData> written(CMedIODataFactory::create(name));
+  QVERIFY(written.isNull() == false && written->open(QIODevice::ReadOnly));
+  QJsonObject attributes;
+  QVERIFY(written->readAttributes(attributes));
+  QCOMPARE(attributes.value("TimezoneOffsetFromUTC").toString(), zone);
+  QCOMPARE(QDateTime::fromString(attributes.value("AcquisitionDateTime").toString(), Qt::ISODateWithMs).toUTC(),
+           QDateTime::fromString("2026-11-13T23:50:04.5Z", Qt::ISODateWithMs));
+  QCOMPARE(QDateTime::fromString(attributes.value("RadiopharmaceuticalStartDateTime").toString(), Qt::ISODate).toUTC(),
+           QDateTime::fromString("2026-11-13T22:40:00Z", Qt::ISODate));
+  CMedIOVolume first, second;
+  QVERIFY(written->readVolume(first, 1) && written->readVolume(second, 2));
+  QCOMPARE(first.frameStart(), 0.0);
+  QCOMPARE(second.frameStart(), 300.0);
+}
+
+//-----------------------------------------------------------------------------------------
+// The code of the radionuclide: a radionuclide the attributes give by its name only (the
+// code meaning ECAT7 and Interfile files give) gets the code DICOM has for the PET
+// radionuclides (PS3.16 CID 4020, checked against pydicom in testMedIOAttributes); a code
+// of the attributes is written as it is.
+
+void TestDicomWriter::radionuclideCode_data()
+{
+  QTest::addColumn<QJsonObject>("code");
+  QTest::addColumn<QString>("value");
+  QTest::addColumn<QString>("scheme");
+  QTest::addColumn<QString>("meaning");
+
+  QTest::newRow("F-18") << QJsonObject{{"CodeMeaning", "^18^Fluorine"}} << "77004003" << "SCT" << "^18^Fluorine";
+  QTest::newRow("Cu-61") << QJsonObject{{"CodeMeaning", "^61^Copper"}} << "71425003" << "SCT" << "^61^Copper";
+  QTest::newRow("Sc-44") << QJsonObject{{"CodeMeaning", "^44^Scandium"}} << "126600" << "DCM" << "^44^Scandium";
+  // no PET radionuclide of DICOM: no code
+  QTest::newRow("La-133") << QJsonObject{{"CodeMeaning", "^133^Lanthanum"}} << "" << "" << "^133^Lanthanum";
+  QTest::newRow("no radionuclide") << QJsonObject{{"CodeMeaning", "background"}} << "" << "" << "background";
+  // the code of a source
+  QTest::newRow("code of the source")
+      << QJsonObject{{"CodeValue", "C-111A1"}, {"CodingSchemeDesignator", "99SDM"}, {"CodeMeaning", "F^18^[^18^Fluorine]"}}
+      << "C-111A1" << "99SDM" << "F^18^[^18^Fluorine]";
+  QTest::newRow("no code") << QJsonObject() << "" << "" << "";
+}
+
+void TestDicomWriter::radionuclideCode()
+{
+  QFETCH(QJsonObject, code);
+  QFETCH(QString, value);
+  QFETCH(QString, scheme);
+  QFETCH(QString, meaning);
+
+  QJsonObject main;
+  main["Radiopharmaceutical"] = "Tracer";
+  if(code.isEmpty() == false)
+    main["RadionuclideCodeSequence"] = code;
+
+  const QString name = m_tmp.filePath(QString("nuclide-%1").arg(QTest::currentDataTag()).replace(' ', '_'));
+  QString error;
+  QVERIFY2(writeSeriesOf(name, main, QList<QJsonObject>() << QJsonObject(), &error), qPrintable(error));
+
+  QList<Image> images;
+  QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), Nz);
+  foreach(const Image& image, images)
+  {
+    const CDicomDataSet::Element* sequence = image.d.find(DicomTag::RadiopharmaceuticalInformationSequence);
+    QVERIFY(sequence != NULL && sequence->items.size() == 1);
+    // (the element every item has, without items if there is no code)
+    const CDicomDataSet::Element* nuclide = sequence->items[0].find(Tag::RadionuclideCodeSequence);
+    QVERIFY(nuclide != NULL);
+    QCOMPARE(nuclide->items.size(), code.isEmpty() ? 0 : 1);
+    if(code.isEmpty())
+      continue;
+    const CDicomDataSet& item = nuclide->items[0];
+    QCOMPARE(item.text(DicomTag::CodeValue), value);
+    QCOMPARE(item.text(DicomTag::CodingSchemeDesignator), scheme);
+    QCOMPARE(item.text(DicomTag::CodeMeaning), meaning);
+    QCOMPARE(item.contains(DicomTag::CodeValue), value.isEmpty() == false);
+  }
+
+  // read again, the attribute has the code
+  QScopedPointer<CMedIOData> written(CMedIODataFactory::create(name));
+  QVERIFY(written.isNull() == false && written->open(QIODevice::ReadOnly));
+  QJsonObject attributes;
+  QVERIFY(written->readAttributes(attributes));
+  QJsonObject expected = code;
+  if(value.isEmpty() == false)
+  {
+    expected["CodeValue"] = value;
+    expected["CodingSchemeDesignator"] = scheme;
+  }
+  QCOMPARE(attributes.value("RadionuclideCodeSequence").toObject(), expected);
+}
+
+//-----------------------------------------------------------------------------------------
+// Elements of the images that have a default and are those of the section DICOM of the
+// attributes if it gives them: Image Type, Collimator Type, Slice Thickness, Content Date
+// and Time. Number of Time Slices is an element of dynamic series only (PS3.3 C.8.9.1:
+// required if the series is dynamic; dciodvfy reports it as an error in other series).
+
+void TestDicomWriter::elementsWithDefaults()
+{
+  const quint32 NumberOfTimeSlices = 0x00540101;
+
+  for(int variant = 0; variant < 2; variant++)
+  {
+    QJsonObject main;
+    main["AcquisitionDateTime"] = "2026-11-13T16:50:04.958+01:00";
+    QJsonObject section;
+    if(variant == 1)
+    {
+      // a series made by a reconstruction, of a scanner with septa, whose slices are
+      // thinner than their distance of 3 mm
+      section["ImageType"] = QJsonArray() << "ORIGINAL" << "PRIMARY";
+      section["CollimatorType"] = "RING";
+      section["SliceThickness"] = 2.0;
+      section["ContentDate"] = "20261113";
+      section["ContentTime"] = "170000";
+      section["AcquisitionNumber"] = 101001;
+      main["DICOM"] = section;
+    }
+
+    const QString name = m_tmp.filePath(QString("defaults-%1").arg(variant));
+    QString error;
+    QVERIFY2(writeSeriesOf(name, main, QList<QJsonObject>() << QJsonObject(), &error), qPrintable(error));
+    QList<Image> images;
+    QVERIFY2(readImages(name, images, &error), qPrintable(error));
+    QCOMPARE(images.size(), Nz);
+    foreach(const Image& image, images)
+    {
+      const CDicomDataSet& d = image.d;
+      QCOMPARE(d.texts(Tag::ImageType), variant == 0 ? (QStringList() << "DERIVED" << "PRIMARY")
+                                                     : (QStringList() << "ORIGINAL" << "PRIMARY"));
+      QCOMPARE(d.text(Tag::CollimatorType), QString(variant == 0 ? "NONE" : "RING"));
+      QCOMPARE(d.number(DicomTag::SliceThickness), variant == 0 ? 3.0 : 2.0);
+      QCOMPARE(d.text(Tag::ContentDate), QString("20261113"));
+      QCOMPARE(d.text(Tag::ContentTime), QString(variant == 0 ? "165004.958" : "170000"));
+      QCOMPARE(d.text(DicomTag::AcquisitionTime), QString("165004.958"));
+      // (not made up: an element of the source only)
+      QCOMPARE(d.contains(DicomTag::AcquisitionNumber), variant == 1);
+      QCOMPARE(d.texts(Tag::SeriesType), QStringList() << "STATIC" << "IMAGE");
+      QVERIFY(d.contains(NumberOfTimeSlices) == false);
+    }
+  }
+}
+
 void TestDicomWriter::seriesWithoutFrameTimes()
 {
   const QString name = m_tmp.filePath("static");
@@ -1062,7 +1298,7 @@ void TestDicomWriter::rewrittenSeries()
   }
   QJsonObject sectionA = a.value("DICOM").toObject(), sectionB = b.value("DICOM").toObject();
   // (elements a PET image has: empty ones and the defaults of what the source does not tell)
-  const QStringList added = QStringList() << "CorrectedImage" << "CountsSource" << "DecayCorrection" << "Manufacturer"
+  const QStringList added = QStringList() << "ContentDate" << "CorrectedImage" << "CountsSource" << "DecayCorrection" << "Manufacturer"
                                            << "PatientBirthDate" << "PatientGantryRelationshipCodeSequence" << "PatientID"
                                            << "PatientSex" << "PositionReferenceIndicator" << "ReferringPhysicianName"
                                            << "SeriesNumber" << "StudyID";
@@ -1532,6 +1768,11 @@ void TestDicomWriter::slicesOfSource()
         // (the volume written from the planes in the other order is read as the source was)
         QJsonObject a = slicesA.at(k).toObject(), b = slicesB.at(k).toObject();
         QCOMPARE(b.take("ImagePositionPatient").toArray().at(2).toDouble(), a.take("ImagePositionPatient").toArray().at(2).toDouble());
+        // (the images written have a Content Time, which the source does not have: the
+        // start of their acquisition)
+        QJsonObject section = b.value("DICOM").toObject();
+        QCOMPARE(section.take("ContentTime"), section.value("AcquisitionTime"));
+        b["DICOM"] = section;
         QCOMPARE(b, a);
       }
       foreach(const QString& key, QStringList() << "DecayFactor" << "FrameReferenceTime" << "ScatterFractionFactor")

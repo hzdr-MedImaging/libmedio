@@ -20,8 +20,10 @@
 
 # Generates dicom_dictionary.json: tag, VR and VM of the DICOM keywords used
 # as attributes by libmedio (src/CMedIOHeaderDictionary.cpp), taken from the DICOM
-# data dictionary of pydicom as independent source. testMedIOAttributes checks
-# the dictionary of libmedio against this file.
+# data dictionary of pydicom as independent source, and the codes of the PET
+# radionuclides (DICOM PS3.16, context group CID 4020) as pydicom has them.
+# testMedIOAttributes checks the dictionary and the codes of libmedio
+# (src/CMedIOHeaderMapping.cpp) against this file.
 #
 # Usage: python3 generate_dictionary.py [output directory]
 
@@ -31,6 +33,8 @@ import sys
 
 import pydicom
 from pydicom.datadict import dictionary_VM, dictionary_VR, tag_for_keyword
+from pydicom.sr._cid_dict import cid_concepts
+from pydicom.sr._concepts_dict import concepts
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
 
@@ -39,7 +43,7 @@ KEYWORDS = [
     "PatientName", "PatientID", "PatientBirthDate", "PatientSex", "PatientAge",
     "PatientSize", "PatientWeight", "PatientPosition",
     "StudyInstanceUID", "SeriesInstanceUID", "FrameOfReferenceUID", "StudyID",
-    "SeriesNumber", "AccessionNumber", "AcquisitionDateTime", "StudyDescription",
+    "SeriesNumber", "AccessionNumber", "AcquisitionDateTime", "TimezoneOffsetFromUTC", "StudyDescription",
     "SeriesDescription", "InstitutionName", "ReferringPhysicianName",
     "RequestingPhysician", "OperatorsName",
     "Manufacturer", "ManufacturerModelName", "DeviceSerialNumber", "SoftwareVersions",
@@ -63,11 +67,24 @@ def entry(keyword):
             "vr": dictionary_VR(tag), "vm": dictionary_VM(tag)}
 
 
+def context_group(cid):
+    """The codes of a context group: code meaning -> code value and coding scheme."""
+    codes = {}
+    for scheme, names in cid_concepts[cid].items():
+        for name in names:
+            for value, (meaning, cids) in concepts[scheme][name].items():
+                if cid in cids:
+                    codes[meaning] = {"CodeValue": value, "CodingSchemeDesignator": scheme}
+    return {meaning: codes[meaning] for meaning in sorted(codes)}
+
+
 def main():
     result = {
         "generator": "pydicom %s" % pydicom.__version__,
         "keys": {k: entry(k) for k in KEYWORDS},
         "sequences": {k: entry(k) for k in SEQUENCES},
+        # CID 4020 "PET Radionuclide"
+        "pet_radionuclides": context_group(4020),
     }
     with open(os.path.join(OUT, "dicom_dictionary.json"), "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)

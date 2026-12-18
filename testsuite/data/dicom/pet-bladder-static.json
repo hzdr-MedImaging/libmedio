@@ -83,6 +83,10 @@
         "DECY",
         "RAN"
       ],
+      "SeriesType": [
+        "WHOLE BODY",
+        "IMAGE"
+      ],
       "ConvolutionKernel": [
         "GAUSSIAN 2 2"
       ],

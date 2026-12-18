@@ -222,6 +222,13 @@ void radionuclideNames(const QString& nuclide, QString& isotope, QString& meanin
 //! meaning "^133^Lanthanum"), undefined if the name is not recognized
 QJsonValue radionuclideCode(const QString& name);
 
+//! Code of a PET radionuclide given by a name as for bidsRadionuclide() ("F-18",
+//! "^18^Fluorine"): the code value, coding scheme designator and code meaning of
+//! DICOM PS3.16 CID 4020 "PET Radionuclide" (F-18: "77004003", "SCT",
+//! "^18^Fluorine"); undefined for a radionuclide the context group does not have
+//! ("La-133") and for names that are not recognized
+QJsonValue petRadionuclideCode(const QString& name);
+
 //! isotope name ("La-133") of a RadionuclideCodeSequence (of its code
 //! meaning), empty if it is not recognized
 QString isotopeOfRadionuclideCode(const QJsonValue& code);

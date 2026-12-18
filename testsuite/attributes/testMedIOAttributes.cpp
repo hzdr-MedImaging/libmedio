@@ -111,6 +111,7 @@ class TestMedIOAttributes : public QObject
 
   private slots:
     void dictionary();
+    void petRadionuclideCodes();
     void tags_data();
     void tags();
     void keyLookup();
@@ -214,6 +215,34 @@ void TestMedIOAttributes::dictionary()
 
 //---------------------------------------------------------------------------------------------
 // tags as number and as string
+
+// The codes of the PET radionuclides, which DICOM series are written with: those of DICOM
+// PS3.16 CID 4020 "PET Radionuclide" as pydicom has them (data/dicom_dictionary.json).
+void TestMedIOAttributes::petRadionuclideCodes()
+{
+  QFile file(QString(ATTRIBUTES_TEST_DATA_DIR) + "/dicom_dictionary.json");
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  const QJsonObject expected = QJsonDocument::fromJson(file.readAll()).object()["pet_radionuclides"].toObject();
+  QVERIFY(expected.size() >= 30);
+
+  for(QJsonObject::const_iterator it = expected.constBegin(); it != expected.constEnd(); ++it) {
+    // by the code meaning ("^18^Fluorine") and by the name of the isotope ("F-18")
+    QJsonObject code = it.value().toObject();
+    code["CodeMeaning"] = it.key();
+    QVERIFY2(MedIOHeaderMapping::petRadionuclideCode(it.key()).toObject() == code, qPrintable(it.key()));
+    const QString isotope = MedIOHeaderMapping::isotopeOfRadionuclideCode(code);
+    QVERIFY2(isotope.isEmpty() == false, qPrintable(it.key()));
+    QVERIFY2(MedIOHeaderMapping::petRadionuclideCode(isotope).toObject() == code, qPrintable(isotope));
+  }
+  QCOMPARE(MedIOHeaderMapping::petRadionuclideCode("F-18").toObject(),
+           (QJsonObject{{"CodeValue", "77004003"}, {"CodingSchemeDesignator", "SCT"}, {"CodeMeaning", "^18^Fluorine"}}));
+  QCOMPARE(MedIOHeaderMapping::petRadionuclideCode("18F"), MedIOHeaderMapping::petRadionuclideCode("Fluorine-18"));
+
+  // radionuclides the context group does not have get no code
+  foreach(const QString& name, QStringList() << "La-133" << "Tc-99m" << "Lu-177" << "I-131" << "I-123" << "F-19" << "Tc-94"
+                                             << "Mn-51m" << "N/A" << "")
+    QVERIFY2(MedIOHeaderMapping::petRadionuclideCode(name).isUndefined(), qPrintable(name));
+}
 
 void TestMedIOAttributes::tags_data()
 {

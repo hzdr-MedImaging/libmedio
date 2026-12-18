@@ -103,6 +103,10 @@
         "DECY",
         "RAN"
       ],
+      "SeriesType": [
+        "DYNAMIC",
+        "IMAGE"
+      ],
       "ConvolutionKernel": [
         "GAUSSIAN 2 2"
       ],

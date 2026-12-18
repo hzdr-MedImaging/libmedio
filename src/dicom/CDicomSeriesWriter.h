@@ -86,9 +86,15 @@
 //!   the slice at its position in place of those of the frame. They are left out if
 //!   the slices of the volume are not at these positions (a volume that was resampled
 //!   or cut),
+//! - the time zone: with the attribute TimezoneOffsetFromUTC all times of the series
+//!   are written in that zone (the times of the day, and the dates with times, which
+//!   have an offset of their own),
+//! - the code of a PET radionuclide that is only given by its name (the code meaning):
+//!   the one of DICOM PS3.16 CID 4020 (MedIOHeaderMapping::petRadionuclideCode()),
 //! - the elements a PET image has to have, with the values of the attributes or
 //!   defaults (Series Type DYNAMIC or STATIC, Units NONE, Counts Source EMISSION, Decay
-//!   Correction NONE, Image Type DERIVED\PRIMARY), and empty where DICOM allows it.
+//!   Correction NONE, Image Type DERIVED\PRIMARY, Collimator Type NONE, Content Date
+//!   and Time the start of the acquisition of the image), and empty where DICOM allows it.
 //!   Decay Factor is written for decay corrected images only: the one of the attributes,
 //!   or the factor of the half life for a correction to the start of the series.
 //!

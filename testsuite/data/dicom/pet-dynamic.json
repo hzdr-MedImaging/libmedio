@@ -123,6 +123,10 @@
         "DECY",
         "RAN"
       ],
+      "SeriesType": [
+        "DYNAMIC",
+        "IMAGE"
+      ],
       "ConvolutionKernel": [
         "ALL_PASS 0.0 0.0"
       ],

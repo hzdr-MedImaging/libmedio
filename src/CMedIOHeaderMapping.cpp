@@ -530,6 +530,66 @@ QJsonValue radionuclideCode(const QString& name)
   return code(QString(), QString(), QString(), meaning);
 }
 
+namespace {
+
+// The codes of the PET radionuclides: DICOM PS3.16, context group CID 4020 "PET
+// Radionuclide" (BIDS radionuclide, code value, coding scheme designator: SNOMED CT or
+// DICOM). The attributes test checks the table against the context group of pydicom
+// (testsuite/attributes/data/dicom_dictionary.json).
+const struct { const char* nuclide; const char* value; const char* scheme; } petRadionuclides[] = {
+  { "C11",   "40565003",  "SCT"  },   // ^11^Carbon
+  { "N13",   "21576001",  "SCT"  },   // ^13^Nitrogen
+  { "O14",   "424875009", "SCT"  },   // ^14^Oxygen
+  { "O15",   "129504001", "SCT"  },   // ^15^Oxygen
+  { "F18",   "77004003",  "SCT"  },   // ^18^Fluorine
+  { "Na22",  "71633006",  "SCT"  },   // ^22^Sodium
+  { "K38",   "423764008", "SCT"  },   // ^38^Potassium
+  { "Sc43",  "126605",    "DCM"  },   // ^43^Scandium
+  { "Sc44",  "126600",    "DCM"  },   // ^44^Scandium
+  { "Ti45",  "75696008",  "SCT"  },   // ^45^Titanium
+  { "Mn51",  "126601",    "DCM"  },   // ^51^Manganese
+  { "Fe52",  "69089000",  "SCT"  },   // ^52^Iron
+  { "Mn52",  "37225000",  "SCT"  },   // ^52^Manganese
+  { "Mn52m", "126607",    "DCM"  },   // ^52m^Manganese
+  { "Cu60",  "425364008", "SCT"  },   // ^60^Copper
+  { "Cu61",  "71425003",  "SCT"  },   // ^61^Copper
+  { "Cu62",  "422934004", "SCT"  },   // ^62^Copper
+  { "Zn62",  "65054007",  "SCT"  },   // ^62^Zinc
+  { "Cu64",  "3932008",   "SCT"  },   // ^64^Copper
+  { "Ga66",  "79477007",  "SCT"  },   // ^66^Gallium
+  { "Ga68",  "35337001",  "SCT"  },   // ^68^Gallium
+  { "Ge68",  "53315004",  "SCT"  },   // ^68^Germanium
+  { "As70",  "126602",    "DCM"  },   // ^70^Arsenic
+  { "As72",  "2705002",   "SCT"  },   // ^72^Arsenic
+  { "Se73",  "87437000",  "SCT"  },   // ^73^Selenium
+  { "Br75",  "17910003",  "SCT"  },   // ^75^Bromine
+  { "Br76",  "79523006",  "SCT"  },   // ^76^Bromine
+  { "Br77",  "86521004",  "SCT"  },   // ^77^Bromine
+  { "Rb82",  "79197006",  "SCT"  },   // ^82^Rubidium
+  { "Y86",   "10738001",  "SCT"  },   // ^86^Yttrium
+  { "Zr89",  "63360001",  "SCT"  },   // ^89^Zirconium
+  { "Nb90",  "126603",    "DCM"  },   // ^90^Niobium
+  { "Y90",   "14691008",  "SCT"  },   // ^90^Yttrium
+  { "Tc94m", "424079002", "SCT"  },   // ^94m^Technetium
+  { "I124",  "40937006",  "SCT"  },   // ^124^Iodine
+  { "Tb152", "126606",    "DCM"  },   // ^152^Terbium
+};
+
+} // namespace
+
+QJsonValue petRadionuclideCode(const QString& name)
+{
+  const QString nuclide = bidsRadionuclide(name);
+  QString isotope, meaning;
+  radionuclideNames(nuclide, isotope, meaning);
+  for(unsigned i=0; i < sizeof(petRadionuclides) / sizeof(petRadionuclides[0]) && meaning.isEmpty() == false; i++) {
+    if(nuclide == QLatin1String(petRadionuclides[i].nuclide))
+      return code(QString::fromLatin1(petRadionuclides[i].value), QString::fromLatin1(petRadionuclides[i].scheme), QString(),
+                  meaning);
+  }
+  return QJsonValue(QJsonValue::Undefined);
+}
+
 QString isotopeOfRadionuclideCode(const QJsonValue& code)
 {
   QString isotope, meaning;

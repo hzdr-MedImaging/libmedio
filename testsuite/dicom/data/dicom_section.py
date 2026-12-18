@@ -92,7 +92,7 @@ MAX_SLICE_SIZE = 256
 MAIN_ATTRIBUTES = [
     'PatientName', 'PatientID', 'PatientBirthDate', 'PatientSex', 'PatientAge', 'PatientSize', 'PatientWeight',
     'PatientPosition', 'StudyInstanceUID', 'SeriesInstanceUID', 'FrameOfReferenceUID', 'StudyID', 'SeriesNumber',
-    'AccessionNumber', 'AcquisitionDateTime', 'StudyDescription', 'SeriesDescription', 'InstitutionName',
+    'AccessionNumber', 'AcquisitionDateTime', 'TimezoneOffsetFromUTC', 'StudyDescription', 'SeriesDescription', 'InstitutionName',
     'ReferringPhysicianName', 'RequestingPhysician', 'OperatorsName', 'Manufacturer', 'ManufacturerModelName',
     'DeviceSerialNumber', 'SoftwareVersions', 'SeriesType', 'Units', 'DecayCorrection', 'DecayCorrectionDateTime',
     'CorrectedImage', 'ReconstructionMethod', 'ReconstructionDiameter', 'AttenuationCorrectionMethod',

@@ -83,6 +83,10 @@
         "DECY",
         "RAN"
       ],
+      "SeriesType": [
+        "WHOLE BODY",
+        "IMAGE"
+      ],
       "ConvolutionKernel": [
         "ALL_PASS 0.0 0.0"
       ],

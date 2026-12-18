@@ -506,6 +506,22 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
       json["ReconstructionDiameter"] = diameter;
   }
 
+  // Siemens: a whole body acquisition, as the DICOM series of the reconstructions say it
+  // (also for one bed position); several time frames are a dynamic series
+  if(siemens)
+  {
+    double frames = 0.0;
+    double beds = 0.0;
+    toNumber(lookup(sources, QStringList() << "number of time frames").trimmed(), &frames);
+    toNumber(lookup(sources, QStringList() << "number of horizontal bed offsets").trimmed(), &beds);
+    const QString exam = lookup(sources, QStringList() << "exam type").simplified().toLower();
+    const QString translation = lookup(sources, QStringList() << "horizontal bed translation").simplified().toLower();
+    if(frames > 1.0)
+      json["SeriesType"] = QJsonArray() << QString("DYNAMIC") << QString("IMAGE");
+    else if(exam == "wholebody" || exam == "whole body" || translation == "continuous" || beds > 1.0)
+      json["SeriesType"] = QJsonArray() << QString("WHOLE BODY") << QString("IMAGE");
+  }
+
   // the corrections the header says were applied, with the terms of DICOM
   bool listed = false;
   const QJsonArray corrected = correctedImage(sources, &listed);

@@ -24,6 +24,7 @@
 #include "CDicomInstance.h"
 #include "CDicomSeries.h"
 #include "CMedIOHeaderDictionary.h"
+#include "CMedIOHeaderMapping.h"
 #include "MedIOLimits.h"
 
 #include <QDateTime>
@@ -140,6 +141,24 @@ QByteArray zoneValue(int zone)
   const int minutes = qAbs(zone);
   return QString("%1%2%3").arg(zone < 0 ? "-" : "+").arg(minutes / 60, 2, 10, QChar('0')).arg(minutes % 60, 2, 10, QChar('0'))
          .toLatin1();
+}
+
+QByteArray dateValue(qint64 us);
+QByteArray timeValue(qint64 us);
+
+// a date and time (DT) with an offset from UTC as the same time in a time zone (minutes);
+// values without offset, which are local times, and other values are returned as they are
+QByteArray dateTimeInZone(const QByteArray& value, int zone)
+{
+  QRegExp dt("^(\\d{8})(\\d{6}(?:\\.\\d{1,6})?)([+-]\\d{4})$");
+  qint64 us = 0;
+  int offset = 0;
+  if(dt.exactMatch(QString::fromLatin1(value).trimmed()) == false || parseDateTime(dt.cap(1), dt.cap(2), us) == false ||
+     parseZone(dt.cap(3), offset) == false)
+    return value;
+
+  us += (zone - offset) * 60 * Second;
+  return dateValue(us) + timeValue(us) + zoneValue(zone);
 }
 
 // the fraction of the second of a time (0..999999 microseconds)
@@ -572,6 +591,14 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
   // data set: of the source, the start of the acquisition, or now
   int zone = 0;
   bool zoneKnown = parseZone(d.text(DicomTag::TimezoneOffsetFromUTC), zone);
+  // (a time zone the attributes give is the one of all times of the series)
+  const bool zoneGiven = zoneKnown;
+  if(zoneGiven) {
+    foreach(const CDicomDataSet::Element& e, d.elements()) {
+      if(e.vr == "DT")
+        d.insert(CDicomDataSet::Element(e.tag, "DT", dateTimeInZone(e.value, zone)));
+    }
+  }
   qint64 reference = 0;
   bool attributeZone = false;
   int attributeOffset = 0;
@@ -627,8 +654,28 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
         start += (zone - attributeOffset) * 60 * Second;
       item.insert(CDicomDataSet::Element(DicomTag::RadiopharmaceuticalStartTime, "TM", timeValue(start)));
     }
+    if(zoneGiven) {
+      foreach(const CDicomDataSet::Element& e, item.elements()) {
+        if(e.vr == "DT")
+          item.insert(CDicomDataSet::Element(e.tag, "DT", dateTimeInZone(e.value, zone)));
+      }
+    }
     // (the code of the radionuclide is an element every item has, with or without value)
     require(item, Tag::RadionuclideCodeSequence, "SQ");
+    // A radionuclide that is only given by its name (the code meaning made of the name of
+    // the isotope of an ECAT7 or Interfile file) gets its code of the PET radionuclides
+    // of DICOM, if it has one
+    CDicomDataSet::Element nuclide = *item.find(Tag::RadionuclideCodeSequence);
+    if(nuclide.vr == "SQ" && nuclide.items.size() == 1 && nuclide.items[0].text(DicomTag::CodeValue).isEmpty() &&
+       nuclide.items[0].text(DicomTag::CodingSchemeDesignator).isEmpty()) {
+      const QJsonObject code = MedIOHeaderMapping::petRadionuclideCode(nuclide.items[0].text(DicomTag::CodeMeaning)).toObject();
+      if(code.isEmpty() == false) {
+        nuclide.items[0].insert(CDicomDataSet::Element(DicomTag::CodeValue, "SH", code.value("CodeValue").toString().toLatin1()));
+        nuclide.items[0].insert(CDicomDataSet::Element(DicomTag::CodingSchemeDesignator, "SH",
+                                                       code.value("CodingSchemeDesignator").toString().toLatin1()));
+        item.insert(nuclide);
+      }
+    }
     d.insert(radiopharmaceutical);
   }
 
@@ -706,7 +753,10 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
   require(d, Tag::PatientID, "LO");
   require(d, Tag::PatientBirthDate, "DA");
   require(d, Tag::PatientSex, "CS");
-  require(d, Tag::CollimatorType, "CS");
+  // (the images of PET scanners without septa, which is what is known of an image
+  // without this element)
+  if(d.text(Tag::CollimatorType).isEmpty())
+    d.insert(CDicomDataSet::Element(Tag::CollimatorType, "CS", "NONE"));
   require(d, Tag::StudyID, "SH");
   require(d, DicomTag::SeriesNumber, "IS");
   require(d, Tag::PositionReferenceIndicator, "LO");
@@ -900,6 +950,12 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
     }
     if(nonAscii || sliceNonAscii)
       image.insert(CDicomDataSet::Element(DicomTag::SpecificCharacterSet, "CS", "ISO_IR 192"));
+    // Content Date and Time, which images that belong together in time have: those of
+    // the source, otherwise the start of the acquisition of the image, as scanners give it
+    if(image.text(Tag::ContentDate).isEmpty())
+      image.insert(CDicomDataSet::Element(Tag::ContentDate, "DA", image.text(DicomTag::AcquisitionDate).toLatin1()));
+    if(image.text(Tag::ContentTime).isEmpty())
+      image.insert(CDicomDataSet::Element(Tag::ContentTime, "TM", image.text(DicomTag::AcquisitionTime).toLatin1()));
 
     image.insert(CDicomDataSet::Element(DicomTag::SOPInstanceUID, "UI", createUID()));
     image.insert(CDicomDataSet::Element(DicomTag::InstanceNumber, "IS", QByteArray::number(index)));

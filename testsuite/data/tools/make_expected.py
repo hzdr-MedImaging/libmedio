@@ -286,7 +286,7 @@ def dicom_attributes(slices_of_frames):
                     'StudyDescription', 'SeriesDescription', 'InstitutionName', 'ReferringPhysicianName',
                     'RequestingPhysician', 'Manufacturer', 'ManufacturerModelName', 'DeviceSerialNumber',
                     'Units', 'DecayCorrection', 'ReconstructionMethod', 'AttenuationCorrectionMethod',
-                    'ScatterCorrectionMethod', 'RandomsCorrectionMethod'):
+                    'ScatterCorrectionMethod', 'RandomsCorrectionMethod', 'TimezoneOffsetFromUTC'):
         put(m, keyword, text(keyword))
     put(m, 'PatientBirthDate', dicom_date(d.get('PatientBirthDate', '')))
     put(m, 'PatientSize', num('PatientSize'))
@@ -295,6 +295,7 @@ def dicom_attributes(slices_of_frames):
     put(m, 'OperatorsName', strings('OperatorsName'))
     put(m, 'SoftwareVersions', strings('SoftwareVersions'))
     put(m, 'CorrectedImage', strings('CorrectedImage'))
+    put(m, 'SeriesType', strings('SeriesType'))
     put(m, 'ConvolutionKernel', strings('ConvolutionKernel'))
     put(m, 'AxialAcceptance', num('AxialAcceptance'))
     put(m, 'AcquisitionDateTime', dicom_date_time(d.get('AcquisitionDate'), d.get('AcquisitionTime'), offset))

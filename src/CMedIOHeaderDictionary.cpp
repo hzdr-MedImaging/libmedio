@@ -66,6 +66,7 @@ const CMedIOHeaderDictionary::Entry entryTable[] = {
   { "SeriesNumber",                     0x00200011, "IS", "1",   0, M, NUM,  ""   }, // (0020,0011)
   { "AccessionNumber",                  0x00080050, "SH", "1",   0, M, STR,  ""   }, // (0008,0050)
   { "AcquisitionDateTime",              0x0008002A, "DT", "1",   0, M, DTM,  ""   }, // (0008,002A)
+  { "TimezoneOffsetFromUTC",            0x00080201, "SH", "1",   0, M, STR,  ""   }, // (0008,0201) e.g. +0100: the zone of the times of a DICOM series
   { "StudyDescription",                 0x00081030, "LO", "1",   0, M, STR,  ""   }, // (0008,1030)
   { "SeriesDescription",                0x0008103E, "LO", "1",   0, M, STR,  ""   }, // (0008,103E)
   { "InstitutionName",                  0x00080080, "LO", "1",   0, M, STR,  ""   }, // (0008,0080)

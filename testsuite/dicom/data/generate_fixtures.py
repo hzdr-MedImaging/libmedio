@@ -475,7 +475,7 @@ def make_series(out):
             save_series_image(ds, directory('pet-oblique'), 'IM%04d.dcm' % ((index * 5) % 8 + 1))
     made['pet-oblique'] = {
         'frame_start_s': [0, 10], 'frame_duration_s': [10, 30],
-        'attributes': {'AcquisitionDateTime': '2026-06-03T17:04:56.25+02:00',
+        'attributes': {'AcquisitionDateTime': '2026-06-03T17:04:56.25+02:00', 'TimezoneOffsetFromUTC': '+0200',
                        'RadiopharmaceuticalStartDateTime': '2026-06-02T23:50:00+02:00',
                        'Radiopharmaceutical': 'FDG', 'RadionuclideTotalDose': 250000000, 'Units': 'BQML',
                        'PatientName': 'Series^Test', 'ManufacturerModelName': 'Synthetic'},

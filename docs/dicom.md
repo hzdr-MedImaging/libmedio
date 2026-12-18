@@ -321,7 +321,12 @@ are made of other elements if the series does not have them:
   the day before.
 
 Both get the time zone of Timezone Offset From UTC if the series has it; without
-it they have none, as DICOM times are the local time of the scanner.
+it they have none, as DICOM times are the local time of the scanner: they are
+given as the series has them (`2026-11-13T16:50:04.958`) and are not converted.
+The offset itself is the attribute `TimezoneOffsetFromUTC` (`+0100`). The
+images of other formats can have their times in UTC (Siemens Interfile:
+`2026-11-13T15:50:04Z`); see [Writing series](#writing-series) for the zone a
+series is written in.
 
 ### The other elements: the section `DICOM`
 
@@ -527,7 +532,23 @@ slice:
   the attributes (its time zone is written as Timezone Offset From UTC),
   otherwise the time the series is written at (UTC). Acquisition Date and
   Acquisition Time of the images of a frame are those of the sections,
-  otherwise the reference plus the start of the frame. Actual Frame Duration is
+  otherwise the reference plus the start of the frame; Content Date and
+  Content Time of an image are those of the sections, otherwise its
+  Acquisition Date and Time. Study Date and Study Time are those of the
+  section `DICOM` (`"DICOM": {"StudyDate": "20261113", "StudyTime":
+  "164648.898"}`, e.g. the start of the study of the CT of a PET/CT), otherwise
+  those of the series.
+- **Time zone**: the times of the day of DICOM have no time zone of their own;
+  the series tells it with Timezone Offset From UTC. With the attribute
+  `TimezoneOffsetFromUTC` (`+0100`) all times of the series are written in that
+  zone, with that offset: an `AcquisitionDateTime` of `2026-11-13T15:50:04Z`
+  becomes the Series Time `165004`, the start of the administration and the
+  dates with times (Radiopharmaceutical Start DateTime, Decay Correction
+  DateTime) likewise, so that the series has the times of the clock of the
+  scanner, as the series of the scanners have them. Without the attribute the
+  times are in the zone of `AcquisitionDateTime` (UTC for images of Siemens
+  Interfile headers: `+0000`). Times of the attributes without a zone are
+  written as they are. Actual Frame Duration is
   the duration of the frame. Frame Reference Time is the one of the attributes
   if it is the time the activity has its mean of the frame at or the middle of
   the frame, otherwise the time of the mean (the middle, if no half life is
@@ -564,16 +585,34 @@ slice:
   `EMISSION`, Decay
   Correction `NONE` if Corrected Image has no `DECY`, otherwise `START`, or
   `ADMIN` if `DecayCorrectionDateTime` is the start of the administration, Image
-  Type `DERIVED\PRIMARY`) or are written without a value where DICOM allows
-  that (patient, study, the radiopharmaceutical). Decay Factor is written for
+  Type `DERIVED\PRIMARY`, Collimator Type `NONE`, Slice Thickness the distance
+  of the slices) or are written without a value where DICOM allows
+  that (patient, study, the radiopharmaceutical). The section `DICOM` of the
+  attributes gives the elements that have no attribute of their own, also these:
+  `"DICOM": {"ImageType": ["ORIGINAL", "PRIMARY"], "SliceThickness": 2,
+  "CollimatorType": "RING", "AcquisitionNumber": 101001}` for a series made by a
+  reconstruction with a filter of 2 mm, of a scanner with septa. Number of Time
+  Slices is an element of dynamic series only.
+- **The radionuclide**: a radionuclide the attributes give by its name only
+  (the code meaning `^18^Fluorine` made of the isotope of an ECAT7 or Interfile
+  file) is written with its code of the PET radionuclides of DICOM (PS3.16
+  CID 4020: `77004003`, `SCT` for F-18; C-11, N-13, O-15, Cu-61, Cu-64, Ga-68,
+  Rb-82, Zr-89, I-124 and the other ones of that context group). A code the
+  attributes give, e.g. the one of a series that was read, is written as it
+  is. Decay Factor is written for
   decay corrected images: the one of the attributes, or the factor of the half
   life for a correction to the start of the series.
 
 Limits of what is written, known from checking the series with `dciodvfy`
 (dicom3tools):
 
-- A radionuclide the attributes give by its name only is written as a code
+- A radionuclide that is no PET radionuclide of DICOM (PS3.16 CID 4020 has no
+  code for it, e.g. La-133) and is given by its name only is written as a code
   item without code value, as codes are not made up.
+- Number of Time Slices is not written for series that are not dynamic: PS3.3
+  requires it for dynamic series, and `dciodvfy` reports it as an error in
+  others (the series of some scanners have it with the value 1). Acquisition
+  Number is an element of the source, it is not made up.
 - Patient Position of the attributes is written next to the Patient
   Orientation Code Sequence, which a PET series always has (without items if
   the attributes do not give it), as scanners do it.

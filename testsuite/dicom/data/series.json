@@ -8996,6 +8996,7 @@
      "RadionuclideTotalDose": 250000000,
      "Radiopharmaceutical": "FDG",
      "RadiopharmaceuticalStartDateTime": "2026-06-02T23:50:00+02:00",
+     "TimezoneOffsetFromUTC": "+0200",
      "Units": "BQML"
     },
     "columns": 6,
@@ -9070,7 +9071,6 @@
      "SliceThickness": 3.0,
      "StudyDate": "20260603",
      "StudyTime": "170000",
-     "TimezoneOffsetFromUTC": "+0200",
      "WindowCenter": [
       1000.0,
       250.5

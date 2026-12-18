@@ -53,7 +53,8 @@ QJsonObject section(const CInterfileKeys& keys, int begin, int end);
 //!        corrections of the values with the terms of DICOM (CorrectedImage of "applied
 //!        corrections", DecayCorrection of "%decay correction" and its reference time,
 //!        RandomsCorrectionMethod, ConvolutionKernel of the filter keys, AxialAcceptance
-//!        of "%maximum ring difference"), see docs/interfile.md
+//!        of "%maximum ring difference") and, for Siemens headers, the kind of the
+//!        series (SeriesType: a whole body or a dynamic acquisition), see docs/interfile.md
 //! @param keys the keys of the main header and the range of its general keys
 //! @param dataSet the image header of the first data set of a Siemens main header
 //!        (keys not given by the main header are taken from it), or NULL

@@ -562,7 +562,65 @@ def test_siemens_interfile_as_series(tmp_path, name):
         assert float(d.ScatterFractionFactor) == pytest.approx(float(o.ScatterFractionFactor), rel=1e-9)
         assert int(d.ActualFrameDuration) == int(o.ActualFrameDuration)
         assert d.Units == o.Units == "BQML"
+        # a whole body acquisition, without septa
+        assert list(d.SeriesType) == list(o.SeriesType)
+        assert d.CollimatorType == o.CollimatorType == "NONE"
+        # the radionuclide with its code of DICOM (PS3.16 CID 4020; the series of the
+        # scanner has the code of an earlier coding scheme)
+        (code,) = d.RadiopharmaceuticalInformationSequence[0].RadionuclideCodeSequence
+        assert (code.CodeValue, code.CodingSchemeDesignator, code.CodeMeaning) == ("77004003", "SCT", "^18^Fluorine")
+        assert "Fluorine" in o.RadiopharmaceuticalInformationSequence[0].RadionuclideCodeSequence[0].CodeMeaning
+        # images of a time: the start of their acquisition
+        assert (d.ContentDate, d.ContentTime) == (d.AcquisitionDate, d.AcquisitionTime)
     assert len({float(d.ScatterFractionFactor) for d in images}) == len(frames)
+    assert images[0].SeriesType[0] == ("WHOLE BODY" if len(frames) == 1 else "DYNAMIC")
+
+
+@needs_data
+def test_times_in_the_zone_of_the_scanner(tmp_path):
+    """The times of the Interfile image of a Siemens reconstruction are UTC. Written with
+    the time zone of the scanner (the attribute TimezoneOffsetFromUTC), the series has the
+    times of the DICOM series the scanner software made of the same reconstruction, which
+    are its local time (to the second: the Interfile headers have no fractions), and the
+    date and time of the study given with the section DICOM."""
+    name = "pet-bladder-static"
+    original = pydicom.dcmread(sorted((DATA_DIR / "dicom" / name).iterdir())[0], stop_before_pixels=True)
+    assert "TimezoneOffsetFromUTC" not in original
+
+    image = pmedio.load(DATA_DIR / "interfile" / (name + ".siemens") / (name + ".mhdr"))
+    assert image.attributes["AcquisitionDateTime"].endswith("Z")
+
+    # as the image is: UTC
+    pmedio.save(tmp_path / "utc", image, format=pmedio.Format.DICOM)
+    (d, *_) = read_series(tmp_path / "utc")
+    assert d.TimezoneOffsetFromUTC == "+0000"
+    assert (d.SeriesDate, d.SeriesTime) == ("20260603", "151316")
+
+    # in the zone of the scanner (summer time in Germany)
+    attributes = dict(image.attributes)
+    attributes["TimezoneOffsetFromUTC"] = "+0200"
+    attributes["DICOM"] = {"StudyDate": original.StudyDate, "StudyTime": original.StudyTime}
+    image.attributes = attributes
+    pmedio.save(tmp_path / "local", image, format=pmedio.Format.DICOM)
+    images = read_series(tmp_path / "local")
+    for d in images:
+        assert d.TimezoneOffsetFromUTC == "+0200"
+        for keyword in ("SeriesDate", "AcquisitionDate", "StudyDate", "StudyTime"):
+            assert d.get(keyword) == original.get(keyword), keyword
+        for keyword in ("SeriesTime", "AcquisitionTime", "ContentTime"):
+            assert d.get(keyword) == original.get(keyword)[:6], keyword
+        item, source = d.RadiopharmaceuticalInformationSequence[0], original.RadiopharmaceuticalInformationSequence[0]
+        assert item.RadiopharmaceuticalStartTime == source.RadiopharmaceuticalStartTime[:6] == "152000"
+        # dates with times are given in the same zone
+        assert item.RadiopharmaceuticalStartDateTime == "20260603152000+0200"
+        assert d.DecayCorrectionDateTime == "20260603171316+0200"
+        assert (d.DecayCorrection, float(d.DecayFactor)) == (original.DecayCorrection, float(original.DecayFactor))
+
+    # read again, the times are those of the image
+    again = pmedio.load(tmp_path / "local")
+    assert again.attributes["TimezoneOffsetFromUTC"] == "+0200"
+    assert again.attributes["AcquisitionDateTime"] == "2026-06-03T17:13:16+02:00"
+    assert again.attributes["RadiopharmaceuticalStartDateTime"] == "2026-06-03T15:20:00+02:00"
 
 
 @needs_fixtures

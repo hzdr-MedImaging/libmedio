@@ -197,6 +197,8 @@ class TestInterfileFile : public QObject
     void siemensRadionuclide();
     void siemensCorrections_data();
     void siemensCorrections();
+    void siemensSeriesType_data();
+    void siemensSeriesType();
     void radionuclideToOtherFormats_data();
     void radionuclideToOtherFormats();
     void ecatFields_data();
@@ -552,9 +554,11 @@ void TestInterfileFile::attributes()
          // correction"), the filter ("filter name", "%xy-filter (mm)", "%z-filter (mm)") and
          // "%maximum ring difference", as IF2Dicom writes them into the DICOM series
          << "CorrectedImage" << "DecayCorrection" << "RandomsCorrectionMethod" << "ConvolutionKernel"
-         << "AxialAcceptance";
+         << "AxialAcceptance"
+         // a whole body acquisition ("exam type") or, with several time frames, a dynamic one
+         << "SeriesType";
     foreach(const QString& key, QStringList() << "CorrectedImage" << "DecayCorrection" << "RandomsCorrectionMethod"
-                                              << "ConvolutionKernel" << "AxialAcceptance")
+                                              << "ConvolutionKernel" << "AxialAcceptance" << "SeriesType")
       QVERIFY2(reference.contains(key), qPrintable(key));
     siemens = true;
 
@@ -1046,6 +1050,54 @@ void TestInterfileFile::siemensCorrections()
     if(QByteArray(QTest::currentDataTag()) == "decay corrected to another time")
       QCOMPARE(attributes.value("DecayCorrectionDateTime").toString(), QString("2026-03-10T17:00:00Z"));
   }
+}
+
+//-----------------------------------------------------------------------------------------
+// Siemens (e7_tools): the kind of the series as SeriesType. The DICOM series of the
+// reconstructions of a whole body acquisition say WHOLE BODY, also for one bed position
+// (the test datasets: "exam type:=wholebody", see attributes()); an acquisition with
+// continuous bed motion or several bed positions is one as well. Other images get no
+// SeriesType.
+
+void TestInterfileFile::siemensSeriesType_data()
+{
+  QTest::addColumn<QByteArray>("keys");
+  QTest::addColumn<QString>("type");   // empty: no attribute
+
+  QTest::newRow("whole body") << QByteArray("exam type:=wholebody\r\nhorizontal bed translation:=stepped\r\n") << "WHOLE BODY";
+  QTest::newRow("continuous bed motion") << QByteArray("horizontal bed translation:=continuous\r\n") << "WHOLE BODY";
+  QTest::newRow("several bed positions") << QByteArray("%number of horizontal bed offsets:=3\r\n") << "WHOLE BODY";
+  QTest::newRow("one bed position") << QByteArray("horizontal bed translation:=stepped\r\n"
+                                                  "%number of horizontal bed offsets:=1\r\n") << "";
+  QTest::newRow("other exam") << QByteArray("exam type:=brain\r\n") << "";
+  QTest::newRow("nothing") << QByteArray() << "";
+}
+
+void TestInterfileFile::siemensSeriesType()
+{
+  QFETCH(QByteArray, keys);
+  QFETCH(QString, type);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_');
+  const QString source = writeSiemensImage(m_tmp.path(), "type-" + tag, QByteArray(LanthanumKeys), keys,
+                                           QStringList() << "1" << "1" << "1" << "1");
+  QVERIFY(source.isEmpty() == false);
+
+  QScopedPointer<CMedIOData> file(openFile(source));
+  QVERIFY(file.isNull() == false);
+  QJsonObject attributes;
+  QVERIFY(file->readAttributes(attributes));
+  QCOMPARE(attributes.contains("SeriesType"), type.isEmpty() == false);
+  if(type.isEmpty() == false)
+    QCOMPARE(attributes.value("SeriesType").toArray(), QJsonArray() << type << "IMAGE");
+
+  // the DICOM series written of the image: a static series without the attribute
+  const QString seriesName = m_tmp.filePath("type-" + tag + "-dicom");
+  QVERIFY(convertFile(source, seriesName, CMedIOData::DICOM));
+  QScopedPointer<CMedIOData> series(openFile(seriesName));
+  QVERIFY(series.isNull() == false);
+  QVERIFY(series->readAttributes(attributes));
+  QCOMPARE(attributes.value("SeriesType").toArray(), QJsonArray() << (type.isEmpty() ? QString("STATIC") : type) << "IMAGE");
 }
 
 //-----------------------------------------------------------------------------------------

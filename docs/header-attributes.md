@@ -72,7 +72,14 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
   isotope (`Isotope_Name`, `isotope name`, e.g. `F-18`, `Tc-99m`, `La-133`).
   It is the code meaning of the attribute (`^18^Fluorine`, `^99m^Technetium`,
   `^133^Lanthanum`) and is set from it when a file is written; other parts of
-  a code (code value, coding scheme) are kept in the header object only.
+  a code (code value, coding scheme) are kept in the header object only. A
+  DICOM series is written with the code DICOM has for a PET radionuclide
+  (`77004003`, `SCT` for `^18^Fluorine`), see [DICOM](dicom.md#writing-series).
+- `TimezoneOffsetFromUTC` (`+0100`) is the time zone of the times of a DICOM
+  series: a series that has it gives its times with this zone, and a series is
+  written with its times in this zone (see [DICOM](dicom.md#writing-series)).
+  The other formats store their times with a zone or in UTC and do not use
+  it.
 - ECAT7 fields set from the attributes and the image when a file is written,
   unless the native field of an ECAT7 source is given (section `ECAT7`):
   - `Calibration_Units` follows `Units`: 1 (calibrated) for an activity

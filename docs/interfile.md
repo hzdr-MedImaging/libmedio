@@ -347,6 +347,7 @@ private.
   | `Units` | see scaling |
   | `ReconstructionMethod` | `method of reconstruction` (Siemens: with ` <n>i <m>s` of `number of iterations` and `%number of subsets`, as in the DICOM series) |
   | `AttenuationCorrectionMethod`, `ScatterCorrectionMethod` | `method of attenuation correction`, `method of scatter correction` |
+  | `SeriesType` | Siemens: `DYNAMIC`, `IMAGE` for several time frames; otherwise `WHOLE BODY`, `IMAGE` for `exam type:=wholebody` (also with one bed position, as in the DICOM series of the reconstructions), `horizontal bed translation:=continuous` or several bed positions (`%number of horizontal bed offsets`); not set otherwise |
   | `CorrectedImage` | the corrections of `applied corrections` DICOM has a term for (see below), `DECY` also for a `%decay correction` other than `none`, `RAN` for a `%method of random correction` other than `none` |
   | `DecayCorrection` | `START` if the values are decay corrected to the start of the acquisition (`%decay correction reference date`/`time` is `%study date`/`time`), `ADMIN` if to the start of the administration (`%tracer injection date`/`time`); `NONE` if the header says that they are not decay corrected (`%decay correction:=none`, or `applied corrections` without decay correction); not set otherwise |
   | `RandomsCorrectionMethod` | `%method of random correction` in upper case (`dlyd` is `DLYD`, `sing` `SING`, `none` `NONE`) |
