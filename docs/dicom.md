@@ -295,11 +295,11 @@ A volume whose slices were acquired at times of their own (the bed positions of
 a whole body scan, a scan with continuous bed motion) lasts from the first
 start to the last end of its slices. If the slices have different Acquisition
 Times, these are their starts, and their Actual Frame Durations tell their
-ends; otherwise the Frame Reference Time of a slice is taken as the middle of
-its acquisition. (The Frame Reference Time of a slice is weighted with the
-decay in the series of some scanners, i.e. it lies before the middle: taken as
-the middle, it makes a scan with continuous bed motion of 435 s some 60 ms
-longer.) The values of the slices are kept, see
+ends (the Frame Reference Time of a slice need not be the middle of its
+acquisition, e.g. if it is weighted with the decay); otherwise the Frame
+Reference Time of a slice is taken as the middle of its acquisition. The
+duration is the one the slices give, which can differ from the nominal
+duration of the scan. The values of the slices are kept, see
 [The values of the slices](#the-values-of-the-slices).
 
 ## Header attributes
@@ -564,7 +564,10 @@ slice:
   place of those of the frame, so that a series with times and factors of its
   slices (continuous bed motion) keeps them when it is read and written again,
   also through a NIfTI file. The slices are told by their positions, not by
-  their order. If the slices of the volume are not at these positions any more
+  their order. A slice that has a Frame Reference Time and a duration of its
+  own, but no Acquisition Time (the slices of a Siemens Interfile image with
+  continuous bed motion), gets the Acquisition Date and Time its Frame
+  Reference Time gives as the middle of its acquisition. If the slices of the volume are not at these positions any more
   (a volume that was resampled, turned or cut), the values of the slices are
   not written (a warning is logged), and the images get those of the frame:
   its start and duration, the Frame Reference Time and, for a decay correction

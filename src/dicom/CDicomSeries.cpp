@@ -1450,8 +1450,7 @@ void CDicomSeries::setTiming()
 
       // Slices with acquisition times of their own tell when they started: the volume
       // lasts from the first start to the last end. (Their Frame Reference Time need not
-      // be the middle of their acquisition: weighted with the decay it is earlier, which
-      // makes the volume of a scan with continuous bed motion some 10 ms longer.)
+      // be the middle of their acquisition, e.g. if it is weighted with the decay.)
       bool differ = false;
       double began = 0.0, ended = 0.0;   // ms
       for(int k=0; k < volume.images.size() && acquisitionTimes; k++) {

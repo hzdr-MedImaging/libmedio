@@ -31,6 +31,7 @@
 #include <QRegularExpression>
 #include <QStringList>
 #include <QTime>
+#include <QVector>
 
 #include <cmath>
 
@@ -828,16 +829,9 @@ bool imageInfoValue(const CInterfileKeys& keys, int begin, int end, int index, d
   return found;
 }
 
-// Decay correction factor of a frame of a Siemens image (e7_tools): the factor the
-// values of the frame were multiplied with to correct them to the reference time
-// ("%decay correction:=reftime", "%decay correction reference time"), i.e. the decay
-// from the reference time to the start of the frame and within the frame,
-// exp(lambda * t) * lambda * T / (1 - exp(-lambda * T)), as DICOM DecayFactor and
-// ECAT7 Decay_Corr_Fctr. It is only given with each plane ("%image info[n]", 10th
-// value) and is the same for all planes of a frame.
-// False if the header does not say that the values are decay corrected, has no image
-// info or the factors cannot be read or differ.
-bool decayFactor(const CInterfileKeys& keys, int begin, int end, double* factor)
+// true if the header says that the values are decay corrected ("%decay correction" other
+// than none, or "decay correction" in "applied corrections")
+bool isDecayCorrected(const CInterfileKeys& keys, int begin, int end)
 {
   bool corrected = false;
 
@@ -862,10 +856,104 @@ bool decayFactor(const CInterfileKeys& keys, int begin, int end, double* factor)
     }
   }
 
-  return corrected && imageInfoValue(keys, begin, end, ImageInfoDecayFactor, factor);
+  return corrected;
+}
+
+// Decay correction factor of a frame of a Siemens image (e7_tools): the factor the
+// values of the frame were multiplied with to correct them to the reference time
+// ("%decay correction:=reftime", "%decay correction reference time"), i.e. the decay
+// from the reference time to the start of the frame and within the frame,
+// exp(lambda * t) * lambda * T / (1 - exp(-lambda * T)), as DICOM DecayFactor and
+// ECAT7 Decay_Corr_Fctr. It is only given with each plane ("%image info[n]", 10th
+// value) and is the same for all planes of a frame.
+// False if the header does not say that the values are decay corrected, has no image
+// info or the factors cannot be read or differ.
+bool decayFactor(const CInterfileKeys& keys, int begin, int end, double* factor)
+{
+  return isDecayCorrected(keys, begin, end) && imageInfoValue(keys, begin, end, ImageInfoDecayFactor, factor);
 }
 
 } // namespace
+
+namespace {
+
+// indices of the start (s after the start of the frame) and of the duration (s) of a
+// plane in its Siemens "%image info[n]"
+const int ImageInfoStart = 11;
+const int ImageInfoDuration = 12;
+
+// true if the values differ
+bool differ(const QVector<double>& values)
+{
+  for(int i = 1; i < values.size(); i++)
+  {
+    if(std::fabs(values.at(i) - values.at(0)) > 1e-6 * std::fabs(values.at(0)))
+      return true;
+  }
+  return false;
+}
+
+} // namespace
+
+QJsonArray sliceAttributes(const CInterfileKeys& keys, int begin, int end, double startTime, const double affine[3][4],
+                           int planes)
+{
+  // the values of the planes in the order of their "%image info[n]", n = 1 ... planes
+  QVector<double> decay(planes, 0.0), scatter(planes, 0.0), start(planes, 0.0), duration(planes, 0.0);
+  QVector<bool> found(planes, false);
+  bool decayGiven = true;
+  bool scatterGiven = true;
+  int count = 0;
+  for(int i = qMax(begin, 0); i < end && i < keys.count(); i++)
+  {
+    const CInterfileKey& key = keys.at(i);
+    if(key.comment || key.name != "image info")
+      continue;
+
+    const QStringList info = CInterfileKeys::toList(key.value);
+    const int n = key.indices.size() == 1 ? key.indices.first() : 0;
+    if(n < 1 || n > planes || found.at(n - 1) || info.size() <= ImageInfoDuration ||
+       toNumber(info.at(ImageInfoStart).trimmed(), &start[n - 1]) == false ||
+       toNumber(info.at(ImageInfoDuration).trimmed(), &duration[n - 1]) == false || duration.at(n - 1) <= 0.0)
+      return QJsonArray();
+    decayGiven = decayGiven && toNumber(info.at(ImageInfoDecayFactor).trimmed(), &decay[n - 1]) && decay.at(n - 1) > 0.0;
+    scatterGiven = scatterGiven && toNumber(info.at(ImageInfoScatterFraction).trimmed(), &scatter[n - 1]) &&
+                   scatter.at(n - 1) > 0.0;
+    found[n - 1] = true;
+    count++;
+  }
+  if(planes < 2 || count != planes)
+    return QJsonArray();
+
+  // what the planes differ in; the decay correction factor belongs to decay corrected values
+  const bool times = differ(start) || differ(duration);
+  const bool decays = decayGiven && differ(decay) && isDecayCorrected(keys, begin, end);
+  const bool scatters = scatterGiven && differ(scatter);
+  if(times == false && decays == false && scatters == false)
+    return QJsonArray();
+
+  // Plane k of the data file gets the values of "%image info[k + 1]", as the DICOM series
+  // of the reconstructions give them to their images (IF2Dicom: image index k + 1), with
+  // the Frame Reference Time in the middle of its acquisition, as in these series.
+  QJsonArray slices;
+  for(int k = 0; k < planes; k++)
+  {
+    QJsonObject slice;
+    slice["ImagePositionPatient"] = QJsonArray() << affine[0][3] + k * affine[0][2] << affine[1][3] + k * affine[1][2]
+                                                 << affine[2][3] + k * affine[2][2];
+    if(times)
+    {
+      slice["ActualFrameDuration"] = std::floor(duration.at(k) * 1000.0 + 0.5);
+      slice["FrameReferenceTime"] = (startTime + start.at(k) + duration.at(k) / 2.0) * 1000.0;
+    }
+    if(decays)
+      slice["DecayFactor"] = decay.at(k);
+    if(scatters)
+      slice["ScatterFractionFactor"] = scatter.at(k);
+    slices.append(slice);
+  }
+  return slices;
+}
 
 QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, double duration,
                             const QString& scanDataType, int tofBin, int index)

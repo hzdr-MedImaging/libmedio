@@ -83,7 +83,9 @@
 //! - the elements of the slices: if the attributes of a frame have those of its slices
 //!   ("Slices", as CDicomSeries gives them for a volume whose slices differ, e.g. in
 //!   their times and factors), every image gets the elements and frame attributes of
-//!   the slice at its position in place of those of the frame. They are left out if
+//!   the slice at its position in place of those of the frame (and the start of its
+//!   acquisition of its Frame Reference Time as the middle of it, if the slice gives
+//!   none). They are left out if
 //!   the slices of the volume are not at these positions (a volume that was resampled
 //!   or cut),
 //! - the time zone: with the attribute TimezoneOffsetFromUTC all times of the series

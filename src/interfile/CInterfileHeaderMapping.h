@@ -24,6 +24,7 @@
 #ifndef CINTERFILEHEADERMAPPING_H
 #define CINTERFILEHEADERMAPPING_H
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QPair>
@@ -72,6 +73,22 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
 //!        from 1 in the header, 0: none) with keys of their own, see keysOfFrameAttributes()
 QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, double duration,
                             const QString& scanDataType = QString(), int tofBin = 0, int index = 0);
+
+//! @brief the slices of a frame of a Siemens image whose planes have values of their own
+//!        (an acquisition with continuous bed motion): "Slices" of the attributes of the
+//!        frame, as a DICOM series gives them (docs/dicom.md), an object per plane of the
+//!        data file with its position (ImagePositionPatient) and what the planes differ
+//!        in: ActualFrameDuration (ms) and FrameReferenceTime (ms, the middle of the
+//!        acquisition of the plane after the start of the series), DecayFactor and
+//!        ScatterFractionFactor, of the values 13, 12, 10 and 11 of "%image info[n]".
+//!        Plane k has the values of "%image info[k + 1]", as the DICOM series of the
+//!        reconstructions give them to their images. Empty if the planes do not differ
+//!        or have no image info.
+//! @param startTime start of the frame (s)
+//! @param affine position of the voxels of the frame (LPS, mm)
+//! @param planes number of planes of the frame
+QJsonArray sliceAttributes(const CInterfileKeys& keys, int begin, int end, double startTime, const double affine[3][4],
+                           int planes);
 
 //! @brief the keys of a header written by libmedio for the attributes of a main header
 //!        (key as written, value), read again by mainAttributes(): patient, study,

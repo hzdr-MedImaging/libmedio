@@ -775,8 +775,13 @@ bool CInterfileFile::readSubHeader(CInterfileFrameHeader*& subHeader, short fram
   // (the keys of frame attributes are only looked for in the header of an image of
   // one data set, as libmedio writes it)
   const int index = (m_pData->mainHeader == false && m_pData->sets.size() == 1) ? ref.index + 1 : 0;
-  MedIOHeaderMapping::transfer(InterfileMapping::frameAttributes(set.keys, begin, end, f.duration,
-                                                                  f.scanDataType, f.tofBin, index), *subHeader);
+  QJsonObject attributes = InterfileMapping::frameAttributes(set.keys, begin, end, f.duration, f.scanDataType, f.tofBin, index);
+  // (Siemens: the planes of an acquisition with continuous bed motion have times and
+  // factors of their own)
+  const QJsonArray slices = InterfileMapping::sliceAttributes(set.keys, begin, end, f.startTime, m, f.dims[2]);
+  if(slices.isEmpty() == false)
+    attributes["Slices"] = slices;
+  MedIOHeaderMapping::transfer(attributes, *subHeader);
 
   m_iErrStatus = MERR_Ok;
   RETURN(true);

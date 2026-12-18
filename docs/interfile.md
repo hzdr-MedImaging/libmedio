@@ -163,6 +163,9 @@ The files and keys:
   DICOM export or the order of these elements differs from the z positions.
   libmedio uses one start time and duration per frame (`!image relative start
   time (sec)`, `!image duration (sec)`), so this does not affect the images.
+  The values of the planes are given as the values of the slices of the frame
+  the way the DICOM series has them: plane k with those of `%image info[k + 1]`
+  (see `Slices` in the table of the attributes below).
 
 ## Phases
 
@@ -356,6 +359,7 @@ private.
   | `ActualFrameDuration` (frames) | the duration of the frame |
   | `DecayFactor` (frames) | Siemens: element 10 of `%image info[n]`, if the header says that the values are decay corrected (`%decay correction` other than `none`, or `decay correction` in `applied corrections`) and all planes have the same readable factor; otherwise not set |
   | `ScatterFractionFactor` (frames) | Siemens: element 11 of `%image info[n]`, if all planes have the same readable value above 0; as Siemens gives it, in percent (`41.9496`), also in the DICOM series |
+  | `Slices` (frames) | Siemens, continuous bed motion: if the planes differ in the elements 10 to 13 of their `%image info[n]`, an object per plane of the data file with its position (`ImagePositionPatient`) and what they differ in: `ActualFrameDuration` (element 13) and `FrameReferenceTime` (the middle of the acquisition of the plane: the start of the frame, element 12 and half of element 13), `DecayFactor` (element 10, of decay corrected values) and `ScatterFractionFactor` (element 11). Plane k has the values of `%image info[k + 1]`, as the images of the DICOM series of the reconstruction have them (IF2Dicom). The frame itself has none of these values then. See [DICOM](dicom.md#the-values-of-the-slices): a DICOM series written of the image has them in its images |
 
   The corrections of `applied corrections` and their terms of DICOM Corrected
   Image (0028,0051): `normalization` is `NORM`, `deadtime` `DTIM`, an entry that
@@ -516,7 +520,10 @@ difference < 1e-7, STIR stores float32) and frame timing.
 - Siemens: how several bed positions are stored (data sets `<frame>_<bed>`?);
   the position of the voxels for other patient orientations than HFS; the
   order of the time elements of `%image info` with continuous bed motion (see
-  above).
+  above): the values of the slices follow the DICOM series of the
+  reconstructions, which give plane k the elements of `%image info[k + 1]`
+  whatever the z position of that entry; whether this or the z position tells
+  the plane the elements belong to is not verified.
 - The meaning of `origin (mm)` (PMOD), to be verified with files whose
   positions are known.
 

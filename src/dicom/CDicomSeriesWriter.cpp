@@ -947,6 +947,15 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
       image.setAttributes(slice, CMedIOHeaderDictionary::FrameHeader);
       if(m_bDecayNone)
         image.remove(Tag::DecayFactor);
+      // a slice with times of its own and without the start of its acquisition (the
+      // slices of a format other than DICOM): the Frame Reference Time is its middle
+      if(elements.contains(DicomTag::AcquisitionTime) == false && slice.value("FrameReferenceTime").isDouble() &&
+         slice.value("ActualFrameDuration").isDouble()) {
+        const qint64 acquisition = m_reference + qRound64((slice.value("FrameReferenceTime").toDouble() -
+                                                           slice.value("ActualFrameDuration").toDouble() / 2.0) * 1000.0);
+        image.insert(CDicomDataSet::Element(DicomTag::AcquisitionDate, "DA", dateValue(acquisition)));
+        image.insert(CDicomDataSet::Element(DicomTag::AcquisitionTime, "TM", timeValue(acquisition)));
+      }
     }
     if(nonAscii || sliceNonAscii)
       image.insert(CDicomDataSet::Element(DicomTag::SpecificCharacterSet, "CS", "ISO_IR 192"));

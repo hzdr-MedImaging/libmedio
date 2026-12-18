@@ -93,10 +93,13 @@ CMedIOData* openFile(const QString& fileName)
 // given (also other keys of the image header, e.g. the method of reconstruction), "%image
 // info[n]" with the given text as decay correction factor of the planes (no factors: no
 // image info; "-": an entry that ends before the factor), the values in the given units.
+// A factor with commas gives the decay correction factor, the scatter fraction, the start
+// and the duration (s) of its plane ("1.02,26.9,0.0,900"). zStep: the distance of the z
+// positions of the image info from entry to entry (negative: scan direction "in").
 // Returns the name of the main header, empty if a file cannot be written.
 QString writeSiemensImage(const QString& directory, const QString& name, const QByteArray& radiopharmaceutical,
                           const QByteArray& decayCorrection, const QStringList& factors,
-                          const QByteArray& units = "Bq/ml")
+                          const QByteArray& units = "Bq/ml", double zStep = -2.027)
 {
   const QString base = name + "_000_000.v";
   QByteArray main = "!INTERFILE:=\r\n!originating system:=1104\r\n%SMS-MI header name space:=image main header\r\n"
@@ -126,11 +129,11 @@ QString writeSiemensImage(const QString& directory, const QString& name, const Q
   {
     if(factors.at(n - 1) == "-")
       text += QString("%image info[%1]:={%2,%3,-362.166,-546.248,0.0}\r\n")
-                  .arg(n).arg(n - 1).arg(-844.986 - (n - 1) * 2.027, 0, 'g', 10).toLatin1();
+                  .arg(n).arg(n - 1).arg(-844.986 + (n - 1) * zStep, 0, 'g', 10).toLatin1();
     else
-      text += QString("%image info[%1]:={%2,%3,-362.166,-546.248,0.0,9.44855,1853.48,1,0.0,%4, 26.9159,0.0,900,"
-                      "1.07825e+009,no slice}\r\n")
-                  .arg(n).arg(n - 1).arg(-844.986 - (n - 1) * 2.027, 0, 'g', 10).arg(factors.at(n - 1)).toLatin1();
+      text += QString("%image info[%1]:={%2,%3,-362.166,-546.248,0.0,9.44855,1853.48,1,0.0,%4,1.07825e+009,no slice}\r\n")
+                  .arg(n).arg(n - 1).arg(-844.986 + (n - 1) * zStep, 0, 'g', 10)
+                  .arg(factors.at(n - 1).contains(',') ? factors.at(n - 1) : factors.at(n - 1) + ", 26.9159,0.0,900").toLatin1();
   }
 
   QByteArray values(2 * 3 * 4 * 4, '\0');
@@ -199,6 +202,8 @@ class TestInterfileFile : public QObject
     void siemensCorrections();
     void siemensSeriesType_data();
     void siemensSeriesType();
+    void siemensBedMotion_data();
+    void siemensBedMotion();
     void radionuclideToOtherFormats_data();
     void radionuclideToOtherFormats();
     void ecatFields_data();
@@ -1098,6 +1103,110 @@ void TestInterfileFile::siemensSeriesType()
   QVERIFY(series.isNull() == false);
   QVERIFY(series->readAttributes(attributes));
   QCOMPARE(attributes.value("SeriesType").toArray(), QJsonArray() << (type.isEmpty() ? QString("STATIC") : type) << "IMAGE");
+}
+
+//-----------------------------------------------------------------------------------------
+// Siemens (e7_tools), continuous bed motion: every plane has its own decay correction
+// factor, scatter fraction, start and duration in its "%image info[n]" (values 10 to
+// 13). They are the values of the slices of the frame ("Slices" of its attributes).
+// Plane k of the data file (the planes are from the highest to the lowest z) gets the
+// values of "%image info[k + 1]", whichever z that entry has: this is how the DICOM
+// series of such a reconstruction (IF2Dicom) give them to their images (image index
+// k + 1), see docs/interfile.md. The Frame Reference Time of a slice is the middle of
+// its acquisition, and a DICOM series written of the image has the slices with their
+// times and factors.
+
+void TestInterfileFile::siemensBedMotion_data()
+{
+  QTest::addColumn<double>("zStep");   // of the z of the image info from entry to entry
+  QTest::newRow("scan direction in") << -2.027;
+  QTest::newRow("scan direction out") << 2.027;
+}
+
+void TestInterfileFile::siemensBedMotion()
+{
+  QFETCH(double, zStep);
+
+  // decay correction factor, scatter fraction, start (s) and duration (s) of the entries
+  const double decay[4] = { 1.00311, 1.00523, 1.01911, 1.04359 };
+  const double scatter[4] = { 25.6481, 25.6481, 27.1054, 24.9 };
+  const double start[4] = { 0.0, 0.0, 120.5, 375.915 };
+  const double duration[4] = { 59.085, 99.145, 118.935, 59.085 };
+  QStringList info;
+  for(int n = 0; n < 4; n++)
+    info << QString("%1,%2,%3,%4").arg(decay[n], 0, 'g', 10).arg(scatter[n], 0, 'g', 10).arg(start[n], 0, 'g', 10)
+                                  .arg(duration[n], 0, 'g', 10);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_');
+  const QString source = writeSiemensImage(m_tmp.path(), "bed-motion-" + tag, QByteArray(LanthanumKeys),
+                                           QByteArray(ReferenceTimeKeys) + "horizontal bed translation:=continuous\r\n",
+                                           info, "Bq/ml", zStep);
+  QVERIFY(source.isEmpty() == false);
+
+  QScopedPointer<CMedIOData> file(openFile(source));
+  QVERIFY(file.isNull() == false);
+  CMedIOVolume v;
+  QVERIFY(file->readVolume(v, 1));
+  QCOMPARE(v.dimension(2), 4);
+  QCOMPARE(v.frameDuration(), 900.0);
+  // (the planes are from the highest to the lowest z)
+  const double highest = (zStep < 0.0) ? -844.986 : -844.986 + 3 * 2.027;
+  QVERIFY(std::fabs(v.affine(2, 3) - highest) < 1e-6 && v.affine(2, 2) < 0.0);
+
+  // the frame has none of the values its planes differ in
+  QVERIFY(v.attributes().contains("DecayFactor") == false);
+  QVERIFY(v.attributes().contains("ScatterFractionFactor") == false);
+  QCOMPARE(v.attributes().value("ActualFrameDuration").toDouble(), 900000.0);
+  const QJsonArray slices = v.attributes().value("Slices").toArray();
+  QCOMPARE(slices.size(), 4);
+  for(int k = 0; k < 4; k++)
+  {
+    const QJsonObject slice = slices.at(k).toObject();
+    const QJsonArray position = slice.value("ImagePositionPatient").toArray();
+    QCOMPARE(position.size(), 3);
+    QCOMPARE(position.at(0).toDouble(), -362.166);
+    QCOMPARE(position.at(1).toDouble(), -546.248);
+    QVERIFY(std::fabs(position.at(2).toDouble() - (highest - k * 2.027)) < 1e-6);
+    QCOMPARE(slice.value("ActualFrameDuration").toDouble(), std::floor(duration[k] * 1000.0 + 0.5));
+    QVERIFY(std::fabs(slice.value("FrameReferenceTime").toDouble() - (start[k] + duration[k] / 2.0) * 1000.0) < 1e-6);
+    QCOMPARE(slice.value("DecayFactor").toDouble(), decay[k]);
+    QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[k]);
+  }
+  QJsonObject attributes;
+  QVERIFY(file->readAttributes(attributes));
+  QCOMPARE(attributes.value("SeriesType").toArray(), QJsonArray() << "WHOLE BODY" << "IMAGE");
+  QCOMPARE(attributes.value("Frames").toArray().at(0).toObject().value("Slices").toArray(), slices);
+
+  // a DICOM series of the image: every image with the values of its slice and the start
+  // of its acquisition, 17:13:23 UTC and the start of the slice
+  const QString seriesName = m_tmp.filePath("bed-motion-" + tag + "-dicom");
+  QVERIFY(convertFile(source, seriesName, CMedIOData::DICOM));
+  QScopedPointer<CMedIOData> series(openFile(seriesName));
+  QVERIFY(series.isNull() == false);
+  CMedIOVolume w;
+  QVERIFY(series->readVolume(w, 1));
+  // (from the first start to the last end of the slices)
+  QCOMPARE(w.frameStart(), 0.0);
+  QCOMPARE(w.frameDuration(), 435.0);
+  QVERIFY(w.attributes().contains("DecayFactor") == false);
+  const QJsonArray written = w.attributes().value("Slices").toArray();
+  QCOMPARE(written.size(), 4);
+  // (the slices of a series are in the order of their positions along the normal of the
+  // images: from the lowest z)
+  const QStringList times = QStringList() << "171323" << "171323" << "171523.5" << "171938.915";
+  for(int k = 0; k < 4; k++)
+  {
+    const QJsonObject slice = written.at(3 - k).toObject();
+    QVERIFY(std::fabs(slice.value("ImagePositionPatient").toArray().at(2).toDouble() - (highest - k * 2.027)) < 1e-6);
+    QCOMPARE(slice.value("ActualFrameDuration").toDouble(), std::floor(duration[k] * 1000.0 + 0.5));
+    QVERIFY(std::fabs(slice.value("FrameReferenceTime").toDouble() - (start[k] + duration[k] / 2.0) * 1000.0) < 1e-6);
+    QCOMPARE(slice.value("DecayFactor").toDouble(), decay[k]);
+    QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[k]);
+    QCOMPARE(slice.value("DICOM").toObject().value("AcquisitionTime").toString(), times.at(k));
+  }
+  QVERIFY(series->readAttributes(attributes));
+  QCOMPARE(attributes.value("AcquisitionDateTime").toString(), QString("2026-03-10T17:13:23Z"));
+  QCOMPARE(attributes.value("DecayCorrection").toString(), QString("START"));
 }
 
 //-----------------------------------------------------------------------------------------
