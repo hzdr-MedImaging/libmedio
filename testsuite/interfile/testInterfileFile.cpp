@@ -41,6 +41,7 @@
 #include "CInterfileFile.h"
 #include "CNIFTIConverter.h"
 #include "CInterfileFrameHeader.h"
+#include "CInterfileHeaderMapping.h"
 #include "CInterfileKeys.h"
 #include "CInterfileMainHeader.h"
 
@@ -211,6 +212,10 @@ class TestInterfileFile : public QObject
     void siemensSeriesType();
     void siemensBedMotion_data();
     void siemensBedMotion();
+    void siemensBedMotionFrame_data();
+    void siemensBedMotionFrame();
+    void siemensImageInfoNotUsable_data();
+    void siemensImageInfoNotUsable();
     void radionuclideToOtherFormats_data();
     void radionuclideToOtherFormats();
     void ecatFields_data();
@@ -1295,6 +1300,232 @@ void TestInterfileFile::siemensBedMotion()
   QVERIFY(series->readAttributes(attributes));
   QCOMPARE(attributes.value("AcquisitionDateTime").toString(), QString("2026-03-10T17:13:23Z"));
   QCOMPARE(attributes.value("DecayCorrection").toString(), QString("START"));
+}
+
+//-----------------------------------------------------------------------------------------
+// Siemens (e7_tools), a frame of an acquisition with continuous bed motion during which
+// only a part of the planes was in the field of view: the entries of the other planes
+// have the duration 0, and values that are not those of a plane (decay correction factor
+// 1, start at the end of the frame, a scatter fraction of 0 or another value). Found with
+// a frame of 30 s of a scan of 583 planes, 121 of which were acquired in it.
+// The planes that were acquired have their values as in siemensBedMotion(); the other
+// ones have the position only in their slice object, and the values of the frame in a
+// DICOM series written of the image (docs/interfile.md). The frame has a DecayFactor and
+// a ScatterFractionFactor if all planes that were acquired have the same.
+// A slice that starts with the frame has the Acquisition Time of the series, also if its
+// duration has more digits than milliseconds (59.0858 s).
+
+void TestInterfileFile::siemensBedMotionFrame_data()
+{
+  QTest::addColumn<double>("zStep");         // of the z of the image info from entry to entry
+  QTest::addColumn<bool>("sameFactors");     // the planes that were acquired have the same factors
+  QTest::newRow("scan direction in") << -2.027 << false;
+  QTest::newRow("scan direction out") << 2.027 << false;
+  QTest::newRow("same factors") << 2.027 << true;
+}
+
+void TestInterfileFile::siemensBedMotionFrame()
+{
+  QFETCH(double, zStep);
+  QFETCH(bool, sameFactors);
+
+  // decay correction factor, scatter fraction, start (s) and duration (s) of the entries
+  // 1 to 4: the planes of the last two entries were not acquired
+  const double decay[4] = { 1.00311, sameFactors ? 1.00311 : 1.00523, 1.0, 1.0 };
+  const double scatter[4] = { 25.6481, sameFactors ? 25.6481 : 27.1054, 41.581, 0.0 };
+  const double start[4] = { 0.0, 12.25, 29.998, 29.998 };
+  const double duration[4] = { 59.0858, 17.75, 0.0, 0.0 };
+  const double milliseconds[2] = { 59086.0, 17750.0 };
+  const QStringList times = QStringList() << "171323" << "171335.25";
+  QStringList info;
+  for(int n = 0; n < 4; n++)
+    info << QString("%1,%2,%3,%4").arg(decay[n], 0, 'g', 10).arg(scatter[n], 0, 'g', 10).arg(start[n], 0, 'g', 10)
+                                  .arg(duration[n], 0, 'g', 10);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_');
+  const QString source = writeSiemensImage(m_tmp.path(), "bed-motion-frame-" + tag, QByteArray(LanthanumKeys),
+                                           QByteArray(ReferenceTimeKeys) + "horizontal bed translation:=continuous\r\n",
+                                           info, "Bq/ml", zStep);
+  QVERIFY(source.isEmpty() == false);
+
+  QScopedPointer<CMedIOData> file(openFile(source));
+  QVERIFY(file.isNull() == false);
+  CMedIOVolume v;
+  QVERIFY(file->readVolume(v, 1));
+  QCOMPARE(v.dimension(2), 4);
+
+  // the entry of every plane: the one with its minimum (6 p + 1 for the entry of plane p,
+  // see writeSiemensImage(); the planes are from the highest to the lowest z)
+  int entryOf[4];
+  for(int k = 0; k < 4; k++)
+  {
+    double minimum = v.value(k * 6);
+    for(int i = 0; i < 6; i++)
+      minimum = qMin(minimum, v.value(k * 6 + i));
+    QCOMPARE(minimum, 6.0 * k + 1.0);
+    entryOf[k] = (zStep < 0.0) ? k : 3 - k;
+  }
+
+  // the frame: its own duration, and the factors all planes have that were acquired
+  QCOMPARE(v.frameDuration(), 900.0);
+  QCOMPARE(v.attributes().value("ActualFrameDuration").toDouble(), 900000.0);
+  QCOMPARE(v.attributes().contains("DecayFactor"), sameFactors);
+  QCOMPARE(v.attributes().contains("ScatterFractionFactor"), sameFactors);
+  if(sameFactors)
+  {
+    QCOMPARE(v.attributes().value("DecayFactor").toDouble(), 1.00311);
+    QCOMPARE(v.attributes().value("ScatterFractionFactor").toDouble(), 25.6481);
+  }
+
+  const QJsonArray slices = v.attributes().value("Slices").toArray();
+  QCOMPARE(slices.size(), 4);
+  const double highest = (zStep < 0.0) ? -844.986 : -844.986 + 3 * 2.027;
+  for(int k = 0; k < 4; k++)
+  {
+    const int n = entryOf[k];
+    const QJsonObject slice = slices.at(k).toObject();
+    QVERIFY(std::fabs(slice.value("ImagePositionPatient").toArray().at(2).toDouble() - (highest - k * 2.027)) < 1e-6);
+    if(n >= 2)
+    {
+      // not acquired: the position only (not the factor 1 or the scatter fraction of its entry)
+      QCOMPARE(slice.keys(), QStringList() << "ImagePositionPatient");
+      continue;
+    }
+    QCOMPARE(slice.value("ActualFrameDuration").toDouble(), milliseconds[n]);
+    QCOMPARE(slice.value("FrameReferenceTime").toDouble(), start[n] * 1000.0 + milliseconds[n] / 2.0);
+    QCOMPARE(slice.contains("DecayFactor"), sameFactors == false);
+    QCOMPARE(slice.contains("ScatterFractionFactor"), sameFactors == false);
+    if(sameFactors == false)
+    {
+      QCOMPARE(slice.value("DecayFactor").toDouble(), decay[n]);
+      QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[n]);
+    }
+  }
+
+  // A DICOM series of the image, also from the series and from a NIfTI file of it: the
+  // slices that were acquired with their values, the other ones with those of the frame
+  // (its duration, the start of the series, and the Decay Factor of the frame: the one
+  // of the planes, or the one of a decay correction to the start of the series)
+  const double x = std::log(2.0) / 14083.2 * 900.0;
+  const double frameDecay = sameFactors ? 1.00311 : x / (1.0 - std::exp(-x));
+  const QString seriesName = m_tmp.filePath("bed-motion-frame-" + tag + "-dicom");
+  const QString againName = m_tmp.filePath("bed-motion-frame-" + tag + "-dicom-again");
+  const QString niftiName = m_tmp.filePath("bed-motion-frame-" + tag + ".nii");
+  const QString throughName = m_tmp.filePath("bed-motion-frame-" + tag + "-dicom-nifti");
+  QVERIFY(convertFile(source, seriesName, CMedIOData::DICOM));
+  QVERIFY(convertFile(seriesName, againName, CMedIOData::DICOM));
+  QVERIFY(convertFile(seriesName, niftiName, CMedIOData::NIFTI));
+  QVERIFY(convertFile(niftiName, throughName, CMedIOData::DICOM));
+  foreach(const QString& name, QStringList() << seriesName << againName << throughName)
+  {
+    QScopedPointer<CMedIOData> series(openFile(name));
+    QVERIFY2(series.isNull() == false, qPrintable(name));
+    CMedIOVolume w;
+    QVERIFY(series->readVolume(w, 1));
+    QCOMPARE(w.frameStart(), 0.0);
+    QCOMPARE(w.frameDuration(), 900.0);
+    const QJsonArray written = w.attributes().value("Slices").toArray();
+    QCOMPARE(written.size(), 4);
+    for(int k = 0; k < 4; k++)
+    {
+      // (the slices of a series are from the lowest z)
+      const int n = entryOf[k];
+      const QJsonObject slice = written.at(3 - k).toObject();
+      const bool acquired = (n < 2);
+      QVERIFY2(std::fabs(slice.value("ImagePositionPatient").toArray().at(2).toDouble() - (highest - k * 2.027)) < 1e-4,
+               qPrintable(name));
+      QCOMPARE(slice.value("ActualFrameDuration").toDouble(), acquired ? milliseconds[n] : 900000.0);
+      QCOMPARE(slice.value("DICOM").toObject().value("AcquisitionTime").toString(), acquired ? times.at(n) : QString("171323"));
+      if(acquired)
+        QCOMPARE(slice.value("FrameReferenceTime").toDouble(), start[n] * 1000.0 + milliseconds[n] / 2.0);
+      // the factors: of the slice, or of all slices (then they are those of the frame)
+      const QJsonValue decayFactor = sameFactors ? w.attributes().value("DecayFactor") : slice.value("DecayFactor");
+      QVERIFY2(std::fabs(decayFactor.toDouble() - (acquired ? decay[n] : frameDecay)) < 1e-9, qPrintable(name));
+      if(sameFactors)
+        QCOMPARE(w.attributes().value("ScatterFractionFactor").toDouble(), 25.6481);
+      else
+      {
+        QCOMPARE(slice.contains("ScatterFractionFactor"), acquired);
+        if(acquired)
+          QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[n]);
+      }
+    }
+  }
+}
+
+//-----------------------------------------------------------------------------------------
+// Siemens (e7_tools): image info the slices cannot be made of. The slices are not given
+// then, and InterfileMapping::sliceAttributes() says so (CInterfileFile logs a warning)
+// if the header has image info: an entry that is missing or cannot be read. Planes that
+// do not differ are no such case.
+
+void TestInterfileFile::siemensImageInfoNotUsable_data()
+{
+  QTest::addColumn<QStringList>("info");
+  QTest::addColumn<bool>("remove");       // the last entry is removed from the header
+  QTest::addColumn<bool>("unusable");
+
+  const QStringList differing = QStringList() << "1.00311,25.6481,0.0,59.085" << "1.00523,25.6481,0.0,99.145"
+                                              << "1.01911,27.1054,120.5,118.935" << "1.04359,24.9,375.915,59.085";
+  QStringList broken = differing;
+  QTest::newRow("planes with values of their own") << differing << false << false;
+  broken[2] = "-";                                         // (an entry that ends before these values)
+  QTest::newRow("short entry") << broken << false << true;
+  broken[2] = "1.01911,27.1054,start,118.935";
+  QTest::newRow("start is no number") << broken << false << true;
+  broken[2] = "1.01911,27.1054,120.5,-1";
+  QTest::newRow("negative duration") << broken << false << true;
+  QTest::newRow("entry missing") << differing << true << true;
+  const QStringList same = QStringList() << "1.02231" << "1.02231" << "1.02231" << "1.02231";
+  QTest::newRow("planes that do not differ") << same << false << false;
+  QTest::newRow("no image info") << QStringList() << false << false;
+}
+
+void TestInterfileFile::siemensImageInfoNotUsable()
+{
+  QFETCH(QStringList, info);
+  QFETCH(bool, remove);
+  QFETCH(bool, unusable);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_');
+  const QString source = writeSiemensImage(m_tmp.path(), "info-" + tag, QByteArray(LanthanumKeys), QByteArray(ReferenceTimeKeys),
+                                           info, "Bq/ml", 2.027);
+  QVERIFY(source.isEmpty() == false);
+  const QString headerName = QString(source).replace(".mhdr", "_000_000.v.hdr");
+  if(remove)
+  {
+    QFile header(headerName);
+    QVERIFY(header.open(QIODevice::ReadOnly));
+    QByteArray text = header.readAll();
+    header.close();
+    const int entry = text.indexOf("%image info[4]");
+    QVERIFY(entry > 0);
+    text.truncate(entry);
+    QVERIFY(header.open(QIODevice::WriteOnly) && header.write(text) == text.size());
+  }
+
+  // what the mapping says about the header, for planes of 2.027 mm from the highest z
+  CInterfileKeys keys;
+  QVERIFY(keys.read(headerName));
+  const double affine[3][4] = { { 4.07283, 0.0, 0.0, -362.166 }, { 0.0, 4.07283, 0.0, -546.248 },
+                                { 0.0, 0.0, -2.027, -844.986 + 3 * 2.027 } };
+  bool unassigned = false;
+  const QJsonArray slices = InterfileMapping::sliceAttributes(keys, 0, keys.count(), 0.0, affine, 4, &unassigned);
+  QCOMPARE(unassigned, unusable);
+  const bool given = (QByteArray(QTest::currentDataTag()) == "planes with values of their own");
+  QCOMPARE(slices.size(), given ? 4 : 0);
+
+  // the image is read without them
+  QScopedPointer<CMedIOData> file(openFile(source));
+  if(file.isNull())
+  {
+    // (the geometry of the planes needs the entries as well)
+    QVERIFY(unusable);
+    return;
+  }
+  CMedIOVolume v;
+  QVERIFY(file->readVolume(v, 1));
+  QCOMPARE(v.attributes().contains("Slices"), given);
 }
 
 //-----------------------------------------------------------------------------------------

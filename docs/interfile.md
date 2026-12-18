@@ -176,6 +176,17 @@ The files and keys:
   the values of the slices of the frame (see `Slices` in the table of the
   attributes below): plane k with those of the entry at its z position.
 
+  **A frame during which only a part of the planes was in the field of view**
+  (a frame of 30 s of that scan: 121 of the 583 planes) has entries with the
+  duration `0.0` for the other planes, e.g. `%image info[122]:={121,-519.428,
+  -362.064,-574.907,-1.37197,-0.00139441,0.0713752,1,0.0,1,41.581,29.998,0.0,
+  ...}`: the decay correction factor is 1, the start the end of the frame, the
+  scatter fraction 0 or some value. These are no values of a plane. Such a
+  plane was not acquired in the frame: it has no values of its own, and the
+  frame has the decay correction factor and scatter fraction all planes have
+  that were acquired. (IF2Dicom writes these slices with Actual Frame Duration
+  0, Decay Factor 1 and Scatter Fraction Factor 0.)
+
   **The DICOM series IF2Dicom makes of a scan "out" have these values at the
   wrong slices**: image k + 1 (plane k) gets the times and factors of `%image
   info[k + 1]`, whatever the scan direction, so that the slice at the head has
@@ -377,9 +388,9 @@ private.
   | `ConvolutionKernel` | `filter name` with `%xy-filter (mm)` and `%z-filter (mm)`, as in the DICOM series of Siemens reconstructions (`GAUSSIAN 2 2`) |
   | `AxialAcceptance` | `%maximum ring difference`, which the DICOM series of Siemens reconstructions give with this element (DICOM defines it as an angle) |
   | `ActualFrameDuration` (frames) | the duration of the frame |
-  | `DecayFactor` (frames) | Siemens: element 10 of `%image info[n]`, if the header says that the values are decay corrected (`%decay correction` other than `none`, or `decay correction` in `applied corrections`) and all planes have the same readable factor; otherwise not set |
-  | `ScatterFractionFactor` (frames) | Siemens: element 11 of `%image info[n]`, if all planes have the same readable value above 0; as Siemens gives it, in percent (`41.9496`), also in the DICOM series |
-  | `Slices` (frames) | Siemens, continuous bed motion: if the planes differ in the elements 10 to 13 of their `%image info[n]`, an object per plane of the data file with its position (`ImagePositionPatient`) and what they differ in: `ActualFrameDuration` (element 13) and `FrameReferenceTime` (the middle of the acquisition of the plane: the start of the frame, element 12 and half of element 13), `DecayFactor` (element 10, of decay corrected values) and `ScatterFractionFactor` (element 11). A plane has the values of the entry at its z position (element 2, within a twentieth of the distance of the planes), which is the entry that describes it (see above; not `%image info[k + 1]` for plane k, as in the DICOM series IF2Dicom makes of scans "out"). If not every plane has the one entry at its position, the slices are not given and a warning is logged. The frame itself has none of these values then. See [DICOM](dicom.md#the-values-of-the-slices): a DICOM series written of the image has them in its images |
+  | `DecayFactor` (frames) | Siemens: element 10 of `%image info[n]`, if the header says that the values are decay corrected (`%decay correction` other than `none`, or `decay correction` in `applied corrections`) and all planes that were acquired in the frame (duration above 0) have the same readable factor; otherwise not set |
+  | `ScatterFractionFactor` (frames) | Siemens: element 11 of `%image info[n]`, if all planes that were acquired in the frame have the same readable value above 0; as Siemens gives it, in percent (`41.9496`), also in the DICOM series |
+  | `Slices` (frames) | Siemens, continuous bed motion: if the planes differ in the elements 10 to 13 of their `%image info[n]`, an object per plane of the data file with its position (`ImagePositionPatient`) and what they differ in: `ActualFrameDuration` (element 13) and `FrameReferenceTime` (the middle of the acquisition of the plane: the start of the frame, element 12 and half of element 13), `DecayFactor` (element 10, of decay corrected values) and `ScatterFractionFactor` (element 11). A plane has the values of the entry at its z position (element 2, within a twentieth of the distance of the planes), which is the entry that describes it (see above; not `%image info[k + 1]` for plane k, as in the DICOM series IF2Dicom makes of scans "out"). An entry with the duration 0 is a plane that was not acquired in the frame (see above): its object has the position only, so that the slice has the values of the frame (in a DICOM series written of the image: its duration, the start of the series and its Decay Factor), and the planes that were acquired have their start and duration. The Frame Reference Time is made of the duration in ms, so that a slice that starts with the frame has the Acquisition Time of the series. If entries are missing or cannot be read, or not every plane has the one entry at its position, the slices are not given and a warning is logged. The frame itself has none of the values its planes differ in. See [DICOM](dicom.md#the-values-of-the-slices): a DICOM series written of the image has them in its images |
 
   The corrections of `applied corrections` and their terms of DICOM Corrected
   Image (0028,0051): `normalization` is `NORM`, `deadtime` `DTIM`, an entry that

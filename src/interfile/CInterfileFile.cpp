@@ -783,8 +783,8 @@ bool CInterfileFile::readSubHeader(CInterfileFrameHeader*& subHeader, short fram
   if(slices.isEmpty() == false)
     attributes["Slices"] = slices;
   else if(unassigned)
-    W("frame %d: the entries of \"%%image info\" are not at the positions of the planes: the times and factors of the "
-      "slices are not given", frame);
+    W("frame %d: entries of \"%%image info\" are missing, cannot be read or are not at the positions of the planes: "
+      "the times and factors of the slices are not given", frame);
   MedIOHeaderMapping::transfer(attributes, *subHeader);
 
   m_iErrStatus = MERR_Ok;

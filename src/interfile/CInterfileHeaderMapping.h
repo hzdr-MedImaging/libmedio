@@ -66,7 +66,8 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
 //! @brief attributes of a frame: ActualFrameDuration (ms), DecayFactor (the decay
 //!        correction factor of the planes of a decay corrected Siemens image, 10th value
 //!        of "%image info[n]"), ScatterFractionFactor (their scatter fraction, 11th
-//!        value) and the keys [begin, end) as section "Interfile"; the data set of a sinogram has its type ("scan data type",
+//!        value; both of the planes that were acquired in the frame, if they have the
+//!        same one) and the keys [begin, end) as section "Interfile"; the data set of a sinogram has its type ("scan data type",
 //!        e.g. "prompts", "randoms") and TOF bin ("TOF bin", counted from 1 in the order
 //!        of the file) in this section
 //!        Files written by libmedio give the attributes of frame number index (counted
@@ -82,13 +83,18 @@ QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, doub
 //!        acquisition of the plane after the start of the series), DecayFactor and
 //!        ScatterFractionFactor, of the values 13, 12, 10 and 11 of "%image info[n]".
 //!        A plane has the values of the entry with its z position (the 2nd value), which
-//!        is the entry that describes it (docs/interfile.md). Empty if the planes do not
+//!        is the entry that describes it (docs/interfile.md). An entry with the
+//!        duration 0 is a plane that was not acquired in the frame (a frame of such an
+//!        acquisition during which only a part of the planes was in the field of view):
+//!        its object has the position only, so that the slice has the values of the
+//!        frame, and its other values count for nothing. Empty if the planes do not
 //!        differ or have no image info.
 //! @param startTime start of the frame (s)
 //! @param affine position of the voxels of the frame (LPS, mm)
 //! @param planes number of planes of the frame
-//! @param unassigned set to true if the planes differ, but not every plane has the one
-//!        entry at its position: the slices are not given then
+//! @param unassigned set to true if the slices cannot be given although the header has
+//!        image info: entries are missing or cannot be read, or the planes differ, but
+//!        not every plane has the one entry at its position
 QJsonArray sliceAttributes(const CInterfileKeys& keys, int begin, int end, double startTime, const double affine[3][4],
                            int planes, bool* unassigned = NULL);
 

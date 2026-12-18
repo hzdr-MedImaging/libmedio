@@ -801,11 +801,24 @@ namespace {
 // "%image info[n]:={...}" of a plane
 const int ImageInfoDecayFactor = 9;
 const int ImageInfoScatterFraction = 10;
+// ... and of the start (s after the start of the frame) and of the duration (s) of the
+// plane. A duration of 0: the plane was not in the field of view during the frame (a
+// frame of an acquisition with continuous bed motion), and the other values of the
+// entry are not those of a plane (decay correction factor 1, any scatter fraction).
+const int ImageInfoStart = 11;
+const int ImageInfoDuration = 12;
 
-// A value the "%image info[n]" of all planes of a frame give: false if the header has
-// no image info, or the values cannot be read, are not above 0 or differ between the
-// planes (the slices of an acquisition with continuous bed motion have values of
-// their own).
+// true if the entry of a plane says that it was not acquired in the frame
+bool notAcquired(const QStringList& info)
+{
+  double duration = 0.0;
+  return info.size() > ImageInfoDuration && toNumber(info.at(ImageInfoDuration).trimmed(), &duration) && duration == 0.0;
+}
+
+// A value the "%image info[n]" of all planes of a frame give that were acquired in it:
+// false if the header has no image info of such planes, or the values cannot be read,
+// are not above 0 or differ between the planes (the slices of an acquisition with
+// continuous bed motion have values of their own).
 bool imageInfoValue(const CInterfileKeys& keys, int begin, int end, int index, double* result)
 {
   bool found = false;
@@ -817,6 +830,8 @@ bool imageInfoValue(const CInterfileKeys& keys, int begin, int end, int index, d
       continue;
 
     const QStringList info = CInterfileKeys::toList(key.value);
+    if(notAcquired(info))
+      continue;
     double value = 0.0;
     if(info.size() <= index || toNumber(info.at(index).trimmed(), &value) == false || value <= 0.0)
       return false;
@@ -877,17 +892,17 @@ bool decayFactor(const CInterfileKeys& keys, int begin, int end, double* factor)
 
 namespace {
 
-// indices of the start (s after the start of the frame) and of the duration (s) of a
-// plane in its Siemens "%image info[n]"
-const int ImageInfoStart = 11;
-const int ImageInfoDuration = 12;
-
-// true if the values differ
-bool differ(const QVector<double>& values)
+// true if the values of the planes that were acquired differ
+bool differ(const QVector<double>& values, const QVector<bool>& acquired)
 {
-  for(int i = 1; i < values.size(); i++)
+  int first = -1;
+  for(int i = 0; i < values.size(); i++)
   {
-    if(std::fabs(values.at(i) - values.at(0)) > 1e-6 * std::fabs(values.at(0)))
+    if(acquired.at(i) == false)
+      continue;
+    if(first < 0)
+      first = i;
+    else if(std::fabs(values.at(i) - values.at(first)) > 1e-6 * std::fabs(values.at(first)))
       return true;
   }
   return false;
@@ -900,40 +915,63 @@ QJsonArray sliceAttributes(const CInterfileKeys& keys, int begin, int end, doubl
 {
   if(unassigned)
     *unassigned = false;
+  if(planes < 2)
+    return QJsonArray();
 
   // the values of the entries "%image info[n]", n = 1 ... planes, and their z positions
   const int ImageInfoZ = 1;
   QVector<double> z(planes, 0.0), decay(planes, 0.0), scatter(planes, 0.0), start(planes, 0.0), duration(planes, 0.0);
-  QVector<bool> found(planes, false);
+  QVector<bool> found(planes, false), acquired(planes, false);
   bool decayGiven = true;
   bool scatterGiven = true;
+  bool readable = true;
   int count = 0;
+  int acquiredCount = 0;
   for(int i = qMax(begin, 0); i < end && i < keys.count(); i++)
   {
     const CInterfileKey& key = keys.at(i);
     if(key.comment || key.name != "image info")
       continue;
 
+    count++;
     const QStringList info = CInterfileKeys::toList(key.value);
     const int n = key.indices.size() == 1 ? key.indices.first() : 0;
     if(n < 1 || n > planes || found.at(n - 1) || info.size() <= ImageInfoDuration ||
        toNumber(info.at(ImageInfoZ).trimmed(), &z[n - 1]) == false ||
        toNumber(info.at(ImageInfoStart).trimmed(), &start[n - 1]) == false ||
-       toNumber(info.at(ImageInfoDuration).trimmed(), &duration[n - 1]) == false || duration.at(n - 1) <= 0.0)
-      return QJsonArray();
+       toNumber(info.at(ImageInfoDuration).trimmed(), &duration[n - 1]) == false || duration.at(n - 1) < 0.0)
+    {
+      readable = false;
+      continue;
+    }
+    found[n - 1] = true;
+    // (a plane that was not acquired in the frame has no values of its own)
+    if(duration.at(n - 1) == 0.0)
+      continue;
+    acquired[n - 1] = true;
+    acquiredCount++;
     decayGiven = decayGiven && toNumber(info.at(ImageInfoDecayFactor).trimmed(), &decay[n - 1]) && decay.at(n - 1) > 0.0;
     scatterGiven = scatterGiven && toNumber(info.at(ImageInfoScatterFraction).trimmed(), &scatter[n - 1]) &&
                    scatter.at(n - 1) > 0.0;
-    found[n - 1] = true;
-    count++;
   }
-  if(planes < 2 || count != planes)
+  if(count == 0)
     return QJsonArray();
+  if(readable == false || found.contains(false))
+  {
+    // (entries that are missing or cannot be read: what the planes have is not known)
+    if(unassigned)
+      *unassigned = true;
+    return QJsonArray();
+  }
 
-  // what the planes differ in; the decay correction factor belongs to decay corrected values
-  const bool times = differ(start) || differ(duration);
-  const bool decays = decayGiven && differ(decay) && isDecayCorrected(keys, begin, end);
-  const bool scatters = scatterGiven && differ(scatter);
+  // What the planes differ in: the acquired ones in their values, or in being acquired
+  // at all (a frame of an acquisition with continuous bed motion during which only a
+  // part of the planes was in the field of view). The decay correction factor belongs
+  // to decay corrected values.
+  const bool partly = acquiredCount < planes;
+  const bool times = acquiredCount > 0 && (partly || differ(start, acquired) || differ(duration, acquired));
+  const bool decays = decayGiven && differ(decay, acquired) && isDecayCorrected(keys, begin, end);
+  const bool scatters = scatterGiven && differ(scatter, acquired);
   if(times == false && decays == false && scatters == false)
     return QJsonArray();
 
@@ -971,7 +1009,10 @@ QJsonArray sliceAttributes(const CInterfileKeys& keys, int begin, int end, doubl
     }
   }
 
-  // (the Frame Reference Time in the middle of the acquisition of the plane)
+  // The slices: a plane that was acquired with what the planes differ in, a plane that
+  // was not acquired with its position only, so that it has the values of the frame.
+  // The Frame Reference Time is the middle of the acquisition of the plane; it is made
+  // of the duration in ms, so that it gives the start of the plane again.
   QJsonArray slices;
   for(int k = 0; k < planes; k++)
   {
@@ -979,14 +1020,15 @@ QJsonArray sliceAttributes(const CInterfileKeys& keys, int begin, int end, doubl
     QJsonObject slice;
     slice["ImagePositionPatient"] = QJsonArray() << affine[0][3] + k * affine[0][2] << affine[1][3] + k * affine[1][2]
                                                  << affine[2][3] + k * affine[2][2];
-    if(times)
+    if(acquired.at(n) && times)
     {
-      slice["ActualFrameDuration"] = std::floor(duration.at(n) * 1000.0 + 0.5);
-      slice["FrameReferenceTime"] = (startTime + start.at(n) + duration.at(n) / 2.0) * 1000.0;
+      const double milliseconds = std::floor(duration.at(n) * 1000.0 + 0.5);
+      slice["ActualFrameDuration"] = milliseconds;
+      slice["FrameReferenceTime"] = std::floor((startTime + start.at(n)) * 1e6 + 0.5) / 1000.0 + milliseconds / 2.0;
     }
-    if(decays)
+    if(acquired.at(n) && decays)
       slice["DecayFactor"] = decay.at(n);
-    if(scatters)
+    if(acquired.at(n) && scatters)
       slice["ScatterFractionFactor"] = scatter.at(n);
     slices.append(slice);
   }
