@@ -99,7 +99,7 @@ class CDicomFilePrivate;
 //!
 //! A file name with the extension ".dcm" that is no directory is one file with all
 //! images of the new series as its frames instead: a multi-frame image (Legacy Converted
-//! Enhanced PET Image Storage), which is read as the series of these images. It gets its
+//! Enhanced PET, CT or MR Image Storage), which is read as the series of these images. It gets its
 //! name when it is complete as well, and an existing file is replaced if it is a
 //! multi-frame image. See docs/dicom.md.
 class CDicomFile : public CMedIOData

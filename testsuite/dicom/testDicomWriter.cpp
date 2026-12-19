@@ -282,6 +282,9 @@ class TestDicomWriter : public QObject
     void ctAndMrImages();
     void slices_data();
     void slices();
+    void ctAndMrMultiFrameImage_data();
+    void ctAndMrMultiFrameImage();
+    void multiFrameImageOfMixedValues();
     void directory();
     void incompleteSeries();
     void replacedDirectory();
@@ -1619,6 +1622,13 @@ void TestDicomWriter::multiFrameImageOfSeries_data()
   QTest::newRow("enhanced-pet") << "enhanced-pet";
   QTest::newRow("legacy-pet") << "legacy-pet";
   QTest::newRow("rle") << "rle";
+  // CT and MR series: Legacy Converted Enhanced CT and MR images
+  QTest::newRow("ct-tilted") << "ct-tilted";
+  QTest::newRow("mr-temporal") << "mr-temporal";
+  QTest::newRow("mr-cine") << "mr-cine";
+  QTest::newRow("enhanced-mr") << "enhanced-mr";
+  QTest::newRow("enhanced-mr-echoes") << "enhanced-mr-echoes";
+  QTest::newRow("jpeg-lossless-frames") << "jpeg-lossless-frames";
 }
 
 // copies a series with the format independent interface
@@ -2400,7 +2410,7 @@ void TestDicomWriter::nativeInterface()
 
 // PET, CT and MR images are written: a main header of another modality is refused, by
 // the modality of the header and by the one of the elements of the source, and nothing is
-// written. So is a multi-frame image of a CT or MR series, which is to follow.
+// written, neither a series nor a multi-frame image.
 void TestDicomWriter::modalities()
 {
   const char* const refused[] = { "NM", "OT", "RTDOSE", "US" };
@@ -2425,7 +2435,7 @@ void TestDicomWriter::modalities()
       QVERIFY(QFileInfo::exists(name) == false);
     }
   }
-  foreach(const QString& modality, QStringList() << "CT" << "MR")
+  foreach(const QString& modality, QStringList() << "NM" << "RTDOSE")
   {
     const QString name = m_tmp.filePath(QString("modality-%1.dcm").arg(modality));
     CDicomMainHeader mainHeader;
@@ -2433,7 +2443,7 @@ void TestDicomWriter::modalities()
     CDicomFile file(name);
     QVERIFY(file.open(QIODevice::WriteOnly));
     QVERIFY(file.writeMainHeader(mainHeader) == false);
-    QVERIFY2(file.openError().contains(QString("a multi-frame image of the modality %1 cannot be written yet").arg(modality)),
+    QVERIFY2(file.openError().contains(QString("images of the modality %1 cannot be written yet").arg(modality)),
              qPrintable(file.openError()));
     QVERIFY(file.finish() == false);
     QVERIFY(QFileInfo::exists(name) == false);
@@ -3091,6 +3101,151 @@ void TestDicomWriter::slices()
     largest = qMax(largest, std::fabs(volume.value(i)));
   for(qint64 i = 0; i < volume.voxelCount(); i++)
     QVERIFY(std::fabs(v.value(i) - volume.value(i)) <= 1.6e-5 * largest);
+}
+
+//-----------------------------------------------------------------------------------------
+// The multi-frame image of a CT or MR series: a Legacy Converted Enhanced CT or MR Image
+// (PS3.3 A.70, A.71), built like the one of a PET series, with the frame type group of
+// its modality (CT Image Frame Type, MR Image Frame Type), the stored values of the
+// volumes with their sign and bits, and their scaling as Pixel Value Transformation: of a
+// CT image always, in Hounsfield units if the images say nothing else, of an MR image
+// only if its values have a scaling. The elements of CT and MR images are the unassigned
+// converted attributes of the frames. The frames are compared with the volumes pydicom
+// and numpy give of the sources in python/tests/test_dicom_write.py.
+
+void TestDicomWriter::ctAndMrMultiFrameImage_data()
+{
+  QTest::addColumn<QString>("name");
+  QTest::addColumn<QString>("sopClass");
+  QTest::addColumn<bool>("unsignedValues");
+  QTest::addColumn<int>("bits");
+  QTest::addColumn<QString>("rescaleType");   // of the Pixel Value Transformation, empty: none
+
+  const QString ct = "1.2.840.10008.5.1.4.1.1.2.2", mr = "1.2.840.10008.5.1.4.1.1.4.4";
+  QTest::newRow("CT, unsigned 12 bit values with an intercept") << "ct-tilted" << ct << true << 12 << "HU";
+  QTest::newRow("CT, rounded values") << "intercepts" << ct << false << 16 << "HU";
+  QTest::newRow("MR, signed values") << "mr-temporal" << mr << false << 16 << "";
+  QTest::newRow("MR, unsigned values") << "mr-cine" << mr << true << 12 << "";
+  QTest::newRow("Enhanced MR, scaled values") << "enhanced-mr" << mr << true << 12 << "US";
+}
+
+void TestDicomWriter::ctAndMrMultiFrameImage()
+{
+  QFETCH(QString, name);
+  QFETCH(QString, sopClass);
+  QFETCH(bool, unsignedValues);
+  QFETCH(int, bits);
+  QFETCH(QString, rescaleType);
+
+  const QString source = fixture("series/" + name);
+  const QString target = m_tmp.filePath("ct-mr-" + name + ".dcm");
+  QVERIFY(copySeries(source, target));
+  QVERIFY(QFileInfo(target).isFile());
+
+  CDicomInstance instance;
+  QVERIFY2(instance.read(target), qPrintable(instance.error()));
+  const CDicomDataSet& d = instance.dataSet();
+  const quint32 SOPClassUID = 0x00080016, NumberOfFrames = 0x00280008, BitsStored = 0x00280101, HighBit = 0x00280102;
+  const quint32 CTFrameType = 0x00189329, MRFrameType = 0x00189226, FrameType = 0x00089007, RescaleType = 0x00281054;
+  const quint32 RescaleSlope = 0x00281053, RescaleIntercept = 0x00281052;
+  const quint32 SharedGroups = 0x52009229, PerFrameGroups = 0x52009230, PETFrameType = 0x00189751;
+  const quint32 UnassignedShared = 0x00209170, PixelValueTransformation = 0x00289145, FrameVOILUT = 0x00289132;
+  QCOMPARE(d.text(SOPClassUID), sopClass);
+  QCOMPARE(instance.metaInformation().text(Tag::MediaStorageSOPClassUID), sopClass);
+  QCOMPARE(d.number(Tag::PixelRepresentation), unsignedValues ? 0.0 : 1.0);
+  QCOMPARE(int(d.number(BitsStored)), bits);
+  QCOMPARE(int(d.number(HighBit)), bits - 1);
+  QCOMPARE(d.texts(Tag::ImageType).size(), 4);
+  // (a multi-frame image needs them, also if the images of the source have no time)
+  QVERIFY(d.text(Tag::ContentDate).size() == 8 && d.text(Tag::ContentTime).size() >= 6);
+
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(source));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  CMedIOVolume v;
+  QVERIFY(in->readVolume(v, in->frameNumbers().first()));
+  const int frames = in->frameNumbers().size() * v.dimension(2);
+  QCOMPARE(int(d.number(NumberOfFrames)), frames);
+
+  // the functional groups: the frame type of the modality and the scaling
+  const CDicomDataSet::Element* sharedGroups = d.find(SharedGroups);
+  const CDicomDataSet::Element* perFrame = d.find(PerFrameGroups);
+  QVERIFY(sharedGroups != NULL && sharedGroups->items.size() == 1 && perFrame != NULL && perFrame->items.size() == frames);
+  const CDicomDataSet& shared = sharedGroups->items.first();
+  const bool ct = sopClass.endsWith(".2.2");
+  const CDicomDataSet::Element* type = shared.find(ct ? CTFrameType : MRFrameType);
+  QVERIFY(type != NULL && type->items.size() == 1);
+  QCOMPARE(type->items.first().texts(FrameType), d.texts(Tag::ImageType));
+  QVERIFY(shared.contains(ct ? MRFrameType : CTFrameType) == false && shared.contains(PETFrameType) == false);
+
+  int scaled = 0;
+  for(int n = 0; n < frames; n++)
+  {
+    const CDicomDataSet& frame = perFrame->items.at(n);
+    const CDicomDataSet::Element* scaling = shared.contains(PixelValueTransformation)
+                                            ? shared.find(PixelValueTransformation)
+                                            : frame.find(PixelValueTransformation);
+    if(scaling == NULL)
+      continue;
+    scaled++;
+    QCOMPARE(scaling->items.size(), 1);
+    QCOMPARE(scaling->items.first().text(RescaleType), rescaleType);
+    QVERIFY(scaling->items.first().contains(RescaleSlope) && scaling->items.first().contains(RescaleIntercept));
+  }
+  QCOMPARE(scaled, rescaleType.isEmpty() ? 0 : frames);
+  QVERIFY(shared.contains(FrameVOILUT) || perFrame->items.first().contains(FrameVOILUT));
+  // (the real world values of an Enhanced MR image are a functional group, not an
+  // unassigned attribute)
+  if(name == "enhanced-mr")
+  {
+    const quint32 RealWorldValueMapping = 0x00409096;
+    QVERIFY(shared.contains(RealWorldValueMapping));
+    QVERIFY(shared.find(UnassignedShared) != NULL &&
+            shared.find(UnassignedShared)->items.first().contains(RealWorldValueMapping) == false);
+  }
+}
+
+// The frames of a multi-frame image have one Pixel Representation: volumes with signed
+// and with unsigned values are not written into one image, and nothing is left. A series
+// of single images has them, as every image has its own representation.
+void TestDicomWriter::multiFrameImageOfMixedValues()
+{
+  QVector<quint16> large(Nx * Ny * Nz);
+  QVector<qint16> negative(Nx * Ny * Nz);
+  for(int i = 0; i < Nx * Ny * Nz; i++)
+  {
+    large[i] = quint16(40000 + i);
+    negative[i] = qint16(-100 - i);
+  }
+  const CMedIOVolume first = volumeOf(CMedIOVolume::UInt16, large), second = volumeOf(CMedIOVolume::Int16, negative);
+
+  foreach(const QString& target, QStringList() << "mixed.dcm" << "mixed")
+  {
+    const QString name = m_tmp.filePath(target);
+    CDicomMainHeader mainHeader;
+    mainHeader.setModality("MR");
+    mainHeader.setNumFrames(2);
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader) && file.writeVolume(first, 1));
+    if(target.endsWith(".dcm"))
+    {
+      QVERIFY(file.writeVolume(second, 2) == false);
+      QVERIFY2(file.openError().contains("either signed or unsigned values"), qPrintable(file.openError()));
+      QVERIFY(file.finish() == false);
+      QVERIFY(QFileInfo::exists(name) == false);
+    }
+    else
+    {
+      QVERIFY(file.writeVolume(second, 2));
+      QVERIFY2(file.finish(), qPrintable(file.openError()));
+      QList<Image> images;
+      QString error;
+      QVERIFY2(readImages(name, images, &error), qPrintable(error));
+      QCOMPARE(images.size(), 2 * Nz);
+      for(int n = 0; n < images.size(); n++)
+        QCOMPARE(images.at(n).d.number(Tag::PixelRepresentation), n < Nz ? 0.0 : 1.0);
+    }
+  }
+  QVERIFY(entries(m_tmp.path()).filter("mixed.").isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestDicomWriter)

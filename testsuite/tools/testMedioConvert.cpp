@@ -1262,8 +1262,8 @@ void TestMedioConvert::dicomTargetDirectory()
            QStringList() << "empty" << "image.dicom" << "image.v" << "notes");
 }
 
-// what is not written as DICOM series: images of another modality than PT, CT and MR, a
-// multi-frame image of a CT or MR series, and a series into the directory of its source
+// what is not written as DICOM series: images of another modality than PT, CT and MR,
+// and a series into the directory of its source
 void TestMedioConvert::dicomTargetErrors()
 {
   const QString fixtures = QString(MEDIO_DICOM_FIXTURE_DIR) + "/series";
@@ -1282,15 +1282,10 @@ void TestMedioConvert::dicomTargetErrors()
              qPrintable(result.error));
     QVERIFY2(result.error.contains("only PET, CT and MR images"), qPrintable(result.error));
   }
-  foreach(const QString& series, QStringList() << "ct-tilted" << "mr-temporal")
-  {
-    const Result result = run(tool("medioConvert"), QStringList() << fixtures + "/" + series << dir.filePath(series + ".dcm"));
-    QVERIFY2(result.exitCode == 1, qPrintable(series));
-    QVERIFY2(result.error.contains("a multi-frame image of the modality"), qPrintable(result.error));
-  }
   QVERIFY(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
 
-  // CT and MR series are written as series of their images, with the frames of the source
+  // CT and MR series are written as series of their images and as multi-frame image,
+  // with the frames of the source
   QVERIFY(QDir(m_tmp.path()).mkpath("dicom-ct-mr"));
   const QDir written(m_tmp.filePath("dicom-ct-mr"));
   foreach(const QString& series, QStringList() << "ct-tilted" << "mr-temporal" << "enhanced-mr")
@@ -1299,6 +1294,11 @@ void TestMedioConvert::dicomTargetErrors()
                                                                    << written.filePath(series));
     QVERIFY2(result.exitCode == 0, qPrintable(series + ": " + result.error));
     QCOMPARE(difference(fixtures + "/" + series, written.filePath(series), CMedIOData::DICOM), QString());
+
+    const Result image = run(tool("medioConvert"), QStringList() << fixtures + "/" + series << written.filePath(series + ".dcm"));
+    QVERIFY2(image.exitCode == 0, qPrintable(series + ".dcm: " + image.error));
+    QVERIFY(QFileInfo(written.filePath(series + ".dcm")).isFile());
+    QCOMPARE(difference(fixtures + "/" + series, written.filePath(series + ".dcm"), CMedIOData::DICOM), QString());
   }
 
   // a series of PET images is written as a new series (with medioConvert: there is no
