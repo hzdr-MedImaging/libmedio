@@ -109,6 +109,7 @@ def load_save(source: str, target: pathlib.Path) -> float:
     attributes: dict[str, Any] = image.attributes
     loaded_from: str | None = image.filename
     file_format: str | None = image.format
+    dicom_format: str = pmedio.Format.DICOM
     image.data = data * 2.0
     image.affine = np.eye(4)
     image.frame_start = [0.0, 60.0]

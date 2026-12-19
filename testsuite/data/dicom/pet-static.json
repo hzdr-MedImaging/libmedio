@@ -67,6 +67,7 @@
       "ReconstructionMethod": "TOF-PSF-OP-OSEM 6i 5s",
       "AttenuationCorrectionMethod": "xxxxxxxxxx",
       "ScatterCorrectionMethod": "MODEL-BASED",
+      "RandomsCorrectionMethod": "DLYD",
       "PatientBirthDate": "1926-06-03",
       "PatientSize": 1.0,
       "PatientWeight": 9.555,
@@ -82,6 +83,14 @@
         "DECY",
         "RAN"
       ],
+      "SeriesType": [
+        "WHOLE BODY",
+        "IMAGE"
+      ],
+      "ConvolutionKernel": [
+        "ALL_PASS 0.0 0.0"
+      ],
+      "AxialAcceptance": 79.0,
       "AcquisitionDateTime": "2026-06-03T19:04:56.837",
       "Radiopharmaceutical": "Cu-61",
       "RadionuclideTotalDose": 60780000.0,
@@ -99,8 +108,70 @@
     "frames": [
       {
         "ActualFrameDuration": 1800000.0,
-        "DecayFactor": 1.0528
+        "DecayFactor": 1.0528,
+        "ScatterFractionFactor": 31.8078
       }
+    ]
+  },
+  "dicom_section": {
+    "main": {
+      "AccessionNumber": null,
+      "AcquisitionDate": "20260603",
+      "AcquisitionNumber": 101001,
+      "AcquisitionTime": "190456.837",
+      "CollimatorType": "NONE",
+      "ContentDate": "20260603",
+      "ContentTime": "190456.837",
+      "CountsSource": "EMISSION",
+      "DateOfLastCalibration": [
+        "20260603",
+        "20260504"
+      ],
+      "DoseCalibrationFactor": 31923500.0,
+      "ImageComments": "Research",
+      "ImageType": [
+        "ORIGINAL",
+        "PRIMARY"
+      ],
+      "Laterality": null,
+      "Modality": "PT",
+      "NumberOfTimeSlots": 1,
+      "PositionReferenceIndicator": null,
+      "RadiopharmaceuticalInformationSequence": [
+        {
+          "RadiopharmaceuticalStartTime": "174000.000000",
+          "RadionuclideCodeSequence": [
+            {
+              "CodeValue": "C-127A1",
+              "CodingSchemeDesignator": "SRT",
+              "CodeMeaning": "^61^Copper",
+              "MappingResource": "DCMR",
+              "ContextGroupVersion": "20070625000000.000000",
+              "ContextIdentifier": "4020"
+            }
+          ]
+        }
+      ],
+      "ReferringPhysicianName": null,
+      "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+      "SeriesDate": "20260603",
+      "SeriesTime": "190456.837",
+      "SliceThickness": 2.0,
+      "StudyDate": "20260603",
+      "StudyTime": "185108.582",
+      "TimeOfLastCalibration": [
+        "010000.000000",
+        "130039.000000"
+      ],
+      "WindowCenter": [
+        8192.0
+      ],
+      "WindowWidth": [
+        16384.0
+      ]
+    },
+    "frames": [
+      {}
     ]
   }
 }

@@ -105,6 +105,20 @@ nifti.writeMainHeader(*header);                      // header + JSON/DICOM exte
 nifti.writeMatrix(volume, 1, 0.0, 30.0);             // volume 1, start 0 s, duration 30 s
 ```
 
+**Access rights and existing files** (Unix): new files are created like
+every new file, with the rights the umask of the process gives
+(`0666 & ~umask`). A file that replaces an existing one takes its access
+rights, whether that file was writable or not (the rights of its directory
+decide whether a file can be replaced): the `.nii` file, both files of a
+header/image pair, their compressed forms and the sidecar file `<output>.json`.
+The existing files are replaced when the new file is opened for writing, not
+when it is complete: if writing fails they are gone, as the incomplete new
+files are removed. (The directory of a DICOM series, the file of a multi-frame
+DICOM image and HDF5 files are written under a temporary name and keep an
+existing target until they are complete.) The data of a compressed file is
+written without compression into a temporary file of `QDir::tempPath()`
+(`TMPDIR`) first.
+
 An output name ending with `.hdr`/`.img` writes a header/image pair. The
 details are documented in `src/nifti/CNIFTIConverter.h`. Analyze 7.5 files
 (`.hdr`/`.img` without NIfTI magic) are not supported. The NIfTI support was

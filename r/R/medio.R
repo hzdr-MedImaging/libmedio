@@ -107,7 +107,7 @@ writeMedio <- function(image, fname, like = NULL, format = NULL, overwrite = FAL
   if (!is.null(like) && (!is.character(like) || length(like) != 1L || is.na(like)))
     stop("'like' has to be the name of a file")
   if (!is.null(format) && (!is.character(format) || length(format) != 1L || is.na(format)))
-    stop("'format' has to be \"ecat\", \"nifti\", \"philips\", \"interfile\" or \"hdf5\"")
+    stop("'format' has to be \"ecat\", \"nifti\", \"philips\", \"interfile\", \"hdf5\" or \"dicom\"")
   if (!is.logical(overwrite) || length(overwrite) != 1L || is.na(overwrite))
     stop("'overwrite' has to be TRUE or FALSE")
   if (!is.null(layout) && (!is.character(layout) || length(layout) != 1L || is.na(layout)))

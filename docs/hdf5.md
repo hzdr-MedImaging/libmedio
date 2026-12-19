@@ -386,7 +386,11 @@ and writes it like this:
 - The file is written under a temporary name in its directory and gets its
   name when it is closed with its main header and at least one volume. Until
   then, and if writing fails, there is no file of that name, and an existing
-  one is left as it is.
+  one is left as it is. A new file has the access rights the umask of the
+  process gives (`0666 & ~umask`, like the files of the other formats; the HDF5
+  library creates it under the temporary name), a file that replaces one the
+  rights of that file, whether it was writable or not (the rights of its
+  directory decide whether a file can be replaced).
 - The `QFile` of a file opened for writing is not opened (that would create or
   truncate the file of that name); only its open state is set.
 

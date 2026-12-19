@@ -28,6 +28,7 @@
 #include "CInterfileMainHeader.h"
 #include "CInterfileSinogramCompression.h"
 #include "CMedIOHeaderMapping.h"
+#include "MedIOFileMode.h"
 #include "MedIOLimits.h"
 
 #include <QDir>
@@ -530,21 +531,36 @@ bool CInterfileFile::open(QIODevice::OpenModeFlag mode)
 
   if(mode == QIODevice::WriteOnly)
   {
-    // a new file: the header and the data file
+    // a new file: the header and the data file. Existing files are written anew; one
+    // that is not writable is replaced by a new file with its access rights.
     const QString data = dataFileNameOf(fileName());
     m_pData->data.setFileName(data);
-    if(QFile::open(QIODevice::WriteOnly | QIODevice::Truncate) == false)
+    MedIOFileMode::Rights headerRights, dataRights;
+    bool opened = QFile::open(QIODevice::WriteOnly | QIODevice::Truncate);
+    if(opened == false && MedIOFileMode::removeUnwritable(fileName(), headerRights))
+      opened = QFile::open(QIODevice::WriteOnly | QIODevice::Truncate);
+    if(opened == false)
       error = QString("cannot create '%1': %2").arg(fileName(), QFile::errorString());
-    else if(m_pData->data.open(QIODevice::ReadWrite | QIODevice::Truncate) == false)
-    {
-      error = QString("cannot create '%1': %2").arg(data, m_pData->data.errorString());
-      QFile::close();
-    }
     else
     {
-      m_pData->writing = true;
-      m_pData->headerFile = fileName();
-      result = true;
+      opened = m_pData->data.open(QIODevice::ReadWrite | QIODevice::Truncate);
+      if(opened == false && MedIOFileMode::removeUnwritable(data, dataRights))
+        opened = m_pData->data.open(QIODevice::ReadWrite | QIODevice::Truncate);
+      if(opened == false)
+      {
+        error = QString("cannot create '%1': %2").arg(data, m_pData->data.errorString());
+        QFile::close();
+        // (not left with other rights than it had)
+        MedIOFileMode::restore(fileName(), headerRights);
+      }
+      else
+      {
+        if(MedIOFileMode::restore(fileName(), headerRights) == false || MedIOFileMode::restore(data, dataRights) == false)
+          W("cannot give '%s' the access rights of the file it replaces", qPrintable(fileName()));
+        m_pData->writing = true;
+        m_pData->headerFile = fileName();
+        result = true;
+      }
     }
 
     if(result == false)
@@ -775,8 +791,17 @@ bool CInterfileFile::readSubHeader(CInterfileFrameHeader*& subHeader, short fram
   // (the keys of frame attributes are only looked for in the header of an image of
   // one data set, as libmedio writes it)
   const int index = (m_pData->mainHeader == false && m_pData->sets.size() == 1) ? ref.index + 1 : 0;
-  MedIOHeaderMapping::transfer(InterfileMapping::frameAttributes(set.keys, begin, end, f.duration,
-                                                                  f.scanDataType, f.tofBin, index), *subHeader);
+  QJsonObject attributes = InterfileMapping::frameAttributes(set.keys, begin, end, f.duration, f.scanDataType, f.tofBin, index);
+  // (Siemens: the planes of an acquisition with continuous bed motion have times and
+  // factors of their own)
+  bool unassigned = false;
+  const QJsonArray slices = InterfileMapping::sliceAttributes(set.keys, begin, end, f.startTime, m, f.dims[2], &unassigned);
+  if(slices.isEmpty() == false)
+    attributes["Slices"] = slices;
+  else if(unassigned)
+    W("frame %d: entries of \"%%image info\" are missing, cannot be read or are not at the positions of the planes: "
+      "the times and factors of the slices are not given", frame);
+  MedIOHeaderMapping::transfer(attributes, *subHeader);
 
   m_iErrStatus = MERR_Ok;
   RETURN(true);

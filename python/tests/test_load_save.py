@@ -25,7 +25,9 @@
 # expected values.
 
 import io
+import os
 import pathlib
+import stat
 
 import numpy as np
 import pytest
@@ -835,6 +837,61 @@ def test_image_errors():
     with pytest.raises(ValueError):
         pmedio.Image(np.zeros(SHAPE, dtype=np.int16), affine=np.eye(3))
 
+
+
+@pytest.mark.skipif(os.name != "posix", reason="access rights of the umask: on Unix")
+@pytest.mark.parametrize("mask", [0o007, 0o022])
+def test_access_rights_of_saved_files(tmp_path, mask):
+    """Files and directories save() writes have the access rights every new file and directory
+    gets, those of the umask of the process (0666 & ~umask, 0777 & ~umask): also the directory
+    of a DICOM series and HDF5 and MINC 2 files, which are made under a temporary name and
+    must not keep the rights of a temporary file (0600, 0700). What replaces an existing
+    directory or file takes its rights, in every format and for every file of an image (the
+    image file of a NIfTI pair, the data file of an Interfile header), whether the file was
+    writable or not."""
+    def mode(path):
+        return stat.S_IMODE(os.stat(path).st_mode)
+
+    image = pmedio.Image(np.arange(24, dtype=np.float32).reshape(4, 3, 2), affine=np.diag([2.0, 2.0, 3.0, 1.0])[:3],
+                         frame_start=[0.0], frame_duration=[60.0])
+    # the name given to save(), its arguments and the files written
+    targets = [("series", {"format": pmedio.Format.DICOM}, ["series"]), ("image.dcm", {}, ["image.dcm"]),
+               ("image.nii", {}, ["image.nii"]), ("image.nii.gz", {}, ["image.nii.gz"]),
+               ("pair.hdr", {}, ["pair.hdr", "pair.img"]), ("image.v", {}, ["image.v"]),
+               ("header.hv", {}, ["header.hv", "header.v"])]
+    if pmedio.hdf5_version() is not None:
+        targets += [("image.h5", {}, ["image.h5"]), ("itk.h5", {"layout": "itk"}, ["itk.h5"]),
+                    ("image.mnc", {}, ["image.mnc"])]
+    written = sorted(name for _, _, names in targets for name in names)
+
+    previous = os.umask(mask)
+    try:
+        directory = tmp_path / "results"
+        directory.mkdir()
+        if mode(directory) != 0o777 & ~mask:
+            pytest.skip("the file system has no access rights of the umask")
+        for name, arguments, _ in targets:
+            image.save(directory / name, **arguments)
+        for path in directory.iterdir():
+            assert mode(path) == (0o777 if path.is_dir() else 0o666) & ~mask, path.name
+        assert {mode(path) for path in (directory / "series").iterdir()} == {0o666 & ~mask}
+        assert sorted(path.name for path in directory.iterdir()) == written
+
+        # replaced: the rights of the directory or file that was there, also of a file
+        # that is not writable (0440)
+        for rights in (0o640, 0o440):
+            for name, arguments, names in targets:
+                replaced = 0o750 if name == "series" else rights
+                for file in names:
+                    os.chmod(directory / file, replaced)
+                image.save(directory / name, overwrite=True, **arguments)
+                for file in names:
+                    assert mode(directory / file) == replaced, (file, oct(rights))
+                assert pmedio.load(directory / name).data.shape[:3] == (4, 3, 2)
+            assert {mode(path) for path in (directory / "series").iterdir()} == {0o666 & ~mask}
+            assert sorted(path.name for path in directory.iterdir()) == written
+    finally:
+        os.umask(previous)
 
 
 def test_save_frame_attributes(tmp_path):

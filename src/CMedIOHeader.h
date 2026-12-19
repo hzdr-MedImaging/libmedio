@@ -55,7 +55,9 @@ class CMedIOHeader {
       InterfileMainHeader,          //!< main header of an Interfile file
       InterfileFrameHeader,         //!< description of a frame of an Interfile file
       HDF5MainHeader,               //!< main header of an HDF5 image file
-      HDF5FrameHeader               //!< description of a volume of an HDF5 image file
+      HDF5FrameHeader,              //!< description of a volume of an HDF5 image file
+      DicomMainHeader,              //!< main header of a DICOM image series
+      DicomFrameHeader              //!< description of a volume of a DICOM image series
     };
 
     // constructors

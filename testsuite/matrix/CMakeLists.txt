@@ -95,3 +95,16 @@ add_test(NAME conversions
          COMMAND testConversions
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
+
+# access rights of the files and directories written (those of the umask), for all formats
+add_executable(testFileModes testFileModes.cpp)
+target_link_libraries(testFileModes Qt5::Core
+                                    Qt5::Test
+                                    ZLIB::ZLIB
+                                    ${CMAKE_PROJECT_NAME}-static
+                                    ${RTDEBUG_STATIC_LIB}
+)
+add_test(NAME file_modes
+         COMMAND testFileModes
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)

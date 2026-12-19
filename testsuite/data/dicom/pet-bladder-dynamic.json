@@ -87,6 +87,7 @@
       "ReconstructionMethod": "TOF-PSF-OP-OSEM 2i 5s",
       "AttenuationCorrectionMethod": "xxxxxxxxxx",
       "ScatterCorrectionMethod": "MODEL-BASED",
+      "RandomsCorrectionMethod": "DLYD",
       "PatientBirthDate": "1926-06-03",
       "PatientSize": 1.0,
       "PatientWeight": 9.58,
@@ -102,6 +103,14 @@
         "DECY",
         "RAN"
       ],
+      "SeriesType": [
+        "DYNAMIC",
+        "IMAGE"
+      ],
+      "ConvolutionKernel": [
+        "GAUSSIAN 2 2"
+      ],
+      "AxialAcceptance": 79.0,
       "AcquisitionDateTime": "2026-06-03T17:13:16.347",
       "Radiopharmaceutical": "FDG",
       "RadionuclideTotalDose": 40080000.0,
@@ -119,11 +128,83 @@
     "frames": [
       {
         "ActualFrameDuration": 60000.0,
-        "DecayFactor": 1.00316
+        "DecayFactor": 1.00316,
+        "ScatterFractionFactor": 41.949600000000004
       },
       {
         "ActualFrameDuration": 60000.0,
-        "DecayFactor": 1.00952
+        "DecayFactor": 1.00952,
+        "ScatterFractionFactor": 42.1187
+      }
+    ]
+  },
+  "dicom_section": {
+    "main": {
+      "AccessionNumber": null,
+      "AcquisitionDate": "20260603",
+      "AcquisitionNumber": 101001,
+      "AcquisitionTime": "171316.347",
+      "CollimatorType": "NONE",
+      "ContentDate": "20260603",
+      "ContentTime": "171316.347",
+      "CountsSource": "EMISSION",
+      "DateOfLastCalibration": [
+        "20260603",
+        "20260504"
+      ],
+      "DoseCalibrationFactor": 31923500.0,
+      "ImageComments": "Research",
+      "ImageType": [
+        "ORIGINAL",
+        "PRIMARY"
+      ],
+      "Laterality": null,
+      "Modality": "PT",
+      "NumberOfTimeSlots": 2,
+      "PositionReferenceIndicator": null,
+      "RadiopharmaceuticalInformationSequence": [
+        {
+          "RadiopharmaceuticalStartTime": "152000.000000",
+          "RadionuclideCodeSequence": [
+            {
+              "CodeValue": "C-111A1",
+              "CodingSchemeDesignator": "99SDM",
+              "CodeMeaning": "F^18^[^18^Fluorine]",
+              "MappingResource": "DCMR",
+              "ContextGroupVersion": "20020904000000.000000",
+              "ContextIdentifier": "4020"
+            }
+          ]
+        }
+      ],
+      "ReferringPhysicianName": null,
+      "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+      "SeriesDate": "20260603",
+      "SeriesTime": "171316.347",
+      "SliceThickness": 2.0,
+      "StudyDate": "20260603",
+      "StudyTime": "170753.306",
+      "TimeOfLastCalibration": [
+        "010000.000000",
+        "130039.000000"
+      ]
+    },
+    "frames": [
+      {
+        "WindowCenter": [
+          8204.0
+        ],
+        "WindowWidth": [
+          16409.0
+        ]
+      },
+      {
+        "WindowCenter": [
+          8209.0
+        ],
+        "WindowWidth": [
+          16417.0
+        ]
       }
     ]
   }

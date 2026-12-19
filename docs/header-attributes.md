@@ -33,8 +33,15 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
 - The values are converted from and into the units of the formats (e.g.
   Philips weight in g, ECAT7 height in cm, microPET dose in mCi or MBq).
 - The native fields of the format are in a section named after the format
-  (`ECAT7`, `Philips`, `microPET`, `NIfTI`), without the fields describing the
+  (`ECAT7`, `Philips`, `microPET`, `NIfTI`, `DICOM`), without the fields describing the
   size, data type, scaling, geometry or layout of the image data.
+- A DICOM series gives the attributes with the values of its elements, those
+  of the first slice of the series and, for the frame attributes, of every
+  volume, and its other elements (private elements, sequences, ...) in the
+  section `DICOM`, see [DICOM](dicom.md#header-attributes). A frame whose
+  slices differ in more than their pixels and positions (the times and factors
+  of the slices of a scan with continuous bed motion) has the values of every
+  slice in `Slices`, see [DICOM](dicom.md#the-values-of-the-slices).
 - Values a format cannot store (keys of other formats, unknown keys, values
   it cannot represent) are kept in the header object and carried along by
   the conversions between the formats (`readMainHeader(header, format)`,
@@ -49,17 +56,37 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
   is only given by formats that store it (the reference date and time of
   Siemens Interfile headers, `ImageDecayCorrectionTime` of BIDS sidecars) and
   never derived from other values.
+- `CorrectedImage` and `DecayCorrection` say which corrections the values have,
+  with the terms of DICOM (`NORM`, `DTIM`, `ATTN`, `SCAT`, `DECY`, `RAN`, ...;
+  `NONE`, `START`, `ADMIN`). Siemens Interfile headers give them with their
+  list of applied corrections and the reference time of the decay correction
+  (see [Interfile](interfile.md)); a DICOM series is written with them, so that
+  a program reading it knows that and to which time the values are decay
+  corrected (see [DICOM](dicom.md#writing-series)).
+- `RandomsCorrectionMethod`, `ConvolutionKernel`, `AxialAcceptance` and, for
+  every frame, `ScatterFractionFactor` describe the reconstruction as the DICOM
+  series of Siemens reconstructions do (`DLYD`, `GAUSSIAN 2 2`, the largest
+  ring difference, the scatter fraction in percent); Siemens Interfile headers
+  give the same values.
 - `RadionuclideCodeSequence`: ECAT7 and Interfile only have the name of the
   isotope (`Isotope_Name`, `isotope name`, e.g. `F-18`, `Tc-99m`, `La-133`).
   It is the code meaning of the attribute (`^18^Fluorine`, `^99m^Technetium`,
   `^133^Lanthanum`) and is set from it when a file is written; other parts of
-  a code (code value, coding scheme) are kept in the header object only.
+  a code (code value, coding scheme) are kept in the header object only. A
+  DICOM series is written with the code DICOM has for a PET radionuclide
+  (`77004003`, `SCT` for `^18^Fluorine`), see [DICOM](dicom.md#writing-series).
+- `TimezoneOffsetFromUTC` (`+0100`) is the time zone of the times of a DICOM
+  series: a series that has it gives its times with this zone, and a series is
+  written with its times in this zone (see [DICOM](dicom.md#writing-series)).
+  The other formats store their times with a zone or in UTC and do not use
+  it.
 - ECAT7 fields set from the attributes and the image when a file is written,
   unless the native field of an ECAT7 source is given (section `ECAT7`):
   - `Calibration_Units` follows `Units`: 1 (calibrated) for an activity
     concentration (`BQML`, `Bq/ml`, `kBq/cc`, ...), 0 for counts, other units
-    (e.g. `1CM`, the `1/cm` of an attenuation map) or no units; 2 (processed)
-    is kept.
+    (e.g. `1CM`, the `1/cm` of an attenuation map, or `PROPCPS`, the values of
+    an image without attenuation correction) or no units; 2 (processed) is
+    kept.
   - `Recon_Type` of the image sub headers is the type `ReconstructionMethod`
     names with one of its parts (separated by `-`, `_`, `+`, `/`, `,` or
     space, whatever their case): `OSEM`, `MLEM`, `EM`, `ITERATIVE` are 7

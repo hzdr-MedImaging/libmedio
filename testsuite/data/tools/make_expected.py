@@ -46,7 +46,9 @@ Supported formats:
 The ECAT7 and DICOM files also get the expected format independent header attributes
 of libmedio ("attributes": DICOM keywords with the units of DICOM, see
 src/CMedIOHeaderDictionary.h), converted here from the header values read by nibabel
-and pydicom.
+and pydicom. The DICOM series also get the other elements of their images
+("dicom_section": the section "DICOM" of the main attributes and of the attributes of
+the frames), made with pydicom by ../../dicom/data/dicom_section.py.
 """
 
 import argparse
@@ -284,7 +286,7 @@ def dicom_attributes(slices_of_frames):
                     'StudyDescription', 'SeriesDescription', 'InstitutionName', 'ReferringPhysicianName',
                     'RequestingPhysician', 'Manufacturer', 'ManufacturerModelName', 'DeviceSerialNumber',
                     'Units', 'DecayCorrection', 'ReconstructionMethod', 'AttenuationCorrectionMethod',
-                    'ScatterCorrectionMethod'):
+                    'ScatterCorrectionMethod', 'RandomsCorrectionMethod', 'TimezoneOffsetFromUTC'):
         put(m, keyword, text(keyword))
     put(m, 'PatientBirthDate', dicom_date(d.get('PatientBirthDate', '')))
     put(m, 'PatientSize', num('PatientSize'))
@@ -293,6 +295,9 @@ def dicom_attributes(slices_of_frames):
     put(m, 'OperatorsName', strings('OperatorsName'))
     put(m, 'SoftwareVersions', strings('SoftwareVersions'))
     put(m, 'CorrectedImage', strings('CorrectedImage'))
+    put(m, 'SeriesType', strings('SeriesType'))
+    put(m, 'ConvolutionKernel', strings('ConvolutionKernel'))
+    put(m, 'AxialAcceptance', num('AxialAcceptance'))
     put(m, 'AcquisitionDateTime', dicom_date_time(d.get('AcquisitionDate'), d.get('AcquisitionTime'), offset))
 
     rs = d.get('RadiopharmaceuticalInformationSequence')
@@ -326,6 +331,7 @@ def dicom_attributes(slices_of_frames):
         put(f, 'ActualFrameDuration', num('ActualFrameDuration', slices[0]))
         put(f, 'DecayFactor', num('DecayFactor', slices[0]))
         put(f, 'DeadTimeFactor', num('DeadTimeFactor', slices[0]))
+        put(f, 'ScatterFractionFactor', num('ScatterFractionFactor', slices[0]))
         frames.append(f)
 
     return {'main': m, 'frames': frames}
@@ -565,6 +571,12 @@ def expected_dicom(path, file_info):
         expected['frames'].append(frame)
 
     expected['attributes'] = dicom_attributes(frames)
+
+    # the other elements, as the section "DICOM" of the attributes gives them
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'dicom', 'data'))
+    import dicom_section
+    main, frame_sections = dicom_section.sections([[d.filename for d in slices] for slices in frames])
+    expected['dicom_section'] = {'main': main, 'frames': frame_sections}
 
     return expected
 

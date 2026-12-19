@@ -1,0 +1,5714 @@
+{
+ "files": {
+  "cyrillic.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "ISO_IR 144"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "ПЭТ исследование"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Иванов^Иван"
+     ],
+     "vr": "PN"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "ПЭТ исследование"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    }
+   ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Иванов^Иван",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "ПЭТ исследование"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "ISO_IR 144"
+    ],
+    "StudyDescription": "ПЭТ исследование"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.1"
+  },
+  "deflated.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "ISO_IR 100"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0008)",
+     "text": [
+      "ORIGINAL",
+      "PRIMARY",
+      "AXIAL"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0020)",
+     "text": [
+      "20260603"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0008,002A)",
+     "text": [
+      "20260603170456.5+0200"
+     ],
+     "vr": "DT"
+    },
+    {
+     "tag": "(0008,0030)",
+     "text": [
+      "170456.250000"
+     ],
+     "vr": "TM"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0070)",
+     "text": [
+      "libmedio test"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "Synthetic data set"
+     ],
+     "vr": "LO"
+    },
+    {
+     "items": [],
+     "tag": "(0008,2218)",
+     "vr": "SQ"
+    },
+    {
+     "tag": "(0009,0010)",
+     "text": [
+      "LIBMEDIO TEST"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0009,1001)",
+     "text": [
+      "private text"
+     ],
+     "vr": "LO"
+    },
+    {
+     "numbers": [
+      1.0,
+      2.5
+     ],
+     "tag": "(0009,1002)",
+     "vr": "FD"
+    },
+    {
+     "hex": "0001020304050600",
+     "length": 8,
+     "tag": "(0009,1003)",
+     "vr": "OB"
+    },
+    {
+     "numbers": [
+      65535.0
+     ],
+     "tag": "(0009,1004)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Müller^Jörg"
+     ],
+     "vr": "PN"
+    },
+    {
+     "tag": "(0010,0020)",
+     "text": [
+      "TEST-0001"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0030)",
+     "text": [
+      "19700101"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0010,0040)",
+     "text": [
+      "O"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0010,1010)",
+     "text": [
+      "056Y"
+     ],
+     "vr": "AS"
+    },
+    {
+     "numbers": [
+      72.5
+     ],
+     "tag": "(0010,1030)",
+     "vr": "DS"
+    },
+    {
+     "tag": "(0010,4000)",
+     "text": [
+      "first line\r\nsecond line with a \\ backslash"
+     ],
+     "vr": "LT"
+    },
+    {
+     "numbers": [
+      3.27
+     ],
+     "tag": "(0018,0050)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      123.456789012345
+     ],
+     "tag": "(0018,9087)",
+     "vr": "FD"
+    },
+    {
+     "tag": "(0020,000D)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.2"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0020,000E)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.3"
+     ],
+     "vr": "UI"
+    },
+    {
+     "numbers": [
+      7.0
+     ],
+     "tag": "(0020,0011)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      12.0
+     ],
+     "tag": "(0020,0013)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      -100.5,
+      -200.25,
+      33.125
+     ],
+     "tag": "(0020,0032)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0
+     ],
+     "tag": "(0020,0037)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0002)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0028,0004)",
+     "text": [
+      "MONOCHROME2"
+     ],
+     "vr": "CS"
+    },
+    {
+     "numbers": [
+      1577059,
+      5505152
+     ],
+     "tag": "(0028,0009)",
+     "vr": "AT"
+    },
+    {
+     "numbers": [
+      3.0
+     ],
+     "tag": "(0028,0010)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      4.0
+     ],
+     "tag": "(0028,0011)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      2.5,
+      1.25
+     ],
+     "tag": "(0028,0030)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0100)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0101)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      15.0
+     ],
+     "tag": "(0028,0102)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0103)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      -32768.0
+     ],
+     "tag": "(0028,0106)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      32767.0
+     ],
+     "tag": "(0028,0107)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      0.0
+     ],
+     "tag": "(0028,1052)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.25
+     ],
+     "tag": "(0028,1053)",
+     "vr": "DS"
+    },
+    {
+     "items": [
+      [
+       {
+        "numbers": [
+         435.0
+        ],
+        "tag": "(0054,0014)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         585.0
+        ],
+        "tag": "(0054,0015)",
+        "vr": "DS"
+       }
+      ]
+     ],
+     "tag": "(0054,0013)",
+     "vr": "SQ"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "FDG"
+        ],
+        "vr": "LO"
+       },
+       {
+        "numbers": [
+         60780000.0
+        ],
+        "tag": "(0018,1074)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         6586.2
+        ],
+        "tag": "(0018,1075)",
+        "vr": "DS"
+       },
+       {
+        "items": [
+         [
+          {
+           "tag": "(0008,0100)",
+           "text": [
+            "C-111A1"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0102)",
+           "text": [
+            "SRT"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0104)",
+           "text": [
+            "^18^Fluorine"
+           ],
+           "vr": "LO"
+          }
+         ]
+        ],
+        "tag": "(0054,0300)",
+        "vr": "SQ"
+       }
+      ],
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "second item"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    },
+    {
+     "numbers": [
+      1.5,
+      -2.25
+     ],
+     "tag": "(0072,0076)",
+     "vr": "FL"
+    },
+    {
+     "numbers": [
+      0.0,
+      4294967295.0
+     ],
+     "tag": "(0072,0078)",
+     "vr": "UL"
+    },
+    {
+     "numbers": [
+      -2147483648.0,
+      2147483647.0
+     ],
+     "tag": "(0072,007C)",
+     "vr": "SL"
+    },
+    {
+     "numbers": [
+      -5.0,
+      6.0
+     ],
+     "tag": "(0072,007E)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      -9007199254740992.0
+     ],
+     "tag": "(0072,0082)",
+     "vr": "SV"
+    },
+    {
+     "numbers": [
+      9007199254740992.0
+     ],
+     "tag": "(0072,0083)",
+     "vr": "UV"
+    }
+   ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "Value": "private text",
+     "vr": "LO"
+    },
+    "(0009,1002)": {
+     "Value": [
+      1.0,
+      2.5
+     ],
+     "vr": "FD"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "OB"
+    },
+    "(0009,1004)": {
+     "Value": 65535,
+     "vr": "US"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
+   "meta": [
+    {
+     "numbers": [
+      174.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.1.99"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "pixel": {
+    "encapsulated": false,
+    "length": 24,
+    "tag": "(7FE0,0010)",
+    "values": [
+     -300,
+     -2,
+     -1,
+     0,
+     1,
+     2,
+     255,
+     256,
+     1000,
+     32767,
+     -32768,
+     12345
+    ]
+   },
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.1.99"
+  },
+  "explicit-be.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "ISO_IR 100"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0008)",
+     "text": [
+      "ORIGINAL",
+      "PRIMARY",
+      "AXIAL"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0020)",
+     "text": [
+      "20260603"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0008,002A)",
+     "text": [
+      "20260603170456.5+0200"
+     ],
+     "vr": "DT"
+    },
+    {
+     "tag": "(0008,0030)",
+     "text": [
+      "170456.250000"
+     ],
+     "vr": "TM"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0070)",
+     "text": [
+      "libmedio test"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "Synthetic data set"
+     ],
+     "vr": "LO"
+    },
+    {
+     "items": [],
+     "tag": "(0008,2218)",
+     "vr": "SQ"
+    },
+    {
+     "tag": "(0009,0010)",
+     "text": [
+      "LIBMEDIO TEST"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0009,1001)",
+     "text": [
+      "private text"
+     ],
+     "vr": "LO"
+    },
+    {
+     "numbers": [
+      1.0,
+      2.5
+     ],
+     "tag": "(0009,1002)",
+     "vr": "FD"
+    },
+    {
+     "hex": "0001020304050600",
+     "length": 8,
+     "tag": "(0009,1003)",
+     "vr": "OB"
+    },
+    {
+     "numbers": [
+      65535.0
+     ],
+     "tag": "(0009,1004)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Müller^Jörg"
+     ],
+     "vr": "PN"
+    },
+    {
+     "tag": "(0010,0020)",
+     "text": [
+      "TEST-0001"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0030)",
+     "text": [
+      "19700101"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0010,0040)",
+     "text": [
+      "O"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0010,1010)",
+     "text": [
+      "056Y"
+     ],
+     "vr": "AS"
+    },
+    {
+     "numbers": [
+      72.5
+     ],
+     "tag": "(0010,1030)",
+     "vr": "DS"
+    },
+    {
+     "tag": "(0010,4000)",
+     "text": [
+      "first line\r\nsecond line with a \\ backslash"
+     ],
+     "vr": "LT"
+    },
+    {
+     "numbers": [
+      3.27
+     ],
+     "tag": "(0018,0050)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      123.456789012345
+     ],
+     "tag": "(0018,9087)",
+     "vr": "FD"
+    },
+    {
+     "tag": "(0020,000D)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.2"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0020,000E)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.3"
+     ],
+     "vr": "UI"
+    },
+    {
+     "numbers": [
+      7.0
+     ],
+     "tag": "(0020,0011)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      12.0
+     ],
+     "tag": "(0020,0013)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      -100.5,
+      -200.25,
+      33.125
+     ],
+     "tag": "(0020,0032)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0
+     ],
+     "tag": "(0020,0037)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0002)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0028,0004)",
+     "text": [
+      "MONOCHROME2"
+     ],
+     "vr": "CS"
+    },
+    {
+     "numbers": [
+      1577059,
+      5505152
+     ],
+     "tag": "(0028,0009)",
+     "vr": "AT"
+    },
+    {
+     "numbers": [
+      3.0
+     ],
+     "tag": "(0028,0010)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      4.0
+     ],
+     "tag": "(0028,0011)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      2.5,
+      1.25
+     ],
+     "tag": "(0028,0030)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0100)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0101)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      15.0
+     ],
+     "tag": "(0028,0102)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0103)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      -32768.0
+     ],
+     "tag": "(0028,0106)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      32767.0
+     ],
+     "tag": "(0028,0107)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      0.0
+     ],
+     "tag": "(0028,1052)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.25
+     ],
+     "tag": "(0028,1053)",
+     "vr": "DS"
+    },
+    {
+     "items": [
+      [
+       {
+        "numbers": [
+         435.0
+        ],
+        "tag": "(0054,0014)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         585.0
+        ],
+        "tag": "(0054,0015)",
+        "vr": "DS"
+       }
+      ]
+     ],
+     "tag": "(0054,0013)",
+     "vr": "SQ"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "FDG"
+        ],
+        "vr": "LO"
+       },
+       {
+        "numbers": [
+         60780000.0
+        ],
+        "tag": "(0018,1074)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         6586.2
+        ],
+        "tag": "(0018,1075)",
+        "vr": "DS"
+       },
+       {
+        "items": [
+         [
+          {
+           "tag": "(0008,0100)",
+           "text": [
+            "C-111A1"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0102)",
+           "text": [
+            "SRT"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0104)",
+           "text": [
+            "^18^Fluorine"
+           ],
+           "vr": "LO"
+          }
+         ]
+        ],
+        "tag": "(0054,0300)",
+        "vr": "SQ"
+       }
+      ],
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "second item"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    },
+    {
+     "numbers": [
+      1.5,
+      -2.25
+     ],
+     "tag": "(0072,0076)",
+     "vr": "FL"
+    },
+    {
+     "numbers": [
+      0.0,
+      4294967295.0
+     ],
+     "tag": "(0072,0078)",
+     "vr": "UL"
+    },
+    {
+     "numbers": [
+      -2147483648.0,
+      2147483647.0
+     ],
+     "tag": "(0072,007C)",
+     "vr": "SL"
+    },
+    {
+     "numbers": [
+      -5.0,
+      6.0
+     ],
+     "tag": "(0072,007E)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      -9007199254740992.0
+     ],
+     "tag": "(0072,0082)",
+     "vr": "SV"
+    },
+    {
+     "numbers": [
+      9007199254740992.0
+     ],
+     "tag": "(0072,0083)",
+     "vr": "UV"
+    }
+   ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "Value": "private text",
+     "vr": "LO"
+    },
+    "(0009,1002)": {
+     "Value": [
+      1.0,
+      2.5
+     ],
+     "vr": "FD"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "OB"
+    },
+    "(0009,1004)": {
+     "Value": 65535,
+     "vr": "US"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.2"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "pixel": {
+    "encapsulated": false,
+    "length": 24,
+    "tag": "(7FE0,0010)",
+    "values": [
+     -300,
+     -2,
+     -1,
+     0,
+     1,
+     2,
+     255,
+     256,
+     1000,
+     32767,
+     -32768,
+     12345
+    ]
+   },
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.2"
+  },
+  "explicit-le.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "ISO_IR 100"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0008)",
+     "text": [
+      "ORIGINAL",
+      "PRIMARY",
+      "AXIAL"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0020)",
+     "text": [
+      "20260603"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0008,002A)",
+     "text": [
+      "20260603170456.5+0200"
+     ],
+     "vr": "DT"
+    },
+    {
+     "tag": "(0008,0030)",
+     "text": [
+      "170456.250000"
+     ],
+     "vr": "TM"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0070)",
+     "text": [
+      "libmedio test"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "Synthetic data set"
+     ],
+     "vr": "LO"
+    },
+    {
+     "items": [],
+     "tag": "(0008,2218)",
+     "vr": "SQ"
+    },
+    {
+     "tag": "(0009,0010)",
+     "text": [
+      "LIBMEDIO TEST"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0009,1001)",
+     "text": [
+      "private text"
+     ],
+     "vr": "LO"
+    },
+    {
+     "numbers": [
+      1.0,
+      2.5
+     ],
+     "tag": "(0009,1002)",
+     "vr": "FD"
+    },
+    {
+     "hex": "0001020304050600",
+     "length": 8,
+     "tag": "(0009,1003)",
+     "vr": "OB"
+    },
+    {
+     "numbers": [
+      65535.0
+     ],
+     "tag": "(0009,1004)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Müller^Jörg"
+     ],
+     "vr": "PN"
+    },
+    {
+     "tag": "(0010,0020)",
+     "text": [
+      "TEST-0001"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0030)",
+     "text": [
+      "19700101"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0010,0040)",
+     "text": [
+      "O"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0010,1010)",
+     "text": [
+      "056Y"
+     ],
+     "vr": "AS"
+    },
+    {
+     "numbers": [
+      72.5
+     ],
+     "tag": "(0010,1030)",
+     "vr": "DS"
+    },
+    {
+     "tag": "(0010,4000)",
+     "text": [
+      "first line\r\nsecond line with a \\ backslash"
+     ],
+     "vr": "LT"
+    },
+    {
+     "numbers": [
+      3.27
+     ],
+     "tag": "(0018,0050)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      123.456789012345
+     ],
+     "tag": "(0018,9087)",
+     "vr": "FD"
+    },
+    {
+     "tag": "(0020,000D)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.2"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0020,000E)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.3"
+     ],
+     "vr": "UI"
+    },
+    {
+     "numbers": [
+      7.0
+     ],
+     "tag": "(0020,0011)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      12.0
+     ],
+     "tag": "(0020,0013)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      -100.5,
+      -200.25,
+      33.125
+     ],
+     "tag": "(0020,0032)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0
+     ],
+     "tag": "(0020,0037)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0002)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0028,0004)",
+     "text": [
+      "MONOCHROME2"
+     ],
+     "vr": "CS"
+    },
+    {
+     "numbers": [
+      1577059,
+      5505152
+     ],
+     "tag": "(0028,0009)",
+     "vr": "AT"
+    },
+    {
+     "numbers": [
+      3.0
+     ],
+     "tag": "(0028,0010)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      4.0
+     ],
+     "tag": "(0028,0011)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      2.5,
+      1.25
+     ],
+     "tag": "(0028,0030)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0100)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0101)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      15.0
+     ],
+     "tag": "(0028,0102)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0103)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      -32768.0
+     ],
+     "tag": "(0028,0106)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      32767.0
+     ],
+     "tag": "(0028,0107)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      0.0
+     ],
+     "tag": "(0028,1052)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.25
+     ],
+     "tag": "(0028,1053)",
+     "vr": "DS"
+    },
+    {
+     "items": [
+      [
+       {
+        "numbers": [
+         435.0
+        ],
+        "tag": "(0054,0014)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         585.0
+        ],
+        "tag": "(0054,0015)",
+        "vr": "DS"
+       }
+      ]
+     ],
+     "tag": "(0054,0013)",
+     "vr": "SQ"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "FDG"
+        ],
+        "vr": "LO"
+       },
+       {
+        "numbers": [
+         60780000.0
+        ],
+        "tag": "(0018,1074)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         6586.2
+        ],
+        "tag": "(0018,1075)",
+        "vr": "DS"
+       },
+       {
+        "items": [
+         [
+          {
+           "tag": "(0008,0100)",
+           "text": [
+            "C-111A1"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0102)",
+           "text": [
+            "SRT"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0104)",
+           "text": [
+            "^18^Fluorine"
+           ],
+           "vr": "LO"
+          }
+         ]
+        ],
+        "tag": "(0054,0300)",
+        "vr": "SQ"
+       }
+      ],
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "second item"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    },
+    {
+     "numbers": [
+      1.5,
+      -2.25
+     ],
+     "tag": "(0072,0076)",
+     "vr": "FL"
+    },
+    {
+     "numbers": [
+      0.0,
+      4294967295.0
+     ],
+     "tag": "(0072,0078)",
+     "vr": "UL"
+    },
+    {
+     "numbers": [
+      -2147483648.0,
+      2147483647.0
+     ],
+     "tag": "(0072,007C)",
+     "vr": "SL"
+    },
+    {
+     "numbers": [
+      -5.0,
+      6.0
+     ],
+     "tag": "(0072,007E)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      -9007199254740992.0
+     ],
+     "tag": "(0072,0082)",
+     "vr": "SV"
+    },
+    {
+     "numbers": [
+      9007199254740992.0
+     ],
+     "tag": "(0072,0083)",
+     "vr": "UV"
+    }
+   ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "Value": "private text",
+     "vr": "LO"
+    },
+    "(0009,1002)": {
+     "Value": [
+      1.0,
+      2.5
+     ],
+     "vr": "FD"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "OB"
+    },
+    "(0009,1004)": {
+     "Value": 65535,
+     "vr": "US"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "pixel": {
+    "encapsulated": false,
+    "length": 24,
+    "tag": "(7FE0,0010)",
+    "values": [
+     -300,
+     -2,
+     -1,
+     0,
+     1,
+     2,
+     255,
+     256,
+     1000,
+     32767,
+     -32768,
+     12345
+    ]
+   },
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.1"
+  },
+  "gb18030.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "GB18030"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "第一行文字"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Wang^XiaoDong=王^小东"
+     ],
+     "vr": "PN"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "第一行文字"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    }
+   ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Wang^XiaoDong=王^小东",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "第一行文字"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "GB18030"
+    ],
+    "StudyDescription": "第一行文字"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.1"
+  },
+  "greek.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "ISO_IR 126"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "αβγ"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Διονυσιος"
+     ],
+     "vr": "PN"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "αβγ"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    }
+   ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Διονυσιος",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "αβγ"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "ISO_IR 126"
+    ],
+    "StudyDescription": "αβγ"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.1"
+  },
+  "implicit-le.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "ISO_IR 100"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0008)",
+     "text": [
+      "ORIGINAL",
+      "PRIMARY",
+      "AXIAL"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0020)",
+     "text": [
+      "20260603"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0008,002A)",
+     "text": [
+      "20260603170456.5+0200"
+     ],
+     "vr": "DT"
+    },
+    {
+     "tag": "(0008,0030)",
+     "text": [
+      "170456.250000"
+     ],
+     "vr": "TM"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0070)",
+     "text": [
+      "libmedio test"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "Synthetic data set"
+     ],
+     "vr": "LO"
+    },
+    {
+     "items": [],
+     "tag": "(0008,2218)",
+     "vr": "SQ"
+    },
+    {
+     "tag": "(0009,0010)",
+     "text": [
+      "LIBMEDIO TEST"
+     ],
+     "vr": "LO"
+    },
+    {
+     "hex": "707269766174652074657874",
+     "length": 12,
+     "tag": "(0009,1001)",
+     "vr": "UN"
+    },
+    {
+     "hex": "000000000000f03f0000000000000440",
+     "length": 16,
+     "tag": "(0009,1002)",
+     "vr": "UN"
+    },
+    {
+     "hex": "0001020304050600",
+     "length": 8,
+     "tag": "(0009,1003)",
+     "vr": "UN"
+    },
+    {
+     "hex": "ffff",
+     "length": 2,
+     "tag": "(0009,1004)",
+     "vr": "UN"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Müller^Jörg"
+     ],
+     "vr": "PN"
+    },
+    {
+     "tag": "(0010,0020)",
+     "text": [
+      "TEST-0001"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0030)",
+     "text": [
+      "19700101"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0010,0040)",
+     "text": [
+      "O"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0010,1010)",
+     "text": [
+      "056Y"
+     ],
+     "vr": "AS"
+    },
+    {
+     "numbers": [
+      72.5
+     ],
+     "tag": "(0010,1030)",
+     "vr": "DS"
+    },
+    {
+     "tag": "(0010,4000)",
+     "text": [
+      "first line\r\nsecond line with a \\ backslash"
+     ],
+     "vr": "LT"
+    },
+    {
+     "numbers": [
+      3.27
+     ],
+     "tag": "(0018,0050)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      123.456789012345
+     ],
+     "tag": "(0018,9087)",
+     "vr": "FD"
+    },
+    {
+     "tag": "(0020,000D)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.2"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0020,000E)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.3"
+     ],
+     "vr": "UI"
+    },
+    {
+     "numbers": [
+      7.0
+     ],
+     "tag": "(0020,0011)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      12.0
+     ],
+     "tag": "(0020,0013)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      -100.5,
+      -200.25,
+      33.125
+     ],
+     "tag": "(0020,0032)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0
+     ],
+     "tag": "(0020,0037)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0002)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0028,0004)",
+     "text": [
+      "MONOCHROME2"
+     ],
+     "vr": "CS"
+    },
+    {
+     "numbers": [
+      1577059,
+      5505152
+     ],
+     "tag": "(0028,0009)",
+     "vr": "AT"
+    },
+    {
+     "numbers": [
+      3.0
+     ],
+     "tag": "(0028,0010)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      4.0
+     ],
+     "tag": "(0028,0011)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      2.5,
+      1.25
+     ],
+     "tag": "(0028,0030)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0100)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0101)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      15.0
+     ],
+     "tag": "(0028,0102)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0103)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      -32768.0
+     ],
+     "tag": "(0028,0106)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      32767.0
+     ],
+     "tag": "(0028,0107)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      0.0
+     ],
+     "tag": "(0028,1052)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.25
+     ],
+     "tag": "(0028,1053)",
+     "vr": "DS"
+    },
+    {
+     "items": [
+      [
+       {
+        "numbers": [
+         435.0
+        ],
+        "tag": "(0054,0014)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         585.0
+        ],
+        "tag": "(0054,0015)",
+        "vr": "DS"
+       }
+      ]
+     ],
+     "tag": "(0054,0013)",
+     "vr": "SQ"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "FDG"
+        ],
+        "vr": "LO"
+       },
+       {
+        "numbers": [
+         60780000.0
+        ],
+        "tag": "(0018,1074)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         6586.2
+        ],
+        "tag": "(0018,1075)",
+        "vr": "DS"
+       },
+       {
+        "items": [
+         [
+          {
+           "tag": "(0008,0100)",
+           "text": [
+            "C-111A1"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0102)",
+           "text": [
+            "SRT"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0104)",
+           "text": [
+            "^18^Fluorine"
+           ],
+           "vr": "LO"
+          }
+         ]
+        ],
+        "tag": "(0054,0300)",
+        "vr": "SQ"
+       }
+      ],
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "second item"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    },
+    {
+     "numbers": [
+      1.5,
+      -2.25
+     ],
+     "tag": "(0072,0076)",
+     "vr": "FL"
+    },
+    {
+     "numbers": [
+      0.0,
+      4294967295.0
+     ],
+     "tag": "(0072,0078)",
+     "vr": "UL"
+    },
+    {
+     "numbers": [
+      -2147483648.0,
+      2147483647.0
+     ],
+     "tag": "(0072,007C)",
+     "vr": "SL"
+    },
+    {
+     "numbers": [
+      -5.0,
+      6.0
+     ],
+     "tag": "(0072,007E)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      -9007199254740992.0
+     ],
+     "tag": "(0072,0082)",
+     "vr": "SV"
+    },
+    {
+     "numbers": [
+      9007199254740992.0
+     ],
+     "tag": "(0072,0083)",
+     "vr": "UV"
+    }
+   ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "InlineBinary": "cHJpdmF0ZSB0ZXh0",
+     "vr": "UN"
+    },
+    "(0009,1002)": {
+     "InlineBinary": "AAAAAAAA8D8AAAAAAAAEQA==",
+     "vr": "UN"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "UN"
+    },
+    "(0009,1004)": {
+     "InlineBinary": "//8=",
+     "vr": "UN"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
+   "meta": [
+    {
+     "numbers": [
+      170.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "pixel": {
+    "encapsulated": false,
+    "length": 24,
+    "tag": "(7FE0,0010)",
+    "values": [
+     -300,
+     -2,
+     -1,
+     0,
+     1,
+     2,
+     255,
+     256,
+     1000,
+     32767,
+     -32768,
+     12345
+    ]
+   },
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2"
+  },
+  "japanese.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "",
+      "ISO 2022 IR 87"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "Study"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Yamada^Tarou=山田^太郎=やまだ^たろう"
+     ],
+     "vr": "PN"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "Study"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    }
+   ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Yamada^Tarou=山田^太郎=やまだ^たろう",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "Study"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "",
+     "ISO 2022 IR 87"
+    ],
+    "StudyDescription": "Study"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.1"
+  },
+  "korean.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "",
+      "ISO 2022 IR 149"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "Study"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Hong^Gildong=洪^吉洞=홍^길동"
+     ],
+     "vr": "PN"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "Study"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    }
+   ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Hong^Gildong=洪^吉洞=홍^길동",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "Study"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "",
+     "ISO 2022 IR 149"
+    ],
+    "StudyDescription": "Study"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.1"
+  },
+  "latin2.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "ISO_IR 101"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "Příliš žluťoučký"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Novák^Jiří"
+     ],
+     "vr": "PN"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "Příliš žluťoučký"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    }
+   ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Novák^Jiří",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "Příliš žluťoučký"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "ISO_IR 101"
+    ],
+    "StudyDescription": "Příliš žluťoučký"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.1"
+  },
+  "no-preamble.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "ISO_IR 100"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0008)",
+     "text": [
+      "ORIGINAL",
+      "PRIMARY",
+      "AXIAL"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0020)",
+     "text": [
+      "20260603"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0008,002A)",
+     "text": [
+      "20260603170456.5+0200"
+     ],
+     "vr": "DT"
+    },
+    {
+     "tag": "(0008,0030)",
+     "text": [
+      "170456.250000"
+     ],
+     "vr": "TM"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0070)",
+     "text": [
+      "libmedio test"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "Synthetic data set"
+     ],
+     "vr": "LO"
+    },
+    {
+     "items": [],
+     "tag": "(0008,2218)",
+     "vr": "SQ"
+    },
+    {
+     "tag": "(0009,0010)",
+     "text": [
+      "LIBMEDIO TEST"
+     ],
+     "vr": "LO"
+    },
+    {
+     "hex": "707269766174652074657874",
+     "length": 12,
+     "tag": "(0009,1001)",
+     "vr": "UN"
+    },
+    {
+     "hex": "000000000000f03f0000000000000440",
+     "length": 16,
+     "tag": "(0009,1002)",
+     "vr": "UN"
+    },
+    {
+     "hex": "0001020304050600",
+     "length": 8,
+     "tag": "(0009,1003)",
+     "vr": "UN"
+    },
+    {
+     "hex": "ffff",
+     "length": 2,
+     "tag": "(0009,1004)",
+     "vr": "UN"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Müller^Jörg"
+     ],
+     "vr": "PN"
+    },
+    {
+     "tag": "(0010,0020)",
+     "text": [
+      "TEST-0001"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0030)",
+     "text": [
+      "19700101"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0010,0040)",
+     "text": [
+      "O"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0010,1010)",
+     "text": [
+      "056Y"
+     ],
+     "vr": "AS"
+    },
+    {
+     "numbers": [
+      72.5
+     ],
+     "tag": "(0010,1030)",
+     "vr": "DS"
+    },
+    {
+     "tag": "(0010,4000)",
+     "text": [
+      "first line\r\nsecond line with a \\ backslash"
+     ],
+     "vr": "LT"
+    },
+    {
+     "numbers": [
+      3.27
+     ],
+     "tag": "(0018,0050)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      123.456789012345
+     ],
+     "tag": "(0018,9087)",
+     "vr": "FD"
+    },
+    {
+     "tag": "(0020,000D)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.2"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0020,000E)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.3"
+     ],
+     "vr": "UI"
+    },
+    {
+     "numbers": [
+      7.0
+     ],
+     "tag": "(0020,0011)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      12.0
+     ],
+     "tag": "(0020,0013)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      -100.5,
+      -200.25,
+      33.125
+     ],
+     "tag": "(0020,0032)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0
+     ],
+     "tag": "(0020,0037)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0002)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0028,0004)",
+     "text": [
+      "MONOCHROME2"
+     ],
+     "vr": "CS"
+    },
+    {
+     "numbers": [
+      1577059,
+      5505152
+     ],
+     "tag": "(0028,0009)",
+     "vr": "AT"
+    },
+    {
+     "numbers": [
+      3.0
+     ],
+     "tag": "(0028,0010)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      4.0
+     ],
+     "tag": "(0028,0011)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      2.5,
+      1.25
+     ],
+     "tag": "(0028,0030)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0100)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0101)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      15.0
+     ],
+     "tag": "(0028,0102)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0103)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      -32768.0
+     ],
+     "tag": "(0028,0106)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      32767.0
+     ],
+     "tag": "(0028,0107)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      0.0
+     ],
+     "tag": "(0028,1052)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.25
+     ],
+     "tag": "(0028,1053)",
+     "vr": "DS"
+    },
+    {
+     "items": [
+      [
+       {
+        "numbers": [
+         435.0
+        ],
+        "tag": "(0054,0014)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         585.0
+        ],
+        "tag": "(0054,0015)",
+        "vr": "DS"
+       }
+      ]
+     ],
+     "tag": "(0054,0013)",
+     "vr": "SQ"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "FDG"
+        ],
+        "vr": "LO"
+       },
+       {
+        "numbers": [
+         60780000.0
+        ],
+        "tag": "(0018,1074)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         6586.2
+        ],
+        "tag": "(0018,1075)",
+        "vr": "DS"
+       },
+       {
+        "items": [
+         [
+          {
+           "tag": "(0008,0100)",
+           "text": [
+            "C-111A1"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0102)",
+           "text": [
+            "SRT"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0104)",
+           "text": [
+            "^18^Fluorine"
+           ],
+           "vr": "LO"
+          }
+         ]
+        ],
+        "tag": "(0054,0300)",
+        "vr": "SQ"
+       }
+      ],
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "second item"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    },
+    {
+     "numbers": [
+      1.5,
+      -2.25
+     ],
+     "tag": "(0072,0076)",
+     "vr": "FL"
+    },
+    {
+     "numbers": [
+      0.0,
+      4294967295.0
+     ],
+     "tag": "(0072,0078)",
+     "vr": "UL"
+    },
+    {
+     "numbers": [
+      -2147483648.0,
+      2147483647.0
+     ],
+     "tag": "(0072,007C)",
+     "vr": "SL"
+    },
+    {
+     "numbers": [
+      -5.0,
+      6.0
+     ],
+     "tag": "(0072,007E)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      -9007199254740992.0
+     ],
+     "tag": "(0072,0082)",
+     "vr": "SV"
+    },
+    {
+     "numbers": [
+      9007199254740992.0
+     ],
+     "tag": "(0072,0083)",
+     "vr": "UV"
+    }
+   ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "InlineBinary": "cHJpdmF0ZSB0ZXh0",
+     "vr": "UN"
+    },
+    "(0009,1002)": {
+     "InlineBinary": "AAAAAAAA8D8AAAAAAAAEQA==",
+     "vr": "UN"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "UN"
+    },
+    "(0009,1004)": {
+     "InlineBinary": "//8=",
+     "vr": "UN"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
+   "meta": [],
+   "pixel": {
+    "encapsulated": false,
+    "length": 24,
+    "tag": "(7FE0,0010)",
+    "values": [
+     -300,
+     -2,
+     -1,
+     0,
+     1,
+     2,
+     255,
+     256,
+     1000,
+     32767,
+     -32768,
+     12345
+    ]
+   },
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2"
+  },
+  "not-dicom.bin": {
+   "readable": false
+  },
+  "rle.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "ISO_IR 100"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0008)",
+     "text": [
+      "ORIGINAL",
+      "PRIMARY",
+      "AXIAL"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0020)",
+     "text": [
+      "20260603"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0008,002A)",
+     "text": [
+      "20260603170456.5+0200"
+     ],
+     "vr": "DT"
+    },
+    {
+     "tag": "(0008,0030)",
+     "text": [
+      "170456.250000"
+     ],
+     "vr": "TM"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0070)",
+     "text": [
+      "libmedio test"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "Synthetic data set"
+     ],
+     "vr": "LO"
+    },
+    {
+     "items": [],
+     "tag": "(0008,2218)",
+     "vr": "SQ"
+    },
+    {
+     "tag": "(0009,0010)",
+     "text": [
+      "LIBMEDIO TEST"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0009,1001)",
+     "text": [
+      "private text"
+     ],
+     "vr": "LO"
+    },
+    {
+     "numbers": [
+      1.0,
+      2.5
+     ],
+     "tag": "(0009,1002)",
+     "vr": "FD"
+    },
+    {
+     "hex": "0001020304050600",
+     "length": 8,
+     "tag": "(0009,1003)",
+     "vr": "OB"
+    },
+    {
+     "numbers": [
+      65535.0
+     ],
+     "tag": "(0009,1004)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Müller^Jörg"
+     ],
+     "vr": "PN"
+    },
+    {
+     "tag": "(0010,0020)",
+     "text": [
+      "TEST-0001"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0030)",
+     "text": [
+      "19700101"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0010,0040)",
+     "text": [
+      "O"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0010,1010)",
+     "text": [
+      "056Y"
+     ],
+     "vr": "AS"
+    },
+    {
+     "numbers": [
+      72.5
+     ],
+     "tag": "(0010,1030)",
+     "vr": "DS"
+    },
+    {
+     "tag": "(0010,4000)",
+     "text": [
+      "first line\r\nsecond line with a \\ backslash"
+     ],
+     "vr": "LT"
+    },
+    {
+     "numbers": [
+      3.27
+     ],
+     "tag": "(0018,0050)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      123.456789012345
+     ],
+     "tag": "(0018,9087)",
+     "vr": "FD"
+    },
+    {
+     "tag": "(0020,000D)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.2"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0020,000E)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.3"
+     ],
+     "vr": "UI"
+    },
+    {
+     "numbers": [
+      7.0
+     ],
+     "tag": "(0020,0011)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      12.0
+     ],
+     "tag": "(0020,0013)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      -100.5,
+      -200.25,
+      33.125
+     ],
+     "tag": "(0020,0032)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0
+     ],
+     "tag": "(0020,0037)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0002)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0028,0004)",
+     "text": [
+      "MONOCHROME2"
+     ],
+     "vr": "CS"
+    },
+    {
+     "numbers": [
+      1577059,
+      5505152
+     ],
+     "tag": "(0028,0009)",
+     "vr": "AT"
+    },
+    {
+     "numbers": [
+      3.0
+     ],
+     "tag": "(0028,0010)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      4.0
+     ],
+     "tag": "(0028,0011)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      2.5,
+      1.25
+     ],
+     "tag": "(0028,0030)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0100)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0101)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      15.0
+     ],
+     "tag": "(0028,0102)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0103)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      -32768.0
+     ],
+     "tag": "(0028,0106)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      32767.0
+     ],
+     "tag": "(0028,0107)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      0.0
+     ],
+     "tag": "(0028,1052)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.25
+     ],
+     "tag": "(0028,1053)",
+     "vr": "DS"
+    },
+    {
+     "items": [
+      [
+       {
+        "numbers": [
+         435.0
+        ],
+        "tag": "(0054,0014)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         585.0
+        ],
+        "tag": "(0054,0015)",
+        "vr": "DS"
+       }
+      ]
+     ],
+     "tag": "(0054,0013)",
+     "vr": "SQ"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "FDG"
+        ],
+        "vr": "LO"
+       },
+       {
+        "numbers": [
+         60780000.0
+        ],
+        "tag": "(0018,1074)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         6586.2
+        ],
+        "tag": "(0018,1075)",
+        "vr": "DS"
+       },
+       {
+        "items": [
+         [
+          {
+           "tag": "(0008,0100)",
+           "text": [
+            "C-111A1"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0102)",
+           "text": [
+            "SRT"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0104)",
+           "text": [
+            "^18^Fluorine"
+           ],
+           "vr": "LO"
+          }
+         ]
+        ],
+        "tag": "(0054,0300)",
+        "vr": "SQ"
+       }
+      ],
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "second item"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    },
+    {
+     "numbers": [
+      1.5,
+      -2.25
+     ],
+     "tag": "(0072,0076)",
+     "vr": "FL"
+    },
+    {
+     "numbers": [
+      0.0,
+      4294967295.0
+     ],
+     "tag": "(0072,0078)",
+     "vr": "UL"
+    },
+    {
+     "numbers": [
+      -2147483648.0,
+      2147483647.0
+     ],
+     "tag": "(0072,007C)",
+     "vr": "SL"
+    },
+    {
+     "numbers": [
+      -5.0,
+      6.0
+     ],
+     "tag": "(0072,007E)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      -9007199254740992.0
+     ],
+     "tag": "(0072,0082)",
+     "vr": "SV"
+    },
+    {
+     "numbers": [
+      9007199254740992.0
+     ],
+     "tag": "(0072,0083)",
+     "vr": "UV"
+    }
+   ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "Value": "private text",
+     "vr": "LO"
+    },
+    "(0009,1002)": {
+     "Value": [
+      1.0,
+      2.5
+     ],
+     "vr": "FD"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "OB"
+    },
+    "(0009,1004)": {
+     "Value": 65535,
+     "vr": "US"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.5"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "pixel": {
+    "encapsulated": true,
+    "length": 116,
+    "tag": "(7FE0,0010)",
+    "values": [
+     -300,
+     -2,
+     -1,
+     0,
+     1,
+     2,
+     255,
+     256,
+     1000,
+     32767,
+     -32768,
+     12345
+    ]
+   },
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.5"
+  },
+  "truncated.dcm": {
+   "readable": false
+  },
+  "undefined-length.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "ISO_IR 100"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0008)",
+     "text": [
+      "ORIGINAL",
+      "PRIMARY",
+      "AXIAL"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0020)",
+     "text": [
+      "20260603"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0008,002A)",
+     "text": [
+      "20260603170456.5+0200"
+     ],
+     "vr": "DT"
+    },
+    {
+     "tag": "(0008,0030)",
+     "text": [
+      "170456.250000"
+     ],
+     "vr": "TM"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0070)",
+     "text": [
+      "libmedio test"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "Synthetic data set"
+     ],
+     "vr": "LO"
+    },
+    {
+     "items": [],
+     "tag": "(0008,2218)",
+     "vr": "SQ"
+    },
+    {
+     "tag": "(0009,0010)",
+     "text": [
+      "LIBMEDIO TEST"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0009,1001)",
+     "text": [
+      "private text"
+     ],
+     "vr": "LO"
+    },
+    {
+     "numbers": [
+      1.0,
+      2.5
+     ],
+     "tag": "(0009,1002)",
+     "vr": "FD"
+    },
+    {
+     "hex": "0001020304050600",
+     "length": 8,
+     "tag": "(0009,1003)",
+     "vr": "OB"
+    },
+    {
+     "numbers": [
+      65535.0
+     ],
+     "tag": "(0009,1004)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Müller^Jörg"
+     ],
+     "vr": "PN"
+    },
+    {
+     "tag": "(0010,0020)",
+     "text": [
+      "TEST-0001"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0030)",
+     "text": [
+      "19700101"
+     ],
+     "vr": "DA"
+    },
+    {
+     "tag": "(0010,0040)",
+     "text": [
+      "O"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0010,1010)",
+     "text": [
+      "056Y"
+     ],
+     "vr": "AS"
+    },
+    {
+     "numbers": [
+      72.5
+     ],
+     "tag": "(0010,1030)",
+     "vr": "DS"
+    },
+    {
+     "tag": "(0010,4000)",
+     "text": [
+      "first line\r\nsecond line with a \\ backslash"
+     ],
+     "vr": "LT"
+    },
+    {
+     "numbers": [
+      3.27
+     ],
+     "tag": "(0018,0050)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      123.456789012345
+     ],
+     "tag": "(0018,9087)",
+     "vr": "FD"
+    },
+    {
+     "tag": "(0020,000D)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.2"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0020,000E)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.3"
+     ],
+     "vr": "UI"
+    },
+    {
+     "numbers": [
+      7.0
+     ],
+     "tag": "(0020,0011)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      12.0
+     ],
+     "tag": "(0020,0013)",
+     "vr": "IS"
+    },
+    {
+     "numbers": [
+      -100.5,
+      -200.25,
+      33.125
+     ],
+     "tag": "(0020,0032)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0
+     ],
+     "tag": "(0020,0037)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0002)",
+     "vr": "US"
+    },
+    {
+     "tag": "(0028,0004)",
+     "text": [
+      "MONOCHROME2"
+     ],
+     "vr": "CS"
+    },
+    {
+     "numbers": [
+      1577059,
+      5505152
+     ],
+     "tag": "(0028,0009)",
+     "vr": "AT"
+    },
+    {
+     "numbers": [
+      3.0
+     ],
+     "tag": "(0028,0010)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      4.0
+     ],
+     "tag": "(0028,0011)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      2.5,
+      1.25
+     ],
+     "tag": "(0028,0030)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0100)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      16.0
+     ],
+     "tag": "(0028,0101)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      15.0
+     ],
+     "tag": "(0028,0102)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      1.0
+     ],
+     "tag": "(0028,0103)",
+     "vr": "US"
+    },
+    {
+     "numbers": [
+      -32768.0
+     ],
+     "tag": "(0028,0106)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      32767.0
+     ],
+     "tag": "(0028,0107)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      0.0
+     ],
+     "tag": "(0028,1052)",
+     "vr": "DS"
+    },
+    {
+     "numbers": [
+      1.25
+     ],
+     "tag": "(0028,1053)",
+     "vr": "DS"
+    },
+    {
+     "items": [
+      [
+       {
+        "numbers": [
+         435.0
+        ],
+        "tag": "(0054,0014)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         585.0
+        ],
+        "tag": "(0054,0015)",
+        "vr": "DS"
+       }
+      ]
+     ],
+     "tag": "(0054,0013)",
+     "vr": "SQ"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "FDG"
+        ],
+        "vr": "LO"
+       },
+       {
+        "numbers": [
+         60780000.0
+        ],
+        "tag": "(0018,1074)",
+        "vr": "DS"
+       },
+       {
+        "numbers": [
+         6586.2
+        ],
+        "tag": "(0018,1075)",
+        "vr": "DS"
+       },
+       {
+        "items": [
+         [
+          {
+           "tag": "(0008,0100)",
+           "text": [
+            "C-111A1"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0102)",
+           "text": [
+            "SRT"
+           ],
+           "vr": "SH"
+          },
+          {
+           "tag": "(0008,0104)",
+           "text": [
+            "^18^Fluorine"
+           ],
+           "vr": "LO"
+          }
+         ]
+        ],
+        "tag": "(0054,0300)",
+        "vr": "SQ"
+       }
+      ],
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "second item"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    },
+    {
+     "numbers": [
+      1.5,
+      -2.25
+     ],
+     "tag": "(0072,0076)",
+     "vr": "FL"
+    },
+    {
+     "numbers": [
+      0.0,
+      4294967295.0
+     ],
+     "tag": "(0072,0078)",
+     "vr": "UL"
+    },
+    {
+     "numbers": [
+      -2147483648.0,
+      2147483647.0
+     ],
+     "tag": "(0072,007C)",
+     "vr": "SL"
+    },
+    {
+     "numbers": [
+      -5.0,
+      6.0
+     ],
+     "tag": "(0072,007E)",
+     "vr": "SS"
+    },
+    {
+     "numbers": [
+      -9007199254740992.0
+     ],
+     "tag": "(0072,0082)",
+     "vr": "SV"
+    },
+    {
+     "numbers": [
+      9007199254740992.0
+     ],
+     "tag": "(0072,0083)",
+     "vr": "UV"
+    }
+   ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1001)": {
+     "Value": "private text",
+     "vr": "LO"
+    },
+    "(0009,1002)": {
+     "Value": [
+      1.0,
+      2.5
+     ],
+     "vr": "FD"
+    },
+    "(0009,1003)": {
+     "InlineBinary": "AAECAwQFBgA=",
+     "vr": "OB"
+    },
+    "(0009,1004)": {
+     "Value": 65535,
+     "vr": "US"
+    },
+    "AcquisitionDateTime": "20260603170456.5+0200",
+    "AnatomicRegionSequence": [],
+    "BitsAllocated": 16,
+    "BitsStored": 16,
+    "Columns": 4,
+    "DiffusionBValue": 123.456789012345,
+    "EnergyWindowRangeSequence": [
+     {
+      "EnergyWindowLowerLimit": 435.0,
+      "EnergyWindowUpperLimit": 585.0
+     }
+    ],
+    "FrameIncrementPointer": [
+     "(0018,1063)",
+     "(0054,0080)"
+    ],
+    "HighBit": 15,
+    "ImageOrientationPatient": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    "ImagePositionPatient": [
+     -100.5,
+     -200.25,
+     33.125
+    ],
+    "ImageType": [
+     "ORIGINAL",
+     "PRIMARY",
+     "AXIAL"
+    ],
+    "InstanceNumber": 12,
+    "LargestImagePixelValue": {
+     "Value": 32767,
+     "vr": "SS"
+    },
+    "Manufacturer": "libmedio test",
+    "Modality": "PT",
+    "PatientAge": "056Y",
+    "PatientBirthDate": "19700101",
+    "PatientComments": "first line\r\nsecond line with a \\ backslash",
+    "PatientID": "TEST-0001",
+    "PatientName": "Müller^Jörg",
+    "PatientSex": "O",
+    "PatientWeight": 72.5,
+    "PhotometricInterpretation": "MONOCHROME2",
+    "PixelRepresentation": 1,
+    "PixelSpacing": [
+     2.5,
+     1.25
+    ],
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "RadionuclideCodeSequence": [
+       {
+        "CodeMeaning": "^18^Fluorine",
+        "CodeValue": "C-111A1",
+        "CodingSchemeDesignator": "SRT"
+       }
+      ],
+      "RadionuclideHalfLife": 6586.2,
+      "RadionuclideTotalDose": 60780000.0,
+      "Radiopharmaceutical": "FDG"
+     },
+     {
+      "Radiopharmaceutical": "second item"
+     }
+    ],
+    "RescaleIntercept": 0.0,
+    "RescaleSlope": 1.25,
+    "Rows": 3,
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.1",
+    "SamplesPerPixel": 1,
+    "SelectorFLValue": [
+     1.5,
+     -2.25
+    ],
+    "SelectorSLValue": [
+     -2147483648,
+     2147483647
+    ],
+    "SelectorSSValue": [
+     -5,
+     6
+    ],
+    "SelectorSVValue": [
+     -9007199254740992
+    ],
+    "SelectorULValue": [
+     0,
+     4294967295
+    ],
+    "SelectorUVValue": [
+     9007199254740992
+    ],
+    "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.3",
+    "SeriesNumber": 7,
+    "SliceThickness": 3.27,
+    "SmallestImagePixelValue": {
+     "Value": -32768,
+     "vr": "SS"
+    },
+    "SpecificCharacterSet": [
+     "ISO_IR 100"
+    ],
+    "StudyDate": "20260603",
+    "StudyDescription": "Synthetic data set",
+    "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.2",
+    "StudyTime": "170456.250000"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "pixel": {
+    "encapsulated": false,
+    "length": 24,
+    "tag": "(7FE0,0010)",
+    "values": [
+     -300,
+     -2,
+     -1,
+     0,
+     1,
+     2,
+     255,
+     256,
+     1000,
+     32767,
+     -32768,
+     12345
+    ]
+   },
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.1"
+  },
+  "unknown-sequence.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.20"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0009,0010)",
+     "text": [
+      "LIBMEDIO TEST"
+     ],
+     "vr": "LO"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0008,0060)",
+        "text": [
+         "PT"
+        ],
+        "vr": "CS"
+       },
+       {
+        "tag": "(0010,0010)",
+        "text": [
+         "In^Item"
+        ],
+        "vr": "PN"
+       }
+      ],
+      [
+       {
+        "tag": "(0008,0060)",
+        "text": [
+         "CT"
+        ],
+        "vr": "CS"
+       }
+      ]
+     ],
+     "tag": "(0009,1010)",
+     "vr": "SQ"
+    },
+    {
+     "tag": "(0009,1011)",
+     "text": [
+      "behind the sequence"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Unknown^Sequence"
+     ],
+     "vr": "PN"
+    }
+   ],
+   "json": {
+    "(0009,0010)": {
+     "Value": "LIBMEDIO TEST",
+     "vr": "LO"
+    },
+    "(0009,1010)": {
+     "Value": [
+      {
+       "Modality": "PT",
+       "PatientName": "In^Item"
+      },
+      {
+       "Modality": "CT"
+      }
+     ],
+     "vr": "SQ"
+    },
+    "(0009,1011)": {
+     "Value": "behind the sequence",
+     "vr": "LO"
+    },
+    "Modality": "PT",
+    "PatientName": "Unknown^Sequence",
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.20"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.20"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.1"
+  },
+  "utf8.dcm": {
+   "elements": [
+    {
+     "tag": "(0008,0005)",
+     "text": [
+      "ISO_IR 192"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,0016)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0018)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0008,0060)",
+     "text": [
+      "PT"
+     ],
+     "vr": "CS"
+    },
+    {
+     "tag": "(0008,1030)",
+     "text": [
+      "Ärztliche Untersuchung – テスト"
+     ],
+     "vr": "LO"
+    },
+    {
+     "tag": "(0010,0010)",
+     "text": [
+      "Müller^Jörg=山田^太郎"
+     ],
+     "vr": "PN"
+    },
+    {
+     "items": [
+      [
+       {
+        "tag": "(0018,0031)",
+        "text": [
+         "Ärztliche Untersuchung – テスト"
+        ],
+        "vr": "LO"
+       }
+      ]
+     ],
+     "tag": "(0054,0016)",
+     "vr": "SQ"
+    }
+   ],
+   "json": {
+    "Modality": "PT",
+    "PatientName": "Müller^Jörg=山田^太郎",
+    "RadiopharmaceuticalInformationSequence": [
+     {
+      "Radiopharmaceutical": "Ärztliche Untersuchung – テスト"
+     }
+    ],
+    "SOPClassUID": "1.2.840.10008.5.1.4.1.1.128",
+    "SOPInstanceUID": "1.2.826.0.1.3680043.8.498.10",
+    "SpecificCharacterSet": [
+     "ISO_IR 192"
+    ],
+    "StudyDescription": "Ärztliche Untersuchung – テスト"
+   },
+   "meta": [
+    {
+     "numbers": [
+      172.0
+     ],
+     "tag": "(0002,0000)",
+     "vr": "UL"
+    },
+    {
+     "hex": "0001",
+     "length": 2,
+     "tag": "(0002,0001)",
+     "vr": "OB"
+    },
+    {
+     "tag": "(0002,0002)",
+     "text": [
+      "1.2.840.10008.5.1.4.1.1.128"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0003)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.10"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0010)",
+     "text": [
+      "1.2.840.10008.1.2.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0012)",
+     "text": [
+      "1.2.826.0.1.3680043.8.498.1"
+     ],
+     "vr": "UI"
+    },
+    {
+     "tag": "(0002,0013)",
+     "text": [
+      "PYDICOM 3.0.2"
+     ],
+     "vr": "SH"
+    }
+   ],
+   "readable": true,
+   "transfer_syntax": "1.2.840.10008.1.2.1"
+  }
+ },
+ "generator": "pydicom 3.0.2"
+}

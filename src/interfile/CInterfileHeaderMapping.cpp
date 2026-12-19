@@ -31,6 +31,7 @@
 #include <QRegularExpression>
 #include <QStringList>
 #include <QTime>
+#include <QVector>
 
 #include <cmath>
 
@@ -209,6 +210,133 @@ QString patientPosition(const QList<Source>& sources)
   return QString();
 }
 
+// the instant of a DICOM date time (ISO 8601) in ms since 1970, and whether it has a
+// time zone (without one: the digits taken as UTC, to compare times without zone)
+bool instantOf(const QString& value, qint64* ms, bool* zone)
+{
+  const QString text = value.trimmed();
+  if(text.size() < 19)
+    return false;
+
+  *zone = text.endsWith('Z') || QRegularExpression("[+-]\\d\\d:?\\d\\d$").match(text.mid(19)).hasMatch();
+  QDateTime dateTime = QDateTime::fromString(text, Qt::ISODateWithMs);
+  if(dateTime.isValid() == false)
+    dateTime = QDateTime::fromString(text, Qt::ISODate);
+  if(dateTime.isValid() == false)
+    return false;
+  if(*zone == false)
+    dateTime.setTimeSpec(Qt::UTC);
+
+  *ms = dateTime.toMSecsSinceEpoch();
+  return true;
+}
+
+// true if two date times are the same time: both with or both without a time zone, and
+// less than a second apart (the headers give whole seconds)
+bool sameTime(const QString& first, const QString& second)
+{
+  qint64 a = 0;
+  qint64 b = 0;
+  bool zoneA = false;
+  bool zoneB = false;
+  return instantOf(first, &a, &zoneA) && instantOf(second, &b, &zoneB) && zoneA == zoneB && qAbs(a - b) < 1000;
+}
+
+// the corrections of DICOM Corrected Image (0028,0051) and the entries of "applied
+// corrections" libmedio writes for them. The first six are in the order of the DICOM
+// series of Siemens reconstructions.
+const struct { const char* term; const char* entry; } corrections[] = {
+  { "NORM", "normalization" },
+  { "DTIM", "deadtime" },
+  { "ATTN", "attenuation correction" },
+  { "SCAT", "scatter correction" },
+  { "DECY", "decay correction" },
+  { "RAN", "randoms correction" },
+  { "MOTN", "gantry motion correction" },
+  { "PMOT", "patient motion correction" },
+  { "CLN", "count loss normalization" },
+  { "RADL", "radial sampling correction" },
+  { "DCAL", "dose calibration" },
+};
+const int correctionCount = sizeof(corrections) / sizeof(corrections[0]);
+
+// the DICOM term of an entry of "applied corrections": the entries of the headers of
+// Siemens reconstructions ("normalization", "deadtime", "measured attenuation
+// correction", "3d scatter correction", "decay correction") and those libmedio writes.
+// Empty for all other entries ("frame-length correction", "randoms smoothing",
+// "xy-smoothing", "bed removal", ...), which DICOM has no term for.
+QString correctionTerm(const QString& entry)
+{
+  const QString text = entry.simplified().toLower();
+  if(text.isEmpty() || text.startsWith("no ") || text.startsWith("none"))
+    return QString();
+
+  for(int i = 0; i < correctionCount; i++)
+  {
+    if(text == QLatin1String(corrections[i].entry))
+      return QString::fromLatin1(corrections[i].term);
+  }
+  if(text == "normalisation")
+    return "NORM";
+  if(text == "dead time" || text == "deadtime correction" || text == "dead time correction")
+    return "DTIM";
+  if(text.endsWith(" attenuation correction"))
+    return "ATTN";
+  if(text.endsWith(" scatter correction"))
+    return "SCAT";
+  if(text == "random correction")
+    return "RAN";
+
+  return QString();
+}
+
+// true if the value of "%decay correction" or "%method of random correction" says that
+// there is none
+bool isNone(const QString& value)
+{
+  const QString text = value.trimmed().toLower();
+  return text == "none" || text == "no" || text == "off";
+}
+
+// the corrections of the image as DICOM Corrected Image: those of "applied corrections",
+// the decay correction of "%decay correction" and the randoms correction of "%method of
+// random correction" (the list of a Siemens header has no entry for it). listed: true
+// if the header lists its corrections
+QJsonArray correctedImage(const QList<Source>& sources, bool* listed)
+{
+  QStringList terms;
+  const QString applied = lookup(sources, QStringList() << "applied corrections");
+  *listed = (applied.isEmpty() == false);
+  foreach(const QString& entry, CInterfileKeys::toList(applied))
+  {
+    const QString term = correctionTerm(entry);
+    if(term.isEmpty() == false && terms.contains(term) == false)
+      terms << term;
+  }
+  const QString decay = lookup(sources, QStringList() << "decay correction");
+  if(decay.isEmpty() == false && isNone(decay) == false && terms.contains("DECY") == false)
+    terms << "DECY";
+  const QString randoms = lookup(sources, QStringList() << "method of random correction");
+  if(randoms.isEmpty() == false && isNone(randoms) == false && terms.contains("RAN") == false)
+    terms << "RAN";
+
+  // in the order of the table
+  QJsonArray values;
+  for(int i = 0; i < correctionCount; i++)
+  {
+    if(terms.contains(QLatin1String(corrections[i].term)))
+      values.append(QString::fromLatin1(corrections[i].term));
+  }
+  return values;
+}
+
+// a number as the DICOM series of Siemens reconstructions write it ("2" for "2.0")
+QString plainNumber(const QString& value)
+{
+  double number = 0.0;
+  return toNumber(value.trimmed(), &number) ? QString::number(number, 'g', 6) : value.simplified();
+}
+
 } // namespace
 
 QString units(const QString& units)
@@ -223,6 +351,12 @@ QString units(const QString& units)
   // linear attenuation coefficients (the attenuation maps of the Siemens e7_tools)
   if(text == "1/cm" || text == "/cm" || text == "cm-1" || text == "cm^-1" || text == "1cm")
     return "1CM";
+
+  // the terms of DICOM (Units of PET images), as the Siemens e7_tools write them for
+  // images that are no activity concentrations ("PROPCPS": without attenuation correction)
+  const QString term = MedIOHeaderMapping::petUnits(units);
+  if(term.isEmpty() == false)
+    return term;
 
   return units.trimmed();
 }
@@ -360,7 +494,8 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
                                                                           << "energy window upper level"));
 
   // image
-  if(units == "BQML" || units == "KBQCC" || units == "1CM")
+  // (units the header gives in another way are no attribute, as they are no term)
+  if(units == "KBQCC" || (units.isEmpty() == false && MedIOHeaderMapping::petUnits(units) == units))
     json["Units"] = units;
   QString method = lookup(sources, QStringList() << "method of reconstruction");
   const QString iterations = lookup(sources, QStringList() << "number of iterations");
@@ -378,6 +513,62 @@ QJsonObject mainAttributes(const CInterfileKeys& keys, int begin, int end, const
     if(value.isEmpty() == false && toNumber(value, &diameter) && diameter > 0.0)
       json["ReconstructionDiameter"] = diameter;
   }
+
+  // Siemens: a whole body acquisition, as the DICOM series of the reconstructions say it
+  // (also for one bed position); several time frames are a dynamic series
+  if(siemens)
+  {
+    double frames = 0.0;
+    double beds = 0.0;
+    toNumber(lookup(sources, QStringList() << "number of time frames").trimmed(), &frames);
+    toNumber(lookup(sources, QStringList() << "number of horizontal bed offsets").trimmed(), &beds);
+    const QString exam = lookup(sources, QStringList() << "exam type").simplified().toLower();
+    const QString translation = lookup(sources, QStringList() << "horizontal bed translation").simplified().toLower();
+    if(frames > 1.0)
+      json["SeriesType"] = QJsonArray() << QString("DYNAMIC") << QString("IMAGE");
+    else if(exam == "wholebody" || exam == "whole body" || translation == "continuous" || beds > 1.0)
+      json["SeriesType"] = QJsonArray() << QString("WHOLE BODY") << QString("IMAGE");
+  }
+
+  // the corrections the header says were applied, with the terms of DICOM
+  bool listed = false;
+  const QJsonArray corrected = correctedImage(sources, &listed);
+  if(corrected.isEmpty() == false)
+    json["CorrectedImage"] = corrected;
+  // the time the values are decay corrected to: the start of the acquisition, of the
+  // administration, or another time, which DICOM has no term for (it is the attribute
+  // DecayCorrectionDateTime). Without decay correction: none, if the header says so
+  // with "%decay correction" or lists its corrections.
+  const QString decay = lookup(sources, QStringList() << "decay correction");
+  if(corrected.contains(QString("DECY")))
+  {
+    const QString reference = json.value("DecayCorrectionDateTime").toString();
+    if(sameTime(reference, json.value("AcquisitionDateTime").toString()))
+      json["DecayCorrection"] = QString("START");
+    else if(sameTime(reference, json.value("RadiopharmaceuticalStartDateTime").toString()))
+      json["DecayCorrection"] = QString("ADMIN");
+  }
+  else if(listed || (decay.isEmpty() == false && isNone(decay)))
+    json["DecayCorrection"] = QString("NONE");
+  const QString randoms = lookup(sources, QStringList() << "method of random correction").simplified();
+  if(randoms.isEmpty() == false)
+    json["RandomsCorrectionMethod"] = isNone(randoms) ? QString("NONE") : randoms.toUpper();
+
+  // the filter of the reconstruction with its widths (mm) in the planes and along the
+  // axis, as the DICOM series of Siemens reconstructions give it ("GAUSSIAN 2 2")
+  QString kernel = lookup(sources, QStringList() << "filter name").simplified();
+  if(kernel.isEmpty() == false)
+  {
+    const QString xy = lookup(sources, QStringList() << "xy-filter (mm)");
+    const QString z = lookup(sources, QStringList() << "z-filter (mm)");
+    if(xy.isEmpty() == false && z.isEmpty() == false)
+      kernel += " " + plainNumber(xy) + " " + plainNumber(z);
+    json["ConvolutionKernel"] = QJsonArray() << kernel;
+  }
+  // the largest ring difference of the sinograms, which the DICOM series of Siemens
+  // reconstructions give as Axial Acceptance
+  // (files written by libmedio have the attribute with a key of their own)
+  putNumber(json, "AxialAcceptance", lookup(sources, QStringList() << "maximum ring difference" << "axial acceptance"));
 
   // the keys of the header
   json[QString::fromLatin1(SectionName)] = section(keys, begin, end);
@@ -511,6 +702,61 @@ QList<QPair<QString, QString> > keysOfAttributes(const QJsonObject& attributes)
   if(attributes.value("ReconstructionDiameter").isDouble() && attributes.value("ReconstructionDiameter").toDouble() > 0.0)
     keys << qMakePair(QString("%reconstruction diameter (mm)"), textOf(attributes.value("ReconstructionDiameter")));
 
+  // the corrections (the keys of the Siemens headers): the randoms correction with its
+  // method, if that is known, the other ones as list
+  QStringList terms;
+  foreach(const QJsonValue& term, attributes.value("CorrectedImage").toArray())
+    terms << term.toString().trimmed().toUpper();
+  const QString randoms = textOf(attributes.value("RandomsCorrectionMethod"));
+  if(randoms.isEmpty() == false)
+    keys << qMakePair(QString("%method of random correction"), randoms.toLower());
+  QStringList applied;
+  for(int i = 0; i < correctionCount; i++)
+  {
+    const QString term = QString::fromLatin1(corrections[i].term);
+    if(terms.contains(term) && (term != "RAN" || randoms.isEmpty() || isNone(randoms)))
+      applied << QString::fromLatin1(corrections[i].entry);
+  }
+  if(applied.isEmpty() == false)
+    keys << qMakePair(QString("applied corrections"), "{" + applied.join(",") + "}");
+  // the decay correction: to the reference time written above or, without one, to the
+  // time DecayCorrection names
+  const QString decay = textOf(attributes.value("DecayCorrection")).toUpper();
+  const bool hasReference = attributes.value("DecayCorrectionDateTime").toString().trimmed().size() >= 19;
+  if(decay == "NONE" && terms.contains("DECY") == false)
+    keys << qMakePair(QString("%decay correction"), QString("none"));
+  else if(decay == "START" || decay == "ADMIN" || hasReference)
+  {
+    keys << qMakePair(QString("%decay correction"), QString("reftime"));
+    if(hasReference == false)
+      putDateTime(keys, attributes.value(decay == "START" ? "AcquisitionDateTime" : "RadiopharmaceuticalStartDateTime").toString(),
+                  "%decay correction reference date", "%decay correction reference time");
+  }
+
+  // the filter of the reconstruction: its name, or its name and widths as read from a
+  // Siemens header ("GAUSSIAN 2 2")
+  const QJsonValue kernelValue = attributes.value("ConvolutionKernel");
+  const QString kernel = textOf(kernelValue.isArray() ? kernelValue.toArray().at(0) : kernelValue);
+  if(kernel.isEmpty() == false)
+  {
+    const QRegularExpressionMatch match =
+        QRegularExpression("^(.*\\S)\\s+([0-9.eE+-]+)\\s+([0-9.eE+-]+)$").match(kernel);
+    double xy = 0.0;
+    double z = 0.0;
+    if(match.hasMatch() && toNumber(match.captured(2), &xy) && toNumber(match.captured(3), &z))
+    {
+      keys << qMakePair(QString("filter name"), match.captured(1));
+      keys << qMakePair(QString("%xy-filter (mm)"), match.captured(2));
+      keys << qMakePair(QString("%z-filter (mm)"), match.captured(3));
+    }
+    else
+      keys << qMakePair(QString("filter name"), kernel);
+  }
+  // (with a key of libmedio: Axial Acceptance is the largest ring difference only in the
+  // series of Siemens, an angle in those of others)
+  if(attributes.value("AxialAcceptance").isDouble())
+    keys << qMakePair(QString("axial acceptance"), textOf(attributes.value("AxialAcceptance")));
+
   return keys;
 }
 
@@ -522,6 +768,7 @@ const struct { const char* key; const char* attribute; double factor; } frameAtt
   { "decay correction factor", "DecayFactor", 1.0 },
   { "dead time correction factor", "DeadTimeFactor", 1.0 },
   { "frame reference time (sec)", "FrameReferenceTime", 1000.0 },
+  { "scatter fraction factor", "ScatterFractionFactor", 1.0 },
 };
 
 } // namespace
@@ -557,8 +804,82 @@ QString reconstructionMethodOfFrames(const QJsonObject& mainAttributes, const QL
 
 namespace {
 
-// index of the decay correction factor in the Siemens "%image info[n]:={...}" of a plane
+// indices of the decay correction factor and of the scatter fraction in the Siemens
+// "%image info[n]:={...}" of a plane
 const int ImageInfoDecayFactor = 9;
+const int ImageInfoScatterFraction = 10;
+// ... and of the start (s after the start of the frame) and of the duration (s) of the
+// plane. A duration of 0: the plane was not in the field of view during the frame (a
+// frame of an acquisition with continuous bed motion), and the other values of the
+// entry are not those of a plane (decay correction factor 1, any scatter fraction).
+const int ImageInfoStart = 11;
+const int ImageInfoDuration = 12;
+
+// true if the entry of a plane says that it was not acquired in the frame
+bool notAcquired(const QStringList& info)
+{
+  double duration = 0.0;
+  return info.size() > ImageInfoDuration && toNumber(info.at(ImageInfoDuration).trimmed(), &duration) && duration == 0.0;
+}
+
+// A value the "%image info[n]" of all planes of a frame give that were acquired in it:
+// false if the header has no image info of such planes, or the values cannot be read,
+// are not above 0 or differ between the planes (the slices of an acquisition with
+// continuous bed motion have values of their own).
+bool imageInfoValue(const CInterfileKeys& keys, int begin, int end, int index, double* result)
+{
+  bool found = false;
+
+  for(int i = qMax(begin, 0); i < end && i < keys.count(); i++)
+  {
+    const CInterfileKey& key = keys.at(i);
+    if(key.comment || key.name != "image info")
+      continue;
+
+    const QStringList info = CInterfileKeys::toList(key.value);
+    if(notAcquired(info))
+      continue;
+    double value = 0.0;
+    if(info.size() <= index || toNumber(info.at(index).trimmed(), &value) == false || value <= 0.0)
+      return false;
+    if(found && std::fabs(value - *result) > 1e-6 * std::fabs(*result))
+      return false;
+    *result = value;
+    found = true;
+  }
+
+  return found;
+}
+
+// true if the header says that the values are decay corrected ("%decay correction" other
+// than none, or "decay correction" in "applied corrections")
+bool isDecayCorrected(const CInterfileKeys& keys, int begin, int end)
+{
+  bool corrected = false;
+
+  for(int i = qMax(begin, 0); i < end && i < keys.count(); i++)
+  {
+    const CInterfileKey& key = keys.at(i);
+    if(key.comment)
+      continue;
+
+    if(key.name == "decay correction")
+    {
+      if(key.value.trimmed().isEmpty() == false && isNone(key.value) == false)
+        corrected = true;
+    }
+    else if(key.name == "applied corrections")
+    {
+      foreach(const QString& correction, CInterfileKeys::toList(key.value))
+      {
+        if(correctionTerm(correction) == "DECY")
+          corrected = true;
+      }
+    }
+  }
+
+  return corrected;
+}
 
 // Decay correction factor of a frame of a Siemens image (e7_tools): the factor the
 // values of the frame were multiplied with to correct them to the reference time
@@ -571,47 +892,155 @@ const int ImageInfoDecayFactor = 9;
 // info or the factors cannot be read or differ.
 bool decayFactor(const CInterfileKeys& keys, int begin, int end, double* factor)
 {
-  bool corrected = false;
-  bool found = false;
-
-  for(int i = qMax(begin, 0); i < end && i < keys.count(); i++)
-  {
-    const CInterfileKey& key = keys.at(i);
-    if(key.comment)
-      continue;
-
-    if(key.name == "decay correction")
-    {
-      const QString mode = key.value.trimmed().toLower();
-      if(mode.isEmpty() == false && mode != "none" && mode != "no" && mode != "off")
-        corrected = true;
-    }
-    else if(key.name == "applied corrections")
-    {
-      foreach(const QString& correction, CInterfileKeys::toList(key.value))
-      {
-        if(correction.trimmed().toLower() == "decay correction")
-          corrected = true;
-      }
-    }
-    else if(key.name == "image info")
-    {
-      const QStringList info = CInterfileKeys::toList(key.value);
-      double value = 0.0;
-      if(info.size() <= ImageInfoDecayFactor || toNumber(info.at(ImageInfoDecayFactor).trimmed(), &value) == false ||
-         value <= 0.0)
-        return false;
-      if(found && std::fabs(value - *factor) > 1e-6 * std::fabs(*factor))
-        return false;
-      *factor = value;
-      found = true;
-    }
-  }
-
-  return corrected && found;
+  return isDecayCorrected(keys, begin, end) && imageInfoValue(keys, begin, end, ImageInfoDecayFactor, factor);
 }
 
 } // namespace
+
+namespace {
+
+// true if the values of the planes that were acquired differ
+bool differ(const QVector<double>& values, const QVector<bool>& acquired)
+{
+  int first = -1;
+  for(int i = 0; i < values.size(); i++)
+  {
+    if(acquired.at(i) == false)
+      continue;
+    if(first < 0)
+      first = i;
+    else if(std::fabs(values.at(i) - values.at(first)) > 1e-6 * std::fabs(values.at(first)))
+      return true;
+  }
+  return false;
+}
+
+} // namespace
+
+QJsonArray sliceAttributes(const CInterfileKeys& keys, int begin, int end, double startTime, const double affine[3][4],
+                           int planes, bool* unassigned)
+{
+  if(unassigned)
+    *unassigned = false;
+  if(planes < 2)
+    return QJsonArray();
+
+  // the values of the entries "%image info[n]", n = 1 ... planes, and their z positions
+  const int ImageInfoZ = 1;
+  QVector<double> z(planes, 0.0), decay(planes, 0.0), scatter(planes, 0.0), start(planes, 0.0), duration(planes, 0.0);
+  QVector<bool> found(planes, false), acquired(planes, false);
+  bool decayGiven = true;
+  bool scatterGiven = true;
+  bool readable = true;
+  int count = 0;
+  int acquiredCount = 0;
+  for(int i = qMax(begin, 0); i < end && i < keys.count(); i++)
+  {
+    const CInterfileKey& key = keys.at(i);
+    if(key.comment || key.name != "image info")
+      continue;
+
+    count++;
+    const QStringList info = CInterfileKeys::toList(key.value);
+    const int n = key.indices.size() == 1 ? key.indices.first() : 0;
+    if(n < 1 || n > planes || found.at(n - 1) || info.size() <= ImageInfoDuration ||
+       toNumber(info.at(ImageInfoZ).trimmed(), &z[n - 1]) == false ||
+       toNumber(info.at(ImageInfoStart).trimmed(), &start[n - 1]) == false ||
+       toNumber(info.at(ImageInfoDuration).trimmed(), &duration[n - 1]) == false || duration.at(n - 1) < 0.0)
+    {
+      readable = false;
+      continue;
+    }
+    found[n - 1] = true;
+    // (a plane that was not acquired in the frame has no values of its own)
+    if(duration.at(n - 1) == 0.0)
+      continue;
+    acquired[n - 1] = true;
+    acquiredCount++;
+    decayGiven = decayGiven && toNumber(info.at(ImageInfoDecayFactor).trimmed(), &decay[n - 1]) && decay.at(n - 1) > 0.0;
+    scatterGiven = scatterGiven && toNumber(info.at(ImageInfoScatterFraction).trimmed(), &scatter[n - 1]) &&
+                   scatter.at(n - 1) > 0.0;
+  }
+  if(count == 0)
+    return QJsonArray();
+  if(readable == false || found.contains(false))
+  {
+    // (entries that are missing or cannot be read: what the planes have is not known)
+    if(unassigned)
+      *unassigned = true;
+    return QJsonArray();
+  }
+
+  // What the planes differ in: the acquired ones in their values, or in being acquired
+  // at all (a frame of an acquisition with continuous bed motion during which only a
+  // part of the planes was in the field of view). The decay correction factor belongs
+  // to decay corrected values.
+  const bool partly = acquiredCount < planes;
+  const bool times = acquiredCount > 0 && (partly || differ(start, acquired) || differ(duration, acquired));
+  const bool decays = decayGiven && differ(decay, acquired) && isDecayCorrected(keys, begin, end);
+  const bool scatters = scatterGiven && differ(scatter, acquired);
+  if(times == false && decays == false && scatters == false)
+    return QJsonArray();
+
+  // An entry describes the plane at its z position: its minimum and maximum are those of
+  // that plane of the data file, and so are its times and factors. The entries are in
+  // the order of the scan, the planes of the data file from the highest to the lowest z,
+  // so that plane k is the entry k + 1 only if the scan ran towards lower z (see
+  // docs/interfile.md). Every plane needs the one entry at its position, within a
+  // twentieth of the distance of the planes.
+  const double tolerance = 0.05 * std::fabs(affine[2][2]);
+  QVector<int> entryOf(planes, -1);
+  QVector<bool> used(planes, false);
+  for(int k = 0; k < planes; k++)
+  {
+    const double position = affine[2][3] + k * affine[2][2];
+    for(int n = 0; n < planes; n++)
+    {
+      if(std::fabs(z.at(n) - position) > tolerance)
+        continue;
+      if(entryOf.at(k) >= 0 || used.at(n))
+      {
+        // (two entries at the position of a plane, or an entry at those of two planes)
+        if(unassigned)
+          *unassigned = true;
+        return QJsonArray();
+      }
+      entryOf[k] = n;
+      used[n] = true;
+    }
+    if(entryOf.at(k) < 0)
+    {
+      if(unassigned)
+        *unassigned = true;
+      return QJsonArray();
+    }
+  }
+
+  // The slices: a plane that was acquired with what the planes differ in, a plane that
+  // was not acquired with its position only, so that it has the values of the frame.
+  // The Frame Reference Time is the middle of the acquisition of the plane; it is made
+  // of the duration in ms, so that it gives the start of the plane again.
+  QJsonArray slices;
+  for(int k = 0; k < planes; k++)
+  {
+    const int n = entryOf.at(k);
+    QJsonObject slice;
+    slice["ImagePositionPatient"] = QJsonArray() << affine[0][3] + k * affine[0][2] << affine[1][3] + k * affine[1][2]
+                                                 << affine[2][3] + k * affine[2][2];
+    if(acquired.at(n) && times)
+    {
+      const double milliseconds = std::floor(duration.at(n) * 1000.0 + 0.5);
+      slice["ActualFrameDuration"] = milliseconds;
+      slice["FrameReferenceTime"] = std::floor((startTime + start.at(n)) * 1e6 + 0.5) / 1000.0 + milliseconds / 2.0;
+    }
+    if(acquired.at(n) && decays)
+      slice["DecayFactor"] = decay.at(n);
+    if(acquired.at(n) && scatters)
+      slice["ScatterFractionFactor"] = scatter.at(n);
+    slices.append(slice);
+  }
+  return slices;
+}
 
 QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, double duration,
                             const QString& scanDataType, int tofBin, int index)
@@ -623,6 +1052,10 @@ QJsonObject frameAttributes(const CInterfileKeys& keys, int begin, int end, doub
   double factor = 0.0;
   if(decayFactor(keys, begin, end, &factor))
     json["DecayFactor"] = factor;
+  // the scatter fraction of the frame, as the DICOM series of Siemens reconstructions
+  // give it (11th value of the image info)
+  if(imageInfoValue(keys, begin, end, ImageInfoScatterFraction, &factor))
+    json["ScatterFractionFactor"] = factor;
 
   // the attributes of the frame in a file written by libmedio (the factor of the
   // image info of a Siemens image is not replaced)

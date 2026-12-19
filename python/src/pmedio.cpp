@@ -152,6 +152,7 @@ uses the memory of the image.
   formatType.attr("NIFTI") = py::str(formatName(CMedIOData::NIFTI));
   formatType.attr("Interfile") = py::str(formatName(CMedIOData::Interfile));
   formatType.attr("HDF5") = py::str(formatName(CMedIOData::HDF5));
+  formatType.attr("DICOM") = py::str(formatName(CMedIOData::DICOM));
 
   py::class_<DimTypeNames> dimType(mi, "DimType");
   dimType.attr("UNKNOWN") = py::str(dimTypeName(DM_UNKNOWN));

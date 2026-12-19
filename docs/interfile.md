@@ -58,7 +58,7 @@ they describe the same kind of data.
 | orientation | `slice orientation` | `patient orientation` (`head_in`/`feet_in`), `patient rotation` (`supine`/`prone`) | `%image orientation := {1,0,0,0,1,0}`, `%patient orientation := HFS` (DICOM terms), `slice orientation` |
 | frames | frame groups: `!frame group number`, `!number of images this frame group`, `!image duration (sec)`, `pause between images (sec)`, `pause between frame groups (sec)` | `number of time frames`, `image duration (sec)[f]`, `image relative start time (sec)[f]` | `image duration (sec)`, `image relative start time (sec)` |
 | scaling | PMOD: `data rescale slope`, `data rescale offset` | `image scaling factor[f]`; `quantification units` (a factor in STIR files, the units in the proposal) | `%image slope`, `%image intercept` |
-| units | PMOD: `units` (`BQML`, `kBq/cc`) | `quantification units` | `quantification units` (`Bq/ml`) |
+| units | PMOD: `units` (`BQML`, `kBq/cc`) | `quantification units` | `quantification units` (`Bq/ml`, `PROPCPS`) |
 | data offset | `data offset in bytes`, `data starting block` | `data offset in bytes[f]` | `data offset in bytes` |
 | isotope | `radiopharmaceutical`, `isotope halflife` (PMOD) | `radionuclide name[1]`, `radionuclide halflife (sec)[1]` | `isotope name`, `isotope gamma halflife (sec)`, `isotope branching factor`, `radiopharmaceutical` |
 | patient | `patient name`, `!patient ID`, `patient dob` (`yyyy:mm:dd`), `patient sex` | + `patient weight (kg)`, `patient height (cm)` | |
@@ -157,12 +157,46 @@ The files and keys:
     position (mm)` if `end horizontal bed position (mm)` is lower, otherwise
     `start horizontal bed position (mm) + (planes - 1) * dz`. These formulas
     are used only where `%image info` is not given.
-- With continuous bed motion every slice has its own start time, duration and
-  decay factor. The DICOM series of that sample gives plane k those of
-  `%image info[k + 1]`, i.e. not of the entry with its z position: either the
-  DICOM export or the order of these elements differs from the z positions.
+- With continuous bed motion every slice has its own start time, duration,
+  decay factor and scatter fraction. **An entry of `%image info` describes the
+  plane at its z position with all of its elements**, also with these: found
+  with a reconstruction of 583 planes scanned "out" (head first supine, the
+  bed moving out of the gantry, so that the field of view passes from the feet
+  to the head):
+  - the minimum and maximum of every plane of the data file are those of the
+    entry with its z position (`%image info[planes - k]` for plane k), not of
+    `%image info[k + 1]`;
+  - that entry has the times and factors that fit the scan: the plane at the
+    feet (the lowest z, `%image info[1]`) starts with the scan and has the
+    smallest decay factor, the plane at the head (the highest z, `%image
+    info[planes]`) starts last and has the largest one.
+
   libmedio uses one start time and duration per frame (`!image relative start
-  time (sec)`, `!image duration (sec)`), so this does not affect the images.
+  time (sec)`, `!image duration (sec)`) and gives the values of the planes as
+  the values of the slices of the frame (see `Slices` in the table of the
+  attributes below): plane k with those of the entry at its z position.
+
+  **A frame during which only a part of the planes was in the field of view**
+  (a frame of 30 s of that scan: 121 of the 583 planes) has entries with the
+  duration `0.0` for the other planes, e.g. `%image info[122]:={121,-519.428,
+  -362.064,-574.907,-1.37197,-0.00139441,0.0713752,1,0.0,1,41.581,29.998,0.0,
+  ...}`: the decay correction factor is 1, the start the end of the frame, the
+  scatter fraction 0 or some value. These are no values of a plane. Such a
+  plane was not acquired in the frame: it has no values of its own, and the
+  frame has the decay correction factor and scatter fraction all planes have
+  that were acquired. (IF2Dicom writes these slices with Actual Frame Duration
+  0, Decay Factor 1 and Scatter Fraction Factor 0.)
+
+  **The DICOM series IF2Dicom makes of a scan "out" have these values at the
+  wrong slices**: image k + 1 (plane k) gets the times and factors of `%image
+  info[k + 1]`, whatever the scan direction, so that the slice at the head has
+  the Acquisition Time and Decay Factor of the slice at the feet and the other
+  way round (Acquisition Time, Actual Frame Duration, Frame Reference Time,
+  Decay Factor and Scatter Fraction Factor of every slice; the positions and
+  the pixel values of the images are right). For scans "in" (the step and shoot
+  samples) both orders are the same. A DICOM series libmedio writes of the
+  Interfile image has the values at the slices they belong to, and therefore
+  differs from the series of IF2Dicom in these elements for scans "out".
 
 ## Phases
 
@@ -312,8 +346,16 @@ private.
   units, as for the other formats: `units`/`quantification units` Bq/ml (also
   Bq/cc) give the attribute `Units` `BQML`, kBq/cc (also kBq/ml) `KBQCC` (PMOD
   writes kBq/cc for `pet-dynamic`, as in its NIfTI files), 1/cm (the attenuation
-  maps of the Siemens e7_tools) `1CM`; other units are kept as given in the
-  frame header.
+  maps of the Siemens e7_tools) `1CM`. The terms DICOM defines for the units of
+  PET images (Units (0054,1001), PS3.3 C.8.9.1.1.3) are the attribute as they
+  are, whatever their case: `CNTS`, `NONE`, `CM2`, `CM2ML`, `PCNT`, `CPS`,
+  `BQML`, `MGMINML`, `UMOLMINML`, `MLMING`, `MLG`, `1CM`, `UMOLML`, `PROPCNTS`,
+  `PROPCPS`, `MLMINML`, `MLML`, `GML`, `STDDEV`. The e7_tools write
+  `quantification units:=PROPCPS` (proportional to counts per second) for
+  images reconstructed without attenuation correction, and a DICOM series
+  written of such an image has Units `PROPCPS`, as the series IF2Dicom makes of
+  it. Other units are kept as given in the frame header and give no attribute
+  `Units` (a DICOM series is written with Units `NONE` then).
 - Position of the voxels (`CInterfileFrameHeader::affine()`, LPS):
   - Siemens: x and y of the first voxel and the z of every plane from
     `%image info` (see [above](#images-of-siemens-reconstructions)), the axes
@@ -347,8 +389,32 @@ private.
   | `Units` | see scaling |
   | `ReconstructionMethod` | `method of reconstruction` (Siemens: with ` <n>i <m>s` of `number of iterations` and `%number of subsets`, as in the DICOM series) |
   | `AttenuationCorrectionMethod`, `ScatterCorrectionMethod` | `method of attenuation correction`, `method of scatter correction` |
+  | `SeriesType` | Siemens: `DYNAMIC`, `IMAGE` for several time frames; otherwise `WHOLE BODY`, `IMAGE` for `exam type:=wholebody` (also with one bed position, as in the DICOM series of the reconstructions), `horizontal bed translation:=continuous` or several bed positions (`%number of horizontal bed offsets`); not set otherwise |
+  | `CorrectedImage` | the corrections of `applied corrections` DICOM has a term for (see below), `DECY` also for a `%decay correction` other than `none`, `RAN` for a `%method of random correction` other than `none` |
+  | `DecayCorrection` | `START` if the values are decay corrected to the start of the acquisition (`%decay correction reference date`/`time` is `%study date`/`time`), `ADMIN` if to the start of the administration (`%tracer injection date`/`time`); `NONE` if the header says that they are not decay corrected (`%decay correction:=none`, or `applied corrections` without decay correction); not set otherwise |
+  | `RandomsCorrectionMethod` | `%method of random correction` in upper case (`dlyd` is `DLYD`, `sing` `SING`, `none` `NONE`) |
+  | `ConvolutionKernel` | `filter name` with `%xy-filter (mm)` and `%z-filter (mm)`, as in the DICOM series of Siemens reconstructions (`GAUSSIAN 2 2`) |
+  | `AxialAcceptance` | `%maximum ring difference`, which the DICOM series of Siemens reconstructions give with this element (DICOM defines it as an angle) |
   | `ActualFrameDuration` (frames) | the duration of the frame |
-  | `DecayFactor` (frames) | Siemens: element 10 of `%image info[n]`, if the header says that the values are decay corrected (`%decay correction` other than `none`, or `decay correction` in `applied corrections`) and all planes have the same readable factor; otherwise not set |
+  | `DecayFactor` (frames) | Siemens: element 10 of `%image info[n]`, if the header says that the values are decay corrected (`%decay correction` other than `none`, or `decay correction` in `applied corrections`) and all planes that were acquired in the frame (duration above 0) have the same readable factor; otherwise not set |
+  | `ScatterFractionFactor` (frames) | Siemens: element 11 of `%image info[n]`, if all planes that were acquired in the frame have the same readable value above 0; as Siemens gives it, in percent (`41.9496`), also in the DICOM series |
+  | `Slices` (frames) | Siemens, continuous bed motion: if the planes differ in the elements 10 to 13 of their `%image info[n]`, an object per plane of the data file with its position (`ImagePositionPatient`) and what they differ in: `ActualFrameDuration` (element 13) and `FrameReferenceTime` (the middle of the acquisition of the plane: the start of the frame, element 12 and half of element 13), `DecayFactor` (element 10, of decay corrected values) and `ScatterFractionFactor` (element 11). A plane has the values of the entry at its z position (element 2, within a twentieth of the distance of the planes), which is the entry that describes it (see above; not `%image info[k + 1]` for plane k, as in the DICOM series IF2Dicom makes of scans "out"). An entry with the duration 0 is a plane that was not acquired in the frame (see above): its object has the position only, so that the slice has the values of the frame (in a DICOM series written of the image: its duration, the start of the series and its Decay Factor), and the planes that were acquired have their start and duration. The Frame Reference Time is made of the duration in ms, so that a slice that starts with the frame has the Acquisition Time of the series. If entries are missing or cannot be read, or not every plane has the one entry at its position, the slices are not given and a warning is logged. The frame itself has none of the values its planes differ in. See [DICOM](dicom.md#the-values-of-the-slices): a DICOM series written of the image has them in its images |
+
+  The corrections of `applied corrections` and their terms of DICOM Corrected
+  Image (0028,0051): `normalization` is `NORM`, `deadtime` `DTIM`, an entry that
+  ends with `attenuation correction` (`measured attenuation correction`) `ATTN`,
+  one that ends with `scatter correction` (`3d scatter correction`) `SCAT`,
+  `decay correction` `DECY`. The list has no entry for the randoms correction
+  (`randoms smoothing` is none): it is told by `%method of random correction`.
+  The other entries (`relative scatter scaling`, `frame-length correction`,
+  `xy-smoothing`, `bed removal`, ...) have no term in DICOM and are left out, so
+  that an image without attenuation or scatter correction and an attenuation
+  map say only what was done. For the headers of the test datasets this gives
+  `NORM`, `DTIM`, `ATTN`, `SCAT`, `DECY`, `RAN` and `START`, which is what the
+  DICOM series of the same reconstructions say. Values that are decay corrected
+  to another time than the start of the acquisition or of the administration
+  have no `DecayCorrection`, as DICOM has no term for it; their time is
+  `DecayCorrectionDateTime`.
 
   The section `"Interfile"` holds the keys as written that do not describe the
   layout, geometry, scaling or timing of the image data (repeated keys as
@@ -385,6 +451,14 @@ with their positions:
   takes `.hv` as Interfile (`formatOfFileName()`, `createForWriting()`). The
   data file has the extension of ECAT7 files, but ECAT7 is identified by its
   magic number and the header next to an Interfile data file names it.
+- **Access rights and existing files** (Unix): new files are created like every
+  new file, with the rights the umask of the process gives (`0666 & ~umask`).
+  An existing header and data file are written anew and keep their access
+  rights; one that is not writable is replaced by a new file with its rights
+  (the rights of its directory decide whether a file can be replaced). The
+  existing files are emptied when the new file is opened for writing, not when
+  it is complete: if writing fails they are gone, as the incomplete new files
+  are removed.
 - The keys of STIR 6 (`!version of keys := STIR6.0`, `!imaging modality := PT`,
   `!PET data type := Image`, `imagedata byte order := LITTLEENDIAN`, `!number
   format`, `!matrix size [i]`, `scaling factor (mm/pixel) [i]`, `first pixel
@@ -403,20 +477,31 @@ with their positions:
   time of injection (Bq)`, `tracer injection date/time`, `radionuclide
   name[1]` (the isotope of the `RadionuclideCodeSequence`, e.g. `La-133`),
   `radionuclide halflife (sec)[1]`, `radionuclide branching factor[1]`, `energy window
-  lower/upper level[1]`, `units` (`Bq/ml`, `kBq/cc`), `method of
+  lower/upper level[1]`, `units` (`Bq/ml`, `kBq/cc`, `1/cm`; the other terms
+  of DICOM as they are, e.g. `PROPCPS`), `method of
   reconstruction`, `method of attenuation correction`, `method of scatter
   correction`, and with the keys of the Siemens headers `%decay correction
   reference date (yyyy:mm:dd)` + `%decay correction reference time (hh:mm:ss
-  GMT+00:00)` (`DecayCorrectionDateTime`) and `%reconstruction diameter (mm)`
+  GMT+00:00)` (`DecayCorrectionDateTime`), `%reconstruction diameter (mm)`
   (`ReconstructionDiameter`; read from a Siemens header, a diameter of 0, as
-  of an attenuation map, is none). STIR reads the radionuclide, energy window and
+  of an attenuation map, is none), `applied corrections` (`CorrectedImage`:
+  `{normalization,deadtime,attenuation correction,scatter correction,decay
+  correction}`, and the other terms of DICOM with entries of libmedio),
+  `%method of random correction` (`RandomsCorrectionMethod`; a randoms
+  correction without method is the entry `randoms correction`), `%decay
+  correction` (`none` for `DecayCorrection` `NONE`, `reftime` for values that
+  are decay corrected; without `DecayCorrectionDateTime` the reference date
+  and time are those `START` or `ADMIN` name), `filter name`, `%xy-filter (mm)`
+  and `%z-filter (mm)` (`ConvolutionKernel`), and with a key of libmedio
+  `axial acceptance` (`AxialAcceptance`). STIR reads the radionuclide, energy window and
   patient position and ignores the others (with a warning). There is no key
   for the manufacturer in STIR or the Siemens headers: `Manufacturer` is not
   written.
 - The attributes of the frames, with keys of libmedio (STIR has none for
   them): `decay correction factor[f]` (`DecayFactor`), `dead time correction
-  factor[f]` (`DeadTimeFactor`) and `frame reference time (sec)[f]`
-  (`FrameReferenceTime`). They are read again as attributes of the frames.
+  factor[f]` (`DeadTimeFactor`), `frame reference time (sec)[f]`
+  (`FrameReferenceTime`) and `scatter fraction factor[f]`
+  (`ScatterFractionFactor`). They are read again as attributes of the frames.
   If the main header has no `ReconstructionMethod` and all frames written
   have the same (the frames of an ECAT7 file, which gives the method of its
   reconstruction type with every frame), it is written as `method of
@@ -481,9 +566,7 @@ difference < 1e-7, STIR stores float32) and frame timing.
 ## Open questions
 
 - Siemens: how several bed positions are stored (data sets `<frame>_<bed>`?);
-  the position of the voxels for other patient orientations than HFS; the
-  order of the time elements of `%image info` with continuous bed motion (see
-  above).
+  the position of the voxels for other patient orientations than HFS.
 - The meaning of `origin (mm)` (PMOD), to be verified with files whose
   positions are known.
 

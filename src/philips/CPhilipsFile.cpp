@@ -25,6 +25,7 @@
 #include "CPhilipsSubHeaderSyntegra.h"
 #include "CPhilipsSubHeaderListmode.h"
 #include "CPhilipsListviewHeader.h"
+#include "MedIOFileMode.h"
 
 #include <QDataStream>
 #include <rtdebug.h>
@@ -342,6 +343,8 @@ short CPhilipsFile::numTilts(void) const
 bool CPhilipsFile::open(QIODevice::OpenModeFlag mode)
 {
   ENTER();
+  // the access rights of a file that a new file replaces
+  MedIOFileMode::Rights replaced;
 
   bool result = false;
 
@@ -428,7 +431,8 @@ bool CPhilipsFile::open(QIODevice::OpenModeFlag mode)
     // make sure the file is removed upon opening it
     // we don't do a plain QFile::remove() here because otherwise
     // QFile will close and free our data.
-    QFile::remove(fileName());
+    // (the new file gets the access rights of the one it replaces, see below)
+    MedIOFileMode::removeReplaced(fileName(), replaced);
     result = true;
   }
   
@@ -445,6 +449,8 @@ bool CPhilipsFile::open(QIODevice::OpenModeFlag mode)
     // because we need to read in data as we write as well 
     if((result = QFile::open(mode|QIODevice::ReadOnly)) == false)
       QFile::close();
+    else if(MedIOFileMode::restore(fileName(), replaced) == false)
+      W("cannot give %s the access rights of the file it replaces", fileName().toLocal8Bit().constData());
   }
 
   if(result == false)

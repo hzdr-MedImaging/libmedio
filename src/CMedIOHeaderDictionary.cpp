@@ -66,6 +66,7 @@ const CMedIOHeaderDictionary::Entry entryTable[] = {
   { "SeriesNumber",                     0x00200011, "IS", "1",   0, M, NUM,  ""   }, // (0020,0011)
   { "AccessionNumber",                  0x00080050, "SH", "1",   0, M, STR,  ""   }, // (0008,0050)
   { "AcquisitionDateTime",              0x0008002A, "DT", "1",   0, M, DTM,  ""   }, // (0008,002A)
+  { "TimezoneOffsetFromUTC",            0x00080201, "SH", "1",   0, M, STR,  ""   }, // (0008,0201) e.g. +0100: the zone of the times of a DICOM series
   { "StudyDescription",                 0x00081030, "LO", "1",   0, M, STR,  ""   }, // (0008,1030)
   { "SeriesDescription",                0x0008103E, "LO", "1",   0, M, STR,  ""   }, // (0008,103E)
   { "InstitutionName",                  0x00080080, "LO", "1",   0, M, STR,  ""   }, // (0008,0080)
@@ -103,12 +104,16 @@ const CMedIOHeaderDictionary::Entry entryTable[] = {
   { "ReconstructionDiameter",           0x00181100, "DS", "1",   0, M, NUM,  "mm" }, // (0018,1100)
   { "AttenuationCorrectionMethod",      0x00541101, "LO", "1",   0, M, STR,  ""   }, // (0054,1101)
   { "ScatterCorrectionMethod",          0x00541105, "LO", "1",   0, M, STR,  ""   }, // (0054,1105)
+  { "RandomsCorrectionMethod",          0x00541100, "CS", "1",   0, M, STR,  ""   }, // (0054,1100) NONE, DLYD, SING
+  { "ConvolutionKernel",                0x00181210, "SH", "1-n", 0, M, STRS, ""   }, // (0018,1210) e.g. GAUSSIAN 2 2
+  { "AxialAcceptance",                  0x00541200, "DS", "1",   0, M, NUM,  ""   }, // (0054,1200)
 
   // frame
   { "ActualFrameDuration",              0x00181242, "IS", "1",   0, F, NUM,  "ms" }, // (0018,1242)
   { "FrameReferenceTime",               0x00541300, "DS", "1",   0, F, NUM,  "ms" }, // (0054,1300)
   { "DecayFactor",                      0x00541321, "DS", "1",   0, F, NUM,  ""   }, // (0054,1321)
   { "DeadTimeFactor",                   0x00541324, "DS", "1",   0, F, NUM,  ""   }, // (0054,1324)
+  { "ScatterFractionFactor",            0x00541323, "DS", "1",   0, F, NUM,  ""   }, // (0054,1323)
 };
 
 #undef M

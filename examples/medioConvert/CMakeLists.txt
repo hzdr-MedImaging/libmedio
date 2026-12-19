@@ -51,8 +51,8 @@ medio_install_tool_link(medioConvert)
 # the conversions as programs of their own: <source>2<target> are links to medioConvert
 # (copies on Windows), which converts as the name it is called with says. The names with
 # hdf5 are only installed with HDF5 support.
-set(MEDIOCONVERT_SOURCES ecat nifti philips interfile micropet)
-set(MEDIOCONVERT_TARGETS ecat nifti philips interfile)
+set(MEDIOCONVERT_SOURCES ecat nifti philips interfile micropet dicom)
+set(MEDIOCONVERT_TARGETS ecat nifti philips interfile dicom)
 if(MEDIO_HAVE_HDF5)
   list(APPEND MEDIOCONVERT_SOURCES hdf5)
   list(APPEND MEDIOCONVERT_TARGETS hdf5)

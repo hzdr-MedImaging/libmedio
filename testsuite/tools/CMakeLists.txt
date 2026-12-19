@@ -39,6 +39,7 @@ add_dependencies(testMedioConvert medioConvert)
 target_include_directories(testMedioConvert PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../common)
 target_compile_definitions(testMedioConvert PRIVATE __MEDIO_PRIVATE__
                                                     MEDIO_TEST_DATA_DIR="${MEDIO_TEST_DATA_DIR}"
+                                                    MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../dicom/data"
                                                     MEDIO_TOOL_DIR="$<TARGET_FILE_DIR:medioConvert>"
                                                     MEDIO_TOOL_VERSION="${PROJECT_VERSION}"
                                                     MEDIO_TOOL_SUFFIX="${CMAKE_EXECUTABLE_SUFFIX}")

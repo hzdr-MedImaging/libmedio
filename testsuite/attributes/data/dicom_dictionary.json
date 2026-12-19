@@ -76,6 +76,11 @@
       "vr": "DT",
       "vm": "1"
     },
+    "TimezoneOffsetFromUTC": {
+      "tag": "(0008,0201)",
+      "vr": "SH",
+      "vm": "1"
+    },
     "StudyDescription": {
       "tag": "(0008,1030)",
       "vr": "LO",
@@ -221,6 +226,21 @@
       "vr": "LO",
       "vm": "1"
     },
+    "RandomsCorrectionMethod": {
+      "tag": "(0054,1100)",
+      "vr": "CS",
+      "vm": "1"
+    },
+    "ConvolutionKernel": {
+      "tag": "(0018,1210)",
+      "vr": "SH",
+      "vm": "1-n"
+    },
+    "AxialAcceptance": {
+      "tag": "(0054,1200)",
+      "vr": "DS",
+      "vm": "1"
+    },
     "ActualFrameDuration": {
       "tag": "(0018,1242)",
       "vr": "IS",
@@ -240,6 +260,11 @@
       "tag": "(0054,1324)",
       "vr": "DS",
       "vm": "1"
+    },
+    "ScatterFractionFactor": {
+      "tag": "(0054,1323)",
+      "vr": "DS",
+      "vm": "1"
     }
   },
   "sequences": {
@@ -252,6 +277,152 @@
       "tag": "(0054,0013)",
       "vr": "SQ",
       "vm": "1"
+    }
+  },
+  "pet_radionuclides": {
+    "^11^Carbon": {
+      "CodeValue": "40565003",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^124^Iodine": {
+      "CodeValue": "40937006",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^13^Nitrogen": {
+      "CodeValue": "21576001",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^14^Oxygen": {
+      "CodeValue": "424875009",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^152^Terbium": {
+      "CodeValue": "126606",
+      "CodingSchemeDesignator": "DCM"
+    },
+    "^15^Oxygen": {
+      "CodeValue": "129504001",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^18^Fluorine": {
+      "CodeValue": "77004003",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^22^Sodium": {
+      "CodeValue": "71633006",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^38^Potassium": {
+      "CodeValue": "423764008",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^43^Scandium": {
+      "CodeValue": "126605",
+      "CodingSchemeDesignator": "DCM"
+    },
+    "^44^Scandium": {
+      "CodeValue": "126600",
+      "CodingSchemeDesignator": "DCM"
+    },
+    "^45^Titanium": {
+      "CodeValue": "75696008",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^51^Manganese": {
+      "CodeValue": "126601",
+      "CodingSchemeDesignator": "DCM"
+    },
+    "^52^Iron": {
+      "CodeValue": "69089000",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^52^Manganese": {
+      "CodeValue": "37225000",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^52m^Manganese": {
+      "CodeValue": "126607",
+      "CodingSchemeDesignator": "DCM"
+    },
+    "^60^Copper": {
+      "CodeValue": "425364008",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^61^Copper": {
+      "CodeValue": "71425003",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^62^Copper": {
+      "CodeValue": "422934004",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^62^Zinc": {
+      "CodeValue": "65054007",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^64^Copper": {
+      "CodeValue": "3932008",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^66^Gallium": {
+      "CodeValue": "79477007",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^68^Gallium": {
+      "CodeValue": "35337001",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^68^Germanium": {
+      "CodeValue": "53315004",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^70^Arsenic": {
+      "CodeValue": "126602",
+      "CodingSchemeDesignator": "DCM"
+    },
+    "^72^Arsenic": {
+      "CodeValue": "2705002",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^73^Selenium": {
+      "CodeValue": "87437000",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^75^Bromine": {
+      "CodeValue": "17910003",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^76^Bromine": {
+      "CodeValue": "79523006",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^77^Bromine": {
+      "CodeValue": "86521004",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^82^Rubidium": {
+      "CodeValue": "79197006",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^86^Yttrium": {
+      "CodeValue": "10738001",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^89^Zirconium": {
+      "CodeValue": "63360001",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^90^Niobium": {
+      "CodeValue": "126603",
+      "CodingSchemeDesignator": "DCM"
+    },
+    "^90^Yttrium": {
+      "CodeValue": "14691008",
+      "CodingSchemeDesignator": "SCT"
+    },
+    "^94m^Technetium": {
+      "CodeValue": "424079002",
+      "CodingSchemeDesignator": "SCT"
     }
   }
 }

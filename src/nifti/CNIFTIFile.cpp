@@ -24,6 +24,7 @@
 #include "CNIFTI1MainHeader.h"
 #include "CNIFTI2MainHeader.h"
 #include "CNIFTIExtensions.h"
+#include "MedIOFileMode.h"
 
 #include <QFileInfo>
 #include <QTemporaryFile>
@@ -63,6 +64,10 @@ class CNIFTIFilePrivate {
     QString imageFileName;
     QFile* imageFile;
     QTemporaryFile* imageTemporaryFile;
+
+    // the access rights of the files a new file replaces (header, image file of a pair)
+    MedIOFileMode::Rights headerRights;
+    MedIOFileMode::Rights imageRights;
 
     // methods
     bool syncMainHeader(CNIFTIFile* file) const;
@@ -336,11 +341,17 @@ static QTemporaryFile* decompressToTemporaryFile(const QString& fileName)
 
 // create an empty temporary file which is compressed into fileName when
 // closing the NIfTI file; fileName is created right away so that an
-// unwritable destination is detected when opening the file
-static QTemporaryFile* createTemporaryFile(const QString& fileName)
+// unwritable destination is detected when opening the file. An existing file
+// that is not writable is replaced by a new one, which gets its access rights
+// (rights) when it is complete.
+static QTemporaryFile* createTemporaryFile(const QString& fileName, MedIOFileMode::Rights& rights)
 {
   QFile destination(fileName);
-  if(destination.open(QIODevice::WriteOnly | QIODevice::Truncate) == false) {
+  rights = MedIOFileMode::Rights();
+  bool created = destination.open(QIODevice::WriteOnly | QIODevice::Truncate);
+  if(created == false && MedIOFileMode::removeUnwritable(fileName, rights))
+    created = destination.open(QIODevice::WriteOnly | QIODevice::Truncate);
+  if(created == false) {
     W("unable to create %s", fileName.toLocal8Bit().constData());
     return NULL;
   }
@@ -499,6 +510,8 @@ bool CNIFTIFile::open(QIODevice::OpenModeFlag mode) {
   if(isOpen() || d->imageFile)
     close();
   d->release();
+  d->headerRights = MedIOFileMode::Rights();
+  d->imageRights = MedIOFileMode::Rights();
 
   const bool exists = QFile::exists(d->headerFileName) &&
                       (d->pair == false || QFile::exists(d->imageFileName));
@@ -586,22 +599,23 @@ bool CNIFTIFile::open(QIODevice::OpenModeFlag mode) {
       if(d->compressed) {
         // the data is written uncompressed into temporary files which are
         // compressed into the actual files when closing the file
-        if((d->temporaryFile = createTemporaryFile(d->headerFileName)) != NULL)
+        if((d->temporaryFile = createTemporaryFile(d->headerFileName, d->headerRights)) != NULL)
           QFile::setFileName(d->temporaryFile->fileName());
         else
           result = false;
 
         if(result && d->pair) {
-          if((d->imageTemporaryFile = createTemporaryFile(d->imageFileName)) != NULL)
+          if((d->imageTemporaryFile = createTemporaryFile(d->imageFileName, d->imageRights)) != NULL)
             imagePath = d->imageTemporaryFile->fileName();
           else
             result = false;
         }
       } else {
+        // (the new files get the access rights of those they replace, see below)
         QFile::setFileName(d->headerFileName);
-        QFile::remove(d->headerFileName);
+        MedIOFileMode::removeReplaced(d->headerFileName, d->headerRights);
         if(d->pair)
-          QFile::remove(d->imageFileName);
+          MedIOFileMode::removeReplaced(d->imageFileName, d->imageRights);
       }
     }
   }
@@ -619,6 +633,12 @@ bool CNIFTIFile::open(QIODevice::OpenModeFlag mode) {
 
     if(result == false)
       QFile::close();
+    else if(writing && d->compressed == false) {
+      // the files of a compressed file get the rights when they are written (close())
+      if(MedIOFileMode::restore(d->headerFileName, d->headerRights) == false ||
+         (d->pair && MedIOFileMode::restore(d->imageFileName, d->imageRights) == false))
+        W("cannot give %s the access rights of the file it replaces", d->originalFileName.toLocal8Bit().constData());
+    }
   }
 
   if(result == false) {
@@ -669,6 +689,11 @@ void CNIFTIFile::close(void) {
 
     if(result && d->pair && d->imageTemporaryFile)
       result = compressGzipFile(d->imageTemporaryFile->fileName(), d->imageFileName);
+
+    // the access rights of files that were not writable and were replaced
+    if(result && (MedIOFileMode::restore(d->headerFileName, d->headerRights) == false ||
+                  (d->pair && MedIOFileMode::restore(d->imageFileName, d->imageRights) == false)))
+      W("cannot give %s the access rights of the file it replaces", d->originalFileName.toLocal8Bit().constData());
 
     if(result)
       D("Compressed NIfTI file successfully written.");

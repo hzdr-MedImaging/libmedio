@@ -41,6 +41,7 @@
 #include "CInterfileFile.h"
 #include "CNIFTIConverter.h"
 #include "CInterfileFrameHeader.h"
+#include "CInterfileHeaderMapping.h"
 #include "CInterfileKeys.h"
 #include "CInterfileMainHeader.h"
 
@@ -93,10 +94,16 @@ CMedIOData* openFile(const QString& fileName)
 // given (also other keys of the image header, e.g. the method of reconstruction), "%image
 // info[n]" with the given text as decay correction factor of the planes (no factors: no
 // image info; "-": an entry that ends before the factor), the values in the given units.
+// A factor with commas gives the decay correction factor, the scatter fraction, the start
+// and the duration (s) of its plane ("1.02,26.9,0.0,900"). zStep: the distance of the z
+// positions of the image info from entry to entry (negative: scan direction "in").
+// An entry describes the plane at its z position, as in the headers of e7_tools: it has
+// the minimum, mean and maximum of that plane of the data file, whose planes are from the
+// highest to the lowest z (plane p has the values 6 p + 1 ... 6 p + 6).
 // Returns the name of the main header, empty if a file cannot be written.
 QString writeSiemensImage(const QString& directory, const QString& name, const QByteArray& radiopharmaceutical,
                           const QByteArray& decayCorrection, const QStringList& factors,
-                          const QByteArray& units = "Bq/ml")
+                          const QByteArray& units = "Bq/ml", double zStep = -2.027)
 {
   const QString base = name + "_000_000.v";
   QByteArray main = "!INTERFILE:=\r\n!originating system:=1104\r\n%SMS-MI header name space:=image main header\r\n"
@@ -126,11 +133,15 @@ QString writeSiemensImage(const QString& directory, const QString& name, const Q
   {
     if(factors.at(n - 1) == "-")
       text += QString("%image info[%1]:={%2,%3,-362.166,-546.248,0.0}\r\n")
-                  .arg(n).arg(n - 1).arg(-844.986 - (n - 1) * 2.027, 0, 'g', 10).toLatin1();
+                  .arg(n).arg(n - 1).arg(-844.986 + (n - 1) * zStep, 0, 'g', 10).toLatin1();
     else
-      text += QString("%image info[%1]:={%2,%3,-362.166,-546.248,0.0,9.44855,1853.48,1,0.0,%4, 26.9159,0.0,900,"
-                      "1.07825e+009,no slice}\r\n")
-                  .arg(n).arg(n - 1).arg(-844.986 - (n - 1) * 2.027, 0, 'g', 10).arg(factors.at(n - 1)).toLatin1();
+    {
+      const int plane = (zStep < 0.0) ? n - 1 : factors.size() - n;
+      text += QString("%image info[%1]:={%2,%3,-362.166,-546.248,%5,%6,%7,1,0.0,%4,1.07825e+009,no slice}\r\n")
+                  .arg(n).arg(n - 1).arg(-844.986 + (n - 1) * zStep, 0, 'g', 10)
+                  .arg(factors.at(n - 1).contains(',') ? factors.at(n - 1) : factors.at(n - 1) + ", 26.9159,0.0,900")
+                  .arg(6 * plane + 1).arg(6 * plane + 3.5).arg(6 * plane + 6).toLatin1();
+    }
   }
 
   QByteArray values(2 * 3 * 4 * 4, '\0');
@@ -163,6 +174,9 @@ const char* const ReferenceTimeKeys = "%decay correction:=reftime\r\n"
 
 } // namespace
 
+// converts a file with the format independent API (see below)
+static bool convertFile(const QString& sourceName, const QString& targetName, CMedIOData::Format format);
+
 class TestInterfileFile : public QObject
 {
   Q_OBJECT
@@ -192,6 +206,18 @@ class TestInterfileFile : public QObject
     void siemensPlaneOrder();
     void siemensRadionuclide_data();
     void siemensRadionuclide();
+    void siemensCorrections_data();
+    void siemensCorrections();
+    void siemensUnits_data();
+    void siemensUnits();
+    void siemensSeriesType_data();
+    void siemensSeriesType();
+    void siemensBedMotion_data();
+    void siemensBedMotion();
+    void siemensBedMotionFrame_data();
+    void siemensBedMotionFrame();
+    void siemensImageInfoNotUsable_data();
+    void siemensImageInfoNotUsable();
     void radionuclideToOtherFormats_data();
     void radionuclideToOtherFormats();
     void ecatFields_data();
@@ -542,7 +568,17 @@ void TestInterfileFile::attributes()
     reference = dicom->expected.value("attributes").toObject().value("main").toObject();
     referenceFrames = dicom->expected.value("attributes").toObject().value("frames").toArray();
     keys << "Manufacturer" << "ManufacturerModelName" << "PatientPosition" << "ReconstructionMethod"
-         << "RadionuclidePositronFraction";
+         << "RadionuclidePositronFraction"
+         // the corrections ("applied corrections", "%decay correction", "%method of random
+         // correction"), the filter ("filter name", "%xy-filter (mm)", "%z-filter (mm)") and
+         // "%maximum ring difference", as IF2Dicom writes them into the DICOM series
+         << "CorrectedImage" << "DecayCorrection" << "RandomsCorrectionMethod" << "ConvolutionKernel"
+         << "AxialAcceptance"
+         // a whole body acquisition ("exam type") or, with several time frames, a dynamic one
+         << "SeriesType";
+    foreach(const QString& key, QStringList() << "CorrectedImage" << "DecayCorrection" << "RandomsCorrectionMethod"
+                                              << "ConvolutionKernel" << "AxialAcceptance" << "SeriesType")
+      QVERIFY2(reference.contains(key), qPrintable(key));
     siemens = true;
 
     // the Siemens headers give the times in UTC, the DICOM series in the local time of the
@@ -616,6 +652,10 @@ void TestInterfileFile::attributes()
       QVERIFY(referenceFrames.at(f).toObject().value("DecayFactor").toDouble() > 1.0);
       QCOMPARE(frames.at(f).toObject().value("DecayFactor").toDouble(),
                referenceFrames.at(f).toObject().value("DecayFactor").toDouble());
+      // and their scatter fraction (11th value) its ScatterFractionFactor
+      const double scatter = referenceFrames.at(f).toObject().value("ScatterFractionFactor").toDouble();
+      QVERIFY(scatter > 0.0);
+      QVERIFY(std::fabs(frames.at(f).toObject().value("ScatterFractionFactor").toDouble() - scatter) < 1e-9 * scatter);
     }
   }
 }
@@ -853,6 +893,750 @@ void TestInterfileFile::siemensRadionuclide()
 }
 
 //-----------------------------------------------------------------------------------------
+// Siemens (e7_tools): the corrections of an image as CorrectedImage, DecayCorrection and
+// RandomsCorrectionMethod, the filter as ConvolutionKernel, the largest ring difference
+// as AxialAcceptance and the scatter fraction of the planes ("%image info[n]", 11th value,
+// 26.9159 in these images) as ScatterFractionFactor of the frame.
+// Expected values: the terms of DICOM Corrected Image (PS3.3 C.8.9.1) for the entries of
+// "applied corrections", and what IF2Dicom writes for the headers of the test datasets
+// (see attributes()): NORM\DTIM\ATTN\SCAT\DECY\RAN, START, DLYD, "GAUSSIAN 2 2", 79.
+// The images are also written as DICOM series, as Interfile and as NIfTI, and have to
+// keep what they say.
+
+void TestInterfileFile::siemensCorrections_data()
+{
+  QTest::addColumn<QByteArray>("injection");
+  QTest::addColumn<QByteArray>("keys");
+  QTest::addColumn<QStringList>("corrected");
+  QTest::addColumn<QString>("decayCorrection");   // empty: no attribute
+  QTest::addColumn<QString>("randoms");
+  QTest::addColumn<QString>("kernel");
+  QTest::addColumn<double>("ringDifference");
+
+  const QByteArray lanthanum(LanthanumKeys);
+  const QByteArray reference(ReferenceTimeKeys);
+  const QByteArray injected = lanthanum + "%tracer injection date (yyyy:mm:dd):=2026:03:10\r\n"
+                                          "%tracer injection time (hh:mm:ss GMT+00:00):=16:01:30\r\n";
+  // the list of an image with all corrections, as in the headers of the test datasets
+  const QByteArray all = "applied corrections:={normalization,deadtime,measured attenuation correction,"
+                         "3d scatter correction,relative scatter scaling,decay correction,frame-length correction,"
+                         "randoms smoothing,xy-smoothing,z-smoothing,bed removal}\r\n";
+  const QStringList none;
+
+  QTest::newRow("all corrections")
+      << injected << (reference + "%method of random correction:=dlyd\r\n" + all + "filter name:=GAUSSIAN\r\n"
+                      "%xy-filter (mm):=2\r\n%z-filter (mm):=2\r\n%maximum ring difference:=79\r\n")
+      << (QStringList() << "NORM" << "DTIM" << "ATTN" << "SCAT" << "DECY" << "RAN") << "START" << "DLYD"
+      << "GAUSSIAN 2 2" << 79.0;
+  // an image without attenuation and scatter correction says only what was done
+  QTest::newRow("no attenuation correction")
+      << injected << (reference + "%method of random correction:=dlyd\r\napplied corrections:={normalization,deadtime,"
+                      "decay correction,frame-length correction,randoms smoothing}\r\nfilter name:=ALL-PASS\r\n")
+      << (QStringList() << "NORM" << "DTIM" << "DECY" << "RAN") << "START" << "DLYD" << "ALL-PASS" << 0.0;
+  // smoothing the randoms is no randoms correction
+  QTest::newRow("no randoms correction")
+      << injected << (reference + "%method of random correction:=none\r\napplied corrections:={normalization,"
+                      "randoms smoothing,decay correction}\r\n%xy-filter (mm):=2\r\n")
+      << (QStringList() << "NORM" << "DECY") << "START" << "NONE" << "" << 0.0;
+  QTest::newRow("no decay correction")
+      << injected << QByteArray("%decay correction:=none\r\n%method of random correction:=sing\r\n"
+                                "applied corrections:={normalization,deadtime,CT-based attenuation correction,"
+                                "2d scatter correction}\r\nfilter name:=HANN\r\n%xy-filter (mm):=4.0\r\n"
+                                "%z-filter (mm):=2.50\r\n")
+      << (QStringList() << "NORM" << "DTIM" << "ATTN" << "SCAT" << "RAN") << "NONE" << "SING" << "HANN 4 2.5" << 0.0;
+  // the list of the corrections without decay correction
+  QTest::newRow("corrections without decay correction")
+      << injected << QByteArray("applied corrections:={normalization}\r\n") << (QStringList() << "NORM") << "NONE"
+      << "" << "" << 0.0;
+  // the values are corrected to the start of the administration
+  QTest::newRow("decay corrected to the administration")
+      << injected << QByteArray("%decay correction:=reftime\r\n"
+                                "%decay correction reference time (hh:mm:ss GMT+00:00):=16:01:30\r\n"
+                                "%decay correction reference date (yyyy:mm:dd):=2026:03:10\r\n" + all)
+      << (QStringList() << "NORM" << "DTIM" << "ATTN" << "SCAT" << "DECY") << "ADMIN" << "" << "" << 0.0;
+  // ... or to another time, which DICOM has no term for
+  QTest::newRow("decay corrected to another time")
+      << injected << QByteArray("%decay correction:=reftime\r\n"
+                                "%decay correction reference time (hh:mm:ss GMT+00:00):=17:00:00\r\n"
+                                "%decay correction reference date (yyyy:mm:dd):=2026:03:10\r\n" + all)
+      << (QStringList() << "NORM" << "DTIM" << "ATTN" << "SCAT" << "DECY") << "" << "" << "" << 0.0;
+  // only the list says that the values are decay corrected: no time they are corrected to
+  QTest::newRow("no reference time") << lanthanum << all << (QStringList() << "NORM" << "DTIM" << "ATTN" << "SCAT" << "DECY")
+                                     << "" << "" << "" << 0.0;
+  // an attenuation map says nothing about corrections
+  QTest::newRow("no corrections") << QByteArray("isotope name:=\r\n") << QByteArray() << none << "" << "" << "" << 0.0;
+}
+
+void TestInterfileFile::siemensCorrections()
+{
+  QFETCH(QByteArray, injection);
+  QFETCH(QByteArray, keys);
+  QFETCH(QStringList, corrected);
+  QFETCH(QString, decayCorrection);
+  QFETCH(QString, randoms);
+  QFETCH(QString, kernel);
+  QFETCH(double, ringDifference);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_');
+  const QStringList scatter = QStringList() << "1.02231" << "1.02231" << "1.02231" << "1.02231";
+  const QString source = writeSiemensImage(m_tmp.path(), "corrections-" + tag, injection, keys, scatter);
+  QVERIFY(source.isEmpty() == false);
+  const bool decayCorrected = corrected.contains("DECY");
+
+  // what a file says about its corrections; frames: the format stores the scatter fraction
+  const auto check = [&](const QString& name, bool frames, bool ring) {
+    QScopedPointer<CMedIOData> file(openFile(name));
+    QVERIFY2(file.isNull() == false, qPrintable(name));
+    QJsonObject attributes;
+    QVERIFY(file->readAttributes(attributes));
+
+    QCOMPARE(attributes.contains("CorrectedImage"), corrected.isEmpty() == false);
+    QStringList terms;
+    foreach(const QJsonValue& term, attributes.value("CorrectedImage").toArray())
+      terms << term.toString();
+    QCOMPARE(terms, corrected);
+    QCOMPARE(attributes.contains("DecayCorrection"), decayCorrection.isEmpty() == false);
+    QCOMPARE(attributes.value("DecayCorrection").toString(), decayCorrection);
+    QCOMPARE(attributes.contains("RandomsCorrectionMethod"), randoms.isEmpty() == false);
+    QCOMPARE(attributes.value("RandomsCorrectionMethod").toString(), randoms);
+    QCOMPARE(attributes.contains("ConvolutionKernel"), kernel.isEmpty() == false);
+    if(kernel.isEmpty() == false)
+      QCOMPARE(attributes.value("ConvolutionKernel").toArray(), QJsonArray() << kernel);
+    if(ring)
+    {
+      QCOMPARE(attributes.contains("AxialAcceptance"), ringDifference != 0.0);
+      QCOMPARE(attributes.value("AxialAcceptance").toDouble(), ringDifference);
+    }
+
+    const QJsonObject frame = attributes.value("Frames").toArray().at(0).toObject();
+    if(frames)
+      QCOMPARE(frame.value("ScatterFractionFactor").toDouble(), 26.9159);
+    // the decay correction factor belongs to decay corrected values only
+    QCOMPARE(frame.contains("DecayFactor"), decayCorrected);
+  };
+
+  check(source, true, true);
+  if(QTest::currentTestFailed())
+    return;
+
+  // Interfile and NIfTI keep the attributes
+  const QString interfileName = m_tmp.filePath("corrections-" + tag + ".hv");
+  QVERIFY(convertFile(source, interfileName, CMedIOData::Interfile));
+  check(interfileName, true, true);
+  if(QTest::currentTestFailed())
+    return;
+  const QString niftiName = m_tmp.filePath("corrections-" + tag + ".nii");
+  QVERIFY(convertFile(source, niftiName, CMedIOData::NIFTI));
+  check(niftiName, true, true);
+  if(QTest::currentTestFailed())
+    return;
+  // ... and so does the Interfile file written from the Interfile file libmedio wrote
+  const QString againName = m_tmp.filePath("corrections-" + tag + "-again.hv");
+  QVERIFY(convertFile(interfileName, againName, CMedIOData::Interfile));
+  check(againName, true, true);
+  if(QTest::currentTestFailed())
+    return;
+
+  // A DICOM series: an attenuation map is no PET image with a radiopharmaceutical, but
+  // it is written as one. Decay Correction is an element every PET image has: without
+  // attribute it is START for decay corrected values (the values of "decay corrected to
+  // another time" are written this way, DecayCorrectionDateTime tells their time),
+  // otherwise NONE.
+  const QString seriesName = m_tmp.filePath("corrections-" + tag + "-dicom");
+  QVERIFY(convertFile(source, seriesName, CMedIOData::DICOM));
+  {
+    QScopedPointer<CMedIOData> series(openFile(seriesName));
+    QVERIFY(series.isNull() == false);
+    QJsonObject attributes;
+    QVERIFY(series->readAttributes(attributes));
+    QStringList terms;
+    foreach(const QJsonValue& term, attributes.value("CorrectedImage").toArray())
+      terms << term.toString();
+    QCOMPARE(terms, corrected);
+    QCOMPARE(attributes.value("DecayCorrection").toString(),
+             decayCorrection.isEmpty() ? QString(decayCorrected ? "START" : "NONE") : decayCorrection);
+    QCOMPARE(attributes.value("RandomsCorrectionMethod").toString(), randoms);
+    QCOMPARE(attributes.contains("ConvolutionKernel"), kernel.isEmpty() == false);
+    if(kernel.isEmpty() == false)
+      QCOMPARE(attributes.value("ConvolutionKernel").toArray(), QJsonArray() << kernel);
+    QCOMPARE(attributes.value("AxialAcceptance").toDouble(), ringDifference);
+    const QJsonObject frame = attributes.value("Frames").toArray().at(0).toObject();
+    QCOMPARE(frame.value("ScatterFractionFactor").toDouble(), 26.9159);
+    // the factor of the image info, the decay within the frame of 900 s
+    QCOMPARE(frame.contains("DecayFactor"), decayCorrected);
+    if(decayCorrected)
+      QCOMPARE(frame.value("DecayFactor").toDouble(), 1.02231);
+    if(QByteArray(QTest::currentDataTag()) == "decay corrected to another time")
+      QCOMPARE(attributes.value("DecayCorrectionDateTime").toString(), QString("2026-03-10T17:00:00Z"));
+  }
+}
+
+//-----------------------------------------------------------------------------------------
+// Siemens (e7_tools): the units of the values. "quantification units" of an image
+// reconstructed without attenuation correction is PROPCPS, which is one of the terms of
+// DICOM for the units of PET images (Units (0054,1001), PS3.3 C.8.9.1.1.3: values
+// proportional to counts per second); IF2Dicom writes it as Units of the series of such
+// an image. These terms are the attribute Units, whatever their case; Bq/ml is BQML as
+// before, and other texts are no units. The other formats keep the attribute: a DICOM
+// series has it as Units (NONE without one, as every PET image has the element), an
+// Interfile header as "units", a NIfTI file with its attributes, also for the series
+// written of that file.
+
+void TestInterfileFile::siemensUnits_data()
+{
+  QTest::addColumn<QByteArray>("text");    // quantification units
+  QTest::addColumn<QString>("units");      // the attribute, empty: none
+  QTest::addColumn<QByteArray>("written"); // "units" of an Interfile header written of the image
+
+  QTest::newRow("PROPCPS") << QByteArray("PROPCPS") << "PROPCPS" << QByteArray("PROPCPS");
+  QTest::newRow("propcps") << QByteArray("propcps") << "PROPCPS" << QByteArray("PROPCPS");
+  QTest::newRow("PROPCNTS") << QByteArray("PropCnts") << "PROPCNTS" << QByteArray("PROPCNTS");
+  QTest::newRow("CNTS") << QByteArray("CNTS") << "CNTS" << QByteArray("CNTS");
+  QTest::newRow("CPS") << QByteArray("cps") << "CPS" << QByteArray("CPS");
+  QTest::newRow("GML") << QByteArray("GML") << "GML" << QByteArray("GML");
+  QTest::newRow("NONE") << QByteArray("none") << "NONE" << QByteArray("NONE");
+  QTest::newRow("Bq/ml") << QByteArray("Bq/ml") << "BQML" << QByteArray("Bq/ml");
+  QTest::newRow("BQML") << QByteArray("bqml") << "BQML" << QByteArray("Bq/ml");
+  QTest::newRow("1/cm") << QByteArray("1/cm") << "1CM" << QByteArray("1/cm");
+  QTest::newRow("unknown text") << QByteArray("arbitrary units") << "" << QByteArray();
+  QTest::newRow("nearly a term") << QByteArray("PROPCPS/s") << "" << QByteArray();
+  QTest::newRow("no units") << QByteArray() << "" << QByteArray();
+}
+
+void TestInterfileFile::siemensUnits()
+{
+  QFETCH(QByteArray, text);
+  QFETCH(QString, units);
+  QFETCH(QByteArray, written);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_').replace('/', '_');
+  const QString source = writeSiemensImage(m_tmp.path(), "units-" + tag, QByteArray(LanthanumKeys), QByteArray(), QStringList(),
+                                           text);
+  QVERIFY(source.isEmpty() == false);
+
+  // the attribute Units of a file: the units, or none
+  const auto unitsOf = [](const QString& name, QJsonValue& value) {
+    QScopedPointer<CMedIOData> file(openFile(name));
+    QVERIFY2(file.isNull() == false, qPrintable(name));
+    QJsonObject attributes;
+    QVERIFY(file->readAttributes(attributes));
+    value = attributes.value("Units");
+  };
+  const QJsonValue expected = units.isEmpty() ? QJsonValue(QJsonValue::Undefined) : QJsonValue(units);
+  QJsonValue value;
+  unitsOf(source, value);
+  QCOMPARE(value, expected);
+
+  // the units of the frame header
+  {
+    CInterfileFile file(source);
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.openError()));
+    CInterfileFrameHeader* header = NULL;
+    QVERIFY(file.readSubHeader(header, 1) && header != NULL);
+    QScopedPointer<CInterfileFrameHeader> frame(header);
+    QCOMPARE(frame->units(), units.isEmpty() ? QString::fromLatin1(text) : units);
+  }
+
+  // Interfile: the term as "units" of the header, read as the attribute again
+  const QString interfileName = m_tmp.filePath("units-" + tag + ".hv");
+  QVERIFY(convertFile(source, interfileName, CMedIOData::Interfile));
+  unitsOf(interfileName, value);
+  QCOMPARE(value, expected);
+  {
+    QFile header(interfileName);
+    QVERIFY(header.open(QIODevice::ReadOnly));
+    QList<QByteArray> lines;
+    foreach(const QByteArray& line, header.readAll().split('\n'))
+    {
+      if(line.trimmed().startsWith("units"))
+        lines << line.trimmed();
+    }
+    QCOMPARE(lines, written.isEmpty() ? QList<QByteArray>() : (QList<QByteArray>() << "units := " + written));
+  }
+  const QString againName = m_tmp.filePath("units-" + tag + "-again.hv");
+  QVERIFY(convertFile(interfileName, againName, CMedIOData::Interfile));
+  unitsOf(againName, value);
+  QCOMPARE(value, expected);
+
+  // NIfTI
+  const QString niftiName = m_tmp.filePath("units-" + tag + ".nii");
+  QVERIFY(convertFile(source, niftiName, CMedIOData::NIFTI));
+  unitsOf(niftiName, value);
+  QCOMPARE(value, expected);
+
+  // DICOM series, of the image and of the NIfTI file written of it: every PET image has
+  // Units, NONE if the units are not known
+  const QJsonValue element = units.isEmpty() ? QJsonValue(QString("NONE")) : QJsonValue(units);
+  const QString seriesName = m_tmp.filePath("units-" + tag + "-dicom");
+  QVERIFY(convertFile(source, seriesName, CMedIOData::DICOM));
+  unitsOf(seriesName, value);
+  QCOMPARE(value, element);
+  const QString niftiSeriesName = m_tmp.filePath("units-" + tag + "-nifti-dicom");
+  QVERIFY(convertFile(niftiName, niftiSeriesName, CMedIOData::DICOM));
+  unitsOf(niftiSeriesName, value);
+  QCOMPARE(value, element);
+}
+
+//-----------------------------------------------------------------------------------------
+// Siemens (e7_tools): the kind of the series as SeriesType. The DICOM series of the
+// reconstructions of a whole body acquisition say WHOLE BODY, also for one bed position
+// (the test datasets: "exam type:=wholebody", see attributes()); an acquisition with
+// continuous bed motion or several bed positions is one as well. Other images get no
+// SeriesType.
+
+void TestInterfileFile::siemensSeriesType_data()
+{
+  QTest::addColumn<QByteArray>("keys");
+  QTest::addColumn<QString>("type");   // empty: no attribute
+
+  QTest::newRow("whole body") << QByteArray("exam type:=wholebody\r\nhorizontal bed translation:=stepped\r\n") << "WHOLE BODY";
+  QTest::newRow("continuous bed motion") << QByteArray("horizontal bed translation:=continuous\r\n") << "WHOLE BODY";
+  QTest::newRow("several bed positions") << QByteArray("%number of horizontal bed offsets:=3\r\n") << "WHOLE BODY";
+  QTest::newRow("one bed position") << QByteArray("horizontal bed translation:=stepped\r\n"
+                                                  "%number of horizontal bed offsets:=1\r\n") << "";
+  QTest::newRow("other exam") << QByteArray("exam type:=brain\r\n") << "";
+  QTest::newRow("nothing") << QByteArray() << "";
+}
+
+void TestInterfileFile::siemensSeriesType()
+{
+  QFETCH(QByteArray, keys);
+  QFETCH(QString, type);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_');
+  const QString source = writeSiemensImage(m_tmp.path(), "type-" + tag, QByteArray(LanthanumKeys), keys,
+                                           QStringList() << "1" << "1" << "1" << "1");
+  QVERIFY(source.isEmpty() == false);
+
+  QScopedPointer<CMedIOData> file(openFile(source));
+  QVERIFY(file.isNull() == false);
+  QJsonObject attributes;
+  QVERIFY(file->readAttributes(attributes));
+  QCOMPARE(attributes.contains("SeriesType"), type.isEmpty() == false);
+  if(type.isEmpty() == false)
+    QCOMPARE(attributes.value("SeriesType").toArray(), QJsonArray() << type << "IMAGE");
+
+  // the DICOM series written of the image: a static series without the attribute
+  const QString seriesName = m_tmp.filePath("type-" + tag + "-dicom");
+  QVERIFY(convertFile(source, seriesName, CMedIOData::DICOM));
+  QScopedPointer<CMedIOData> series(openFile(seriesName));
+  QVERIFY(series.isNull() == false);
+  QVERIFY(series->readAttributes(attributes));
+  QCOMPARE(attributes.value("SeriesType").toArray(), QJsonArray() << (type.isEmpty() ? QString("STATIC") : type) << "IMAGE");
+}
+
+//-----------------------------------------------------------------------------------------
+// Siemens (e7_tools), continuous bed motion: every plane has its own decay correction
+// factor, scatter fraction, start and duration in its "%image info[n]" (values 10 to
+// 13). They are the values of the slices of the frame ("Slices" of its attributes).
+// An entry describes the plane at its z position (its 2nd value): its minimum and maximum
+// (5th and 7th value) are those of that plane of the data file. The entries are in the
+// order of the scan and the planes of the data file from the highest to the lowest z, so
+// that plane k is "%image info[k + 1]" for the scan direction "in" and "%image
+// info[planes - k]" for "out" (found with a scan of 583 planes, see docs/interfile.md;
+// the DICOM series IF2Dicom makes of a scan "out" give plane k the times and factors of
+// "%image info[k + 1]", which are those of another plane).
+// The test tells the entry of a plane by its minimum and maximum in the data file, not by
+// the z positions libmedio reads. The Frame Reference Time of a slice is the middle of
+// its acquisition, and a DICOM series written of the image has the slices with their
+// times and factors at their positions.
+
+void TestInterfileFile::siemensBedMotion_data()
+{
+  QTest::addColumn<double>("zStep");      // of the z of the image info from entry to entry
+  QTest::addColumn<bool>("assignable");   // every plane has the one entry at its position
+  QTest::newRow("scan direction in") << -2.027 << true;
+  QTest::newRow("scan direction out") << 2.027 << true;
+  // two entries at the same position, none at another one: the slices are not given
+  QTest::newRow("entries not at the planes") << 2.027 << false;
+}
+
+void TestInterfileFile::siemensBedMotion()
+{
+  QFETCH(double, zStep);
+  QFETCH(bool, assignable);
+
+  // decay correction factor, scatter fraction, start (s) and duration (s) of the entries
+  // 1 to 4: in the order of the scan, which lasts 435 s
+  const double decay[4] = { 1.00311, 1.00523, 1.01911, 1.04359 };
+  const double scatter[4] = { 25.6481, 25.6481, 27.1054, 24.9 };
+  const double start[4] = { 0.0, 0.0, 120.5, 375.915 };
+  const double duration[4] = { 59.085, 99.145, 118.935, 59.085 };
+  QStringList info;
+  for(int n = 0; n < 4; n++)
+    info << QString("%1,%2,%3,%4").arg(decay[n], 0, 'g', 10).arg(scatter[n], 0, 'g', 10).arg(start[n], 0, 'g', 10)
+                                  .arg(duration[n], 0, 'g', 10);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_');
+  const QString source = writeSiemensImage(m_tmp.path(), "bed-motion-" + tag, QByteArray(LanthanumKeys),
+                                           QByteArray(ReferenceTimeKeys) + "horizontal bed translation:=continuous\r\n",
+                                           info, "Bq/ml", zStep);
+  QVERIFY(source.isEmpty() == false);
+
+  // the entries of the header: minimum and maximum of their plane
+  const QString headerName = QString(source).replace(".mhdr", "_000_000.v.hdr");
+  QFile header(headerName);
+  QVERIFY(header.open(QIODevice::ReadOnly));
+  QByteArray text = header.readAll();
+  header.close();
+  double entryMinimum[4], entryMaximum[4];
+  int entries = 0;
+  foreach(const QByteArray& line, text.split('\n'))
+  {
+    if(line.startsWith("%image info[") == false)
+      continue;
+    const QList<QByteArray> values = line.mid(line.indexOf('{') + 1).split(',');
+    QVERIFY(values.size() == 15 && entries < 4);
+    entryMinimum[entries] = values.at(4).toDouble();
+    entryMaximum[entries] = values.at(6).toDouble();
+    QCOMPARE(values.at(9).toDouble(), decay[entries]);
+    entries++;
+  }
+  QCOMPARE(entries, 4);
+  if(assignable == false)
+  {
+    // the 2nd entry gets the z of the 3rd one
+    const QByteArray second = "%image info[2]:={1," + QByteArray::number(-844.986 + zStep, 'g', 10) + ",";
+    const QByteArray moved = "%image info[2]:={1," + QByteArray::number(-844.986 + 2 * zStep, 'g', 10) + ",";
+    QVERIFY(text.contains(second));
+    text.replace(second, moved);
+    QVERIFY(header.open(QIODevice::WriteOnly) && header.write(text) == text.size());
+    header.close();
+  }
+
+  QScopedPointer<CMedIOData> file(openFile(source));
+  QVERIFY(file.isNull() == false);
+  CMedIOVolume v;
+  QVERIFY(file->readVolume(v, 1));
+  QCOMPARE(v.dimension(2), 4);
+  QCOMPARE(v.frameDuration(), 900.0);
+  // (the planes are from the highest to the lowest z)
+  const double highest = (zStep < 0.0) ? -844.986 : -844.986 + 3 * 2.027;
+  QVERIFY(std::fabs(v.affine(2, 3) - highest) < 1e-6 && v.affine(2, 2) < 0.0);
+
+  // the frame has none of the values its planes differ in
+  QVERIFY(v.attributes().contains("DecayFactor") == false);
+  QVERIFY(v.attributes().contains("ScatterFractionFactor") == false);
+  QCOMPARE(v.attributes().value("ActualFrameDuration").toDouble(), 900000.0);
+  const QJsonArray slices = v.attributes().value("Slices").toArray();
+  if(assignable == false)
+  {
+    QVERIFY(v.attributes().contains("Slices") == false);
+    return;
+  }
+
+  // the entry of every plane: the one with its minimum and maximum
+  int entryOf[4];
+  for(int k = 0; k < 4; k++)
+  {
+    double minimum = v.value(k * 6), maximum = v.value(k * 6);
+    for(int i = 0; i < 6; i++)
+    {
+      minimum = qMin(minimum, v.value(k * 6 + i));
+      maximum = qMax(maximum, v.value(k * 6 + i));
+    }
+    entryOf[k] = -1;
+    for(int n = 0; n < 4; n++)
+    {
+      if(entryMinimum[n] == minimum && entryMaximum[n] == maximum)
+      {
+        QCOMPARE(entryOf[k], -1);
+        entryOf[k] = n;
+      }
+    }
+    QVERIFY(entryOf[k] >= 0);
+    // ("%image info[k + 1]" or "%image info[planes - k]")
+    QCOMPARE(entryOf[k], zStep < 0.0 ? k : 3 - k);
+  }
+
+  QCOMPARE(slices.size(), 4);
+  for(int k = 0; k < 4; k++)
+  {
+    const int n = entryOf[k];
+    const QJsonObject slice = slices.at(k).toObject();
+    const QJsonArray position = slice.value("ImagePositionPatient").toArray();
+    QCOMPARE(position.size(), 3);
+    QCOMPARE(position.at(0).toDouble(), -362.166);
+    QCOMPARE(position.at(1).toDouble(), -546.248);
+    QVERIFY(std::fabs(position.at(2).toDouble() - (highest - k * 2.027)) < 1e-6);
+    QCOMPARE(slice.value("ActualFrameDuration").toDouble(), std::floor(duration[n] * 1000.0 + 0.5));
+    QVERIFY(std::fabs(slice.value("FrameReferenceTime").toDouble() - (start[n] + duration[n] / 2.0) * 1000.0) < 1e-6);
+    QCOMPARE(slice.value("DecayFactor").toDouble(), decay[n]);
+    QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[n]);
+  }
+  QJsonObject attributes;
+  QVERIFY(file->readAttributes(attributes));
+  QCOMPARE(attributes.value("SeriesType").toArray(), QJsonArray() << "WHOLE BODY" << "IMAGE");
+  QCOMPARE(attributes.value("Frames").toArray().at(0).toObject().value("Slices").toArray(), slices);
+
+  // a DICOM series of the image: every image with the values of its slice and the start
+  // of its acquisition, 17:13:23 UTC and the start of the slice
+  const QString seriesName = m_tmp.filePath("bed-motion-" + tag + "-dicom");
+  QVERIFY(convertFile(source, seriesName, CMedIOData::DICOM));
+  QScopedPointer<CMedIOData> series(openFile(seriesName));
+  QVERIFY(series.isNull() == false);
+  CMedIOVolume w;
+  QVERIFY(series->readVolume(w, 1));
+  // (from the first start to the last end of the slices)
+  QCOMPARE(w.frameStart(), 0.0);
+  QCOMPARE(w.frameDuration(), 435.0);
+  QVERIFY(w.attributes().contains("DecayFactor") == false);
+  const QJsonArray written = w.attributes().value("Slices").toArray();
+  QCOMPARE(written.size(), 4);
+  // (the slices of a series are in the order of their positions along the normal of the
+  // images: from the lowest z)
+  const QStringList times = QStringList() << "171323" << "171323" << "171523.5" << "171938.915";
+  for(int k = 0; k < 4; k++)
+  {
+    const int n = entryOf[k];
+    const QJsonObject slice = written.at(3 - k).toObject();
+    QVERIFY(std::fabs(slice.value("ImagePositionPatient").toArray().at(2).toDouble() - (highest - k * 2.027)) < 1e-6);
+    QCOMPARE(slice.value("ActualFrameDuration").toDouble(), std::floor(duration[n] * 1000.0 + 0.5));
+    QVERIFY(std::fabs(slice.value("FrameReferenceTime").toDouble() - (start[n] + duration[n] / 2.0) * 1000.0) < 1e-6);
+    QCOMPARE(slice.value("DecayFactor").toDouble(), decay[n]);
+    QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[n]);
+    QCOMPARE(slice.value("DICOM").toObject().value("AcquisitionTime").toString(), times.at(n));
+  }
+  // scan direction "out": the plane with the highest z was acquired last
+  if(zStep > 0.0)
+  {
+    QCOMPARE(written.at(3).toObject().value("DecayFactor").toDouble(), 1.04359);
+    QCOMPARE(written.at(3).toObject().value("DICOM").toObject().value("AcquisitionTime").toString(), QString("171938.915"));
+    QCOMPARE(written.at(0).toObject().value("DecayFactor").toDouble(), 1.00311);
+    QCOMPARE(written.at(0).toObject().value("DICOM").toObject().value("AcquisitionTime").toString(), QString("171323"));
+  }
+  QVERIFY(series->readAttributes(attributes));
+  QCOMPARE(attributes.value("AcquisitionDateTime").toString(), QString("2026-03-10T17:13:23Z"));
+  QCOMPARE(attributes.value("DecayCorrection").toString(), QString("START"));
+}
+
+//-----------------------------------------------------------------------------------------
+// Siemens (e7_tools), a frame of an acquisition with continuous bed motion during which
+// only a part of the planes was in the field of view: the entries of the other planes
+// have the duration 0, and values that are not those of a plane (decay correction factor
+// 1, start at the end of the frame, a scatter fraction of 0 or another value). Found with
+// a frame of 30 s of a scan of 583 planes, 121 of which were acquired in it.
+// The planes that were acquired have their values as in siemensBedMotion(); the other
+// ones have the position only in their slice object, and the values of the frame in a
+// DICOM series written of the image (docs/interfile.md). The frame has a DecayFactor and
+// a ScatterFractionFactor if all planes that were acquired have the same.
+// A slice that starts with the frame has the Acquisition Time of the series, also if its
+// duration has more digits than milliseconds (59.0858 s).
+
+void TestInterfileFile::siemensBedMotionFrame_data()
+{
+  QTest::addColumn<double>("zStep");         // of the z of the image info from entry to entry
+  QTest::addColumn<bool>("sameFactors");     // the planes that were acquired have the same factors
+  QTest::newRow("scan direction in") << -2.027 << false;
+  QTest::newRow("scan direction out") << 2.027 << false;
+  QTest::newRow("same factors") << 2.027 << true;
+}
+
+void TestInterfileFile::siemensBedMotionFrame()
+{
+  QFETCH(double, zStep);
+  QFETCH(bool, sameFactors);
+
+  // decay correction factor, scatter fraction, start (s) and duration (s) of the entries
+  // 1 to 4: the planes of the last two entries were not acquired
+  const double decay[4] = { 1.00311, sameFactors ? 1.00311 : 1.00523, 1.0, 1.0 };
+  const double scatter[4] = { 25.6481, sameFactors ? 25.6481 : 27.1054, 41.581, 0.0 };
+  const double start[4] = { 0.0, 12.25, 29.998, 29.998 };
+  const double duration[4] = { 59.0858, 17.75, 0.0, 0.0 };
+  const double milliseconds[2] = { 59086.0, 17750.0 };
+  const QStringList times = QStringList() << "171323" << "171335.25";
+  QStringList info;
+  for(int n = 0; n < 4; n++)
+    info << QString("%1,%2,%3,%4").arg(decay[n], 0, 'g', 10).arg(scatter[n], 0, 'g', 10).arg(start[n], 0, 'g', 10)
+                                  .arg(duration[n], 0, 'g', 10);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_');
+  const QString source = writeSiemensImage(m_tmp.path(), "bed-motion-frame-" + tag, QByteArray(LanthanumKeys),
+                                           QByteArray(ReferenceTimeKeys) + "horizontal bed translation:=continuous\r\n",
+                                           info, "Bq/ml", zStep);
+  QVERIFY(source.isEmpty() == false);
+
+  QScopedPointer<CMedIOData> file(openFile(source));
+  QVERIFY(file.isNull() == false);
+  CMedIOVolume v;
+  QVERIFY(file->readVolume(v, 1));
+  QCOMPARE(v.dimension(2), 4);
+
+  // the entry of every plane: the one with its minimum (6 p + 1 for the entry of plane p,
+  // see writeSiemensImage(); the planes are from the highest to the lowest z)
+  int entryOf[4];
+  for(int k = 0; k < 4; k++)
+  {
+    double minimum = v.value(k * 6);
+    for(int i = 0; i < 6; i++)
+      minimum = qMin(minimum, v.value(k * 6 + i));
+    QCOMPARE(minimum, 6.0 * k + 1.0);
+    entryOf[k] = (zStep < 0.0) ? k : 3 - k;
+  }
+
+  // the frame: its own duration, and the factors all planes have that were acquired
+  QCOMPARE(v.frameDuration(), 900.0);
+  QCOMPARE(v.attributes().value("ActualFrameDuration").toDouble(), 900000.0);
+  QCOMPARE(v.attributes().contains("DecayFactor"), sameFactors);
+  QCOMPARE(v.attributes().contains("ScatterFractionFactor"), sameFactors);
+  if(sameFactors)
+  {
+    QCOMPARE(v.attributes().value("DecayFactor").toDouble(), 1.00311);
+    QCOMPARE(v.attributes().value("ScatterFractionFactor").toDouble(), 25.6481);
+  }
+
+  const QJsonArray slices = v.attributes().value("Slices").toArray();
+  QCOMPARE(slices.size(), 4);
+  const double highest = (zStep < 0.0) ? -844.986 : -844.986 + 3 * 2.027;
+  for(int k = 0; k < 4; k++)
+  {
+    const int n = entryOf[k];
+    const QJsonObject slice = slices.at(k).toObject();
+    QVERIFY(std::fabs(slice.value("ImagePositionPatient").toArray().at(2).toDouble() - (highest - k * 2.027)) < 1e-6);
+    if(n >= 2)
+    {
+      // not acquired: the position only (not the factor 1 or the scatter fraction of its entry)
+      QCOMPARE(slice.keys(), QStringList() << "ImagePositionPatient");
+      continue;
+    }
+    QCOMPARE(slice.value("ActualFrameDuration").toDouble(), milliseconds[n]);
+    QCOMPARE(slice.value("FrameReferenceTime").toDouble(), start[n] * 1000.0 + milliseconds[n] / 2.0);
+    QCOMPARE(slice.contains("DecayFactor"), sameFactors == false);
+    QCOMPARE(slice.contains("ScatterFractionFactor"), sameFactors == false);
+    if(sameFactors == false)
+    {
+      QCOMPARE(slice.value("DecayFactor").toDouble(), decay[n]);
+      QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[n]);
+    }
+  }
+
+  // A DICOM series of the image, also from the series and from a NIfTI file of it: the
+  // slices that were acquired with their values, the other ones with those of the frame
+  // (its duration, the start of the series, and the Decay Factor of the frame: the one
+  // of the planes, or the one of a decay correction to the start of the series)
+  const double x = std::log(2.0) / 14083.2 * 900.0;
+  const double frameDecay = sameFactors ? 1.00311 : x / (1.0 - std::exp(-x));
+  const QString seriesName = m_tmp.filePath("bed-motion-frame-" + tag + "-dicom");
+  const QString againName = m_tmp.filePath("bed-motion-frame-" + tag + "-dicom-again");
+  const QString niftiName = m_tmp.filePath("bed-motion-frame-" + tag + ".nii");
+  const QString throughName = m_tmp.filePath("bed-motion-frame-" + tag + "-dicom-nifti");
+  QVERIFY(convertFile(source, seriesName, CMedIOData::DICOM));
+  QVERIFY(convertFile(seriesName, againName, CMedIOData::DICOM));
+  QVERIFY(convertFile(seriesName, niftiName, CMedIOData::NIFTI));
+  QVERIFY(convertFile(niftiName, throughName, CMedIOData::DICOM));
+  foreach(const QString& name, QStringList() << seriesName << againName << throughName)
+  {
+    QScopedPointer<CMedIOData> series(openFile(name));
+    QVERIFY2(series.isNull() == false, qPrintable(name));
+    CMedIOVolume w;
+    QVERIFY(series->readVolume(w, 1));
+    QCOMPARE(w.frameStart(), 0.0);
+    QCOMPARE(w.frameDuration(), 900.0);
+    const QJsonArray written = w.attributes().value("Slices").toArray();
+    QCOMPARE(written.size(), 4);
+    for(int k = 0; k < 4; k++)
+    {
+      // (the slices of a series are from the lowest z)
+      const int n = entryOf[k];
+      const QJsonObject slice = written.at(3 - k).toObject();
+      const bool acquired = (n < 2);
+      QVERIFY2(std::fabs(slice.value("ImagePositionPatient").toArray().at(2).toDouble() - (highest - k * 2.027)) < 1e-4,
+               qPrintable(name));
+      QCOMPARE(slice.value("ActualFrameDuration").toDouble(), acquired ? milliseconds[n] : 900000.0);
+      QCOMPARE(slice.value("DICOM").toObject().value("AcquisitionTime").toString(), acquired ? times.at(n) : QString("171323"));
+      if(acquired)
+        QCOMPARE(slice.value("FrameReferenceTime").toDouble(), start[n] * 1000.0 + milliseconds[n] / 2.0);
+      // the factors: of the slice, or of all slices (then they are those of the frame)
+      const QJsonValue decayFactor = sameFactors ? w.attributes().value("DecayFactor") : slice.value("DecayFactor");
+      QVERIFY2(std::fabs(decayFactor.toDouble() - (acquired ? decay[n] : frameDecay)) < 1e-9, qPrintable(name));
+      if(sameFactors)
+        QCOMPARE(w.attributes().value("ScatterFractionFactor").toDouble(), 25.6481);
+      else
+      {
+        QCOMPARE(slice.contains("ScatterFractionFactor"), acquired);
+        if(acquired)
+          QCOMPARE(slice.value("ScatterFractionFactor").toDouble(), scatter[n]);
+      }
+    }
+  }
+}
+
+//-----------------------------------------------------------------------------------------
+// Siemens (e7_tools): image info the slices cannot be made of. The slices are not given
+// then, and InterfileMapping::sliceAttributes() says so (CInterfileFile logs a warning)
+// if the header has image info: an entry that is missing or cannot be read. Planes that
+// do not differ are no such case.
+
+void TestInterfileFile::siemensImageInfoNotUsable_data()
+{
+  QTest::addColumn<QStringList>("info");
+  QTest::addColumn<bool>("remove");       // the last entry is removed from the header
+  QTest::addColumn<bool>("unusable");
+
+  const QStringList differing = QStringList() << "1.00311,25.6481,0.0,59.085" << "1.00523,25.6481,0.0,99.145"
+                                              << "1.01911,27.1054,120.5,118.935" << "1.04359,24.9,375.915,59.085";
+  QStringList broken = differing;
+  QTest::newRow("planes with values of their own") << differing << false << false;
+  broken[2] = "-";                                         // (an entry that ends before these values)
+  QTest::newRow("short entry") << broken << false << true;
+  broken[2] = "1.01911,27.1054,start,118.935";
+  QTest::newRow("start is no number") << broken << false << true;
+  broken[2] = "1.01911,27.1054,120.5,-1";
+  QTest::newRow("negative duration") << broken << false << true;
+  QTest::newRow("entry missing") << differing << true << true;
+  const QStringList same = QStringList() << "1.02231" << "1.02231" << "1.02231" << "1.02231";
+  QTest::newRow("planes that do not differ") << same << false << false;
+  QTest::newRow("no image info") << QStringList() << false << false;
+}
+
+void TestInterfileFile::siemensImageInfoNotUsable()
+{
+  QFETCH(QStringList, info);
+  QFETCH(bool, remove);
+  QFETCH(bool, unusable);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(' ', '_');
+  const QString source = writeSiemensImage(m_tmp.path(), "info-" + tag, QByteArray(LanthanumKeys), QByteArray(ReferenceTimeKeys),
+                                           info, "Bq/ml", 2.027);
+  QVERIFY(source.isEmpty() == false);
+  const QString headerName = QString(source).replace(".mhdr", "_000_000.v.hdr");
+  if(remove)
+  {
+    QFile header(headerName);
+    QVERIFY(header.open(QIODevice::ReadOnly));
+    QByteArray text = header.readAll();
+    header.close();
+    const int entry = text.indexOf("%image info[4]");
+    QVERIFY(entry > 0);
+    text.truncate(entry);
+    QVERIFY(header.open(QIODevice::WriteOnly) && header.write(text) == text.size());
+  }
+
+  // what the mapping says about the header, for planes of 2.027 mm from the highest z
+  CInterfileKeys keys;
+  QVERIFY(keys.read(headerName));
+  const double affine[3][4] = { { 4.07283, 0.0, 0.0, -362.166 }, { 0.0, 4.07283, 0.0, -546.248 },
+                                { 0.0, 0.0, -2.027, -844.986 + 3 * 2.027 } };
+  bool unassigned = false;
+  const QJsonArray slices = InterfileMapping::sliceAttributes(keys, 0, keys.count(), 0.0, affine, 4, &unassigned);
+  QCOMPARE(unassigned, unusable);
+  const bool given = (QByteArray(QTest::currentDataTag()) == "planes with values of their own");
+  QCOMPARE(slices.size(), given ? 4 : 0);
+
+  // the image is read without them
+  QScopedPointer<CMedIOData> file(openFile(source));
+  if(file.isNull())
+  {
+    // (the geometry of the planes needs the entries as well)
+    QVERIFY(unusable);
+    return;
+  }
+  CMedIOVolume v;
+  QVERIFY(file->readVolume(v, 1));
+  QCOMPARE(v.attributes().contains("Slices"), given);
+}
+
+//-----------------------------------------------------------------------------------------
 // the radionuclide and the decay correction factor of a Siemens image in the other
 // formats: ECAT7 (isotope name of the main header, decay correction factor of the sub
 // headers), NIfTI (JSON header extension: TracerRadionuclide of BIDS, DecayFactor of the
@@ -1036,6 +1820,9 @@ void TestInterfileFile::ecatFields_data()
   // (one frame: a static emission image, the attenuation map a transmission image)
   QTest::newRow("OSEM image") << QString() << QByteArray("Bq/ml") << QByteArray("TOF-PSF-OP-OSEM") << 0.8108 << 1 << 7 << 3;
   QTest::newRow("attenuation map") << QString() << QByteArray("1/cm") << QByteArray("UW-OSEM") << 0.8108 << 0 << 7 << 2;
+  // (an image without attenuation correction, in values proportional to counts per second, and counts)
+  QTest::newRow("PROPCPS") << QString() << QByteArray("PROPCPS") << QByteArray("TOF-PSF-OP-OSEM") << 0.8108 << 0 << 7 << 3;
+  QTest::newRow("CNTS") << QString() << QByteArray("CNTS") << QByteArray("TOF-PSF-OP-OSEM") << 0.8108 << 0 << 7 << 3;
   QTest::newRow("FORE+FBP") << QString() << QByteArray("Bq/ml") << QByteArray("FORE+FBP") << 0.8108 << 1 << 6 << 3;
   QTest::newRow("no method, no units") << QString() << QByteArray() << QByteArray() << 0.8108 << 0 << 0 << 3;
   QTest::newRow("unknown method") << QString() << QByteArray("Bq/ml") << QByteArray("SYSTEM-DEMO") << 0.8108 << 1 << 0 << 3;
@@ -1088,6 +1875,8 @@ void TestInterfileFile::ecatFields()
   QCOMPARE(attributes.value("Units"), sourceAttributes.value("Units"));
   if(units == "1/cm" || units == "Bq/ml")
     QCOMPARE(sourceAttributes.value("Units").toString(), QString(units == "1/cm" ? "1CM" : "BQML"));
+  if(units == "PROPCPS" || units == "CNTS")
+    QCOMPARE(sourceAttributes.value("Units").toString(), QString::fromLatin1(units));
 
   // ... and those of an Interfile image written from the file
   const QString interfileName = m_tmp.filePath("ecat-" + tag + "-interfile.hv");

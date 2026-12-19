@@ -222,9 +222,23 @@ void radionuclideNames(const QString& nuclide, QString& isotope, QString& meanin
 //! meaning "^133^Lanthanum"), undefined if the name is not recognized
 QJsonValue radionuclideCode(const QString& name);
 
+//! Code of a PET radionuclide given by a name as for bidsRadionuclide() ("F-18",
+//! "^18^Fluorine"): the code value, coding scheme designator and code meaning of
+//! DICOM PS3.16 CID 4020 "PET Radionuclide" (F-18: "77004003", "SCT",
+//! "^18^Fluorine"); undefined for a radionuclide the context group does not have
+//! ("La-133") and for names that are not recognized
+QJsonValue petRadionuclideCode(const QString& name);
+
 //! isotope name ("La-133") of a RadionuclideCodeSequence (of its code
 //! meaning), empty if it is not recognized
 QString isotopeOfRadionuclideCode(const QJsonValue& code);
+
+//! The term of DICOM for the units of the values of a PET image (Units (0054,1001),
+//! PS3.3 C.8.9.1.1.3) that a text is, whatever its case and the white space around it:
+//! CNTS, NONE, CM2, CM2ML, PCNT, CPS, BQML, MGMINML, UMOLMINML, MLMING, MLG, 1CM, UMOLML,
+//! PROPCNTS, PROPCPS, MLMINML, MLML, GML or STDDEV ("propcps" gives "PROPCPS"); empty for
+//! any other text, also for other ways to write a unit ("Bq/ml")
+QString petUnits(const QString& text);
 
 //! code sequence item with the given strings (empty ones are left out), Undefined if all are empty
 QJsonValue code(const QString& value, const QString& scheme, const QString& version, const QString& meaning);
