@@ -338,14 +338,17 @@ bool CDicomFile::writeMainHeader(const CDicomMainHeader& mainHeader)
 
   if(isOpen() == false || m_pData->writing == false) {
     E("the series %s is not open for writing", qPrintable(fileName()));
-  } else if(mainHeader.modality().isEmpty() == false && mainHeader.modality() != "PT") {
-    // (images of MR and CT are to follow)
-    m_pData->error = QString("images of the modality %1 cannot be written yet: only PET images (modality PT)")
-                     .arg(mainHeader.modality());
-    E("%s: %s", qPrintable(fileName()), qPrintable(m_pData->error));
   } else {
+    // the modality of the header is the one of the series (the writer takes it from the
+    // elements of the source, where a header that was read has it as well)
+    QJsonObject attributes = mainHeader.attributes();
+    if(mainHeader.modality().isEmpty() == false) {
+      QJsonObject section = attributes.value(QLatin1String(DicomSection)).toObject();
+      section["Modality"] = mainHeader.modality();
+      attributes[QLatin1String(DicomSection)] = section;
+    }
     QString error;
-    result = m_pData->writer.setSeries(qMax(mainHeader.numFrames(), 1), mainHeader.attributes(), error);
+    result = m_pData->writer.setSeries(qMax(mainHeader.numFrames(), 1), attributes, error);
     if(result == false) {
       m_pData->error = error;
       E("%s: %s", qPrintable(fileName()), qPrintable(error));

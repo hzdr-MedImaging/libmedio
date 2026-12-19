@@ -48,6 +48,7 @@
 #include "CMedIOData.h"
 #include "CMedIODataFactory.h"
 #include "CMedIOHeader.h"
+#include "CMedIOMatrix.h"
 #include "CMedIOVolume.h"
 
 Q_DECLARE_METATYPE(CMedIOVolume)
@@ -276,6 +277,11 @@ class TestDicomWriter : public QObject
     void slicesOfSource();
     void nativeInterface();
     void modalities();
+    void ctAndMrSeries_data();
+    void ctAndMrSeries();
+    void ctAndMrImages();
+    void slices_data();
+    void slices();
     void directory();
     void incompleteSeries();
     void replacedDirectory();
@@ -2392,12 +2398,12 @@ void TestDicomWriter::nativeInterface()
   }
 }
 
-// Only PET images are written so far: a main header of another modality is refused, by
+// PET, CT and MR images are written: a main header of another modality is refused, by
 // the modality of the header and by the one of the elements of the source, and nothing is
-// written. (Images of MR and CT are to follow.)
+// written. So is a multi-frame image of a CT or MR series, which is to follow.
 void TestDicomWriter::modalities()
 {
-  const char* const refused[] = { "CT", "MR", "NM", "OT" };
+  const char* const refused[] = { "NM", "OT", "RTDOSE", "US" };
   for(unsigned m = 0; m < sizeof(refused) / sizeof(refused[0]); m++)
   {
     for(int how = 0; how < 2; how++)
@@ -2412,17 +2418,30 @@ void TestDicomWriter::modalities()
       QVERIFY(file.open(QIODevice::WriteOnly));
       QVERIFY(file.writeMainHeader(mainHeader) == false);
       QVERIFY(file.errorStatus() != CMedIOData::MERR_Ok);
-      QVERIFY2(file.openError().contains(QString("images of the modality %1 cannot be written yet").arg(refused[m])),
-               qPrintable(file.openError()));
+      QVERIFY2(file.openError().contains(QString("images of the modality %1 cannot be written yet: only PET, CT and MR images")
+                                         .arg(refused[m])), qPrintable(file.openError()));
       QVERIFY(file.writeVolume(testVolume(0, 0.0, 1.0), 1) == false);
       QVERIFY(file.finish() == false);
       QVERIFY(QFileInfo::exists(name) == false);
     }
   }
+  foreach(const QString& modality, QStringList() << "CT" << "MR")
+  {
+    const QString name = m_tmp.filePath(QString("modality-%1.dcm").arg(modality));
+    CDicomMainHeader mainHeader;
+    mainHeader.setModality(modality);
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.writeMainHeader(mainHeader) == false);
+    QVERIFY2(file.openError().contains(QString("a multi-frame image of the modality %1 cannot be written yet").arg(modality)),
+             qPrintable(file.openError()));
+    QVERIFY(file.finish() == false);
+    QVERIFY(QFileInfo::exists(name) == false);
+  }
   QVERIFY(entries(m_tmp.path()).filter("modality-").isEmpty());
 
   // the series of the fixtures of other modalities, with the format independent interface
-  foreach(const QString& series, QStringList() << "ct-tilted" << "mr-temporal" << "float-timed")
+  foreach(const QString& series, QStringList() << "single-slice" << "float-timed" << "nm-tomo" << "rt-dose")
   {
     const QString name = m_tmp.filePath("modality-" + series);
     QScopedPointer<CMedIOData> in(CMedIODataFactory::create(fixture("series/" + series)));
@@ -2790,6 +2809,288 @@ void TestDicomWriter::shearedVolume()
     largest = qMax(largest, std::fabs(expected.value(i)));
   for(qint64 i = 0; i < expected.voxelCount(); i++)
     QVERIFY(std::fabs(v.value(i) - expected.value(i)) <= 0.5 / 32767.0 * largest * (1.0 + 1e-6));
+}
+
+//-----------------------------------------------------------------------------------------
+// CT and MR series: a series that is read is written as a series of CT or MR images (CT
+// Image Storage, MR Image Storage) with the volumes of the source. The images have the
+// stored values of the volumes with their sign and their scaling (an MR image the
+// elements of a scaling only if its values have one), the elements a CT or MR image has
+// and none of those of PET images. The series of the fixtures (generate_fixtures.py); the
+// images are compared with what pydicom and numpy give of the sources in
+// python/tests/test_dicom_write.py.
+
+void TestDicomWriter::ctAndMrSeries_data()
+{
+  QTest::addColumn<QString>("name");
+  QTest::addColumn<QString>("modality");
+  QTest::addColumn<bool>("stored");   // the stored values of the source are those of the images
+
+  QTest::newRow("CT, tilted gantry, unsigned values with an intercept") << "ct-tilted" << "CT" << true;
+  QTest::newRow("CT, values of different intercepts") << "intercepts" << "CT" << false;
+  QTest::newRow("MR, sagittal slices, three volumes") << "mr-temporal" << "MR" << true;
+  QTest::newRow("MR, phases of a cine series") << "mr-cine" << "MR" << true;
+  QTest::newRow("Enhanced MR, coronal slices, scaled values") << "enhanced-mr" << "MR" << true;
+  QTest::newRow("Enhanced MR, two echoes") << "enhanced-mr-echoes" << "MR" << true;
+  QTest::newRow("MR, compressed") << "jpeg-lossless" << "MR" << true;
+  QTest::newRow("Enhanced MR, compressed frames") << "jpeg-lossless-frames" << "MR" << true;
+}
+
+void TestDicomWriter::ctAndMrSeries()
+{
+  QFETCH(QString, name);
+  QFETCH(QString, modality);
+  QFETCH(bool, stored);
+
+  const QString source = fixture("series/" + name);
+  const QString target = m_tmp.filePath("ct-mr-" + name);
+
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(source));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  int slices = 0;
+  {
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(target, CMedIOData::DICOM));
+    QVERIFY(out.isNull() == false);
+    CMedIOHeader* header = NULL;
+    QVERIFY(in->readMainHeader(header, CMedIOData::DICOM) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
+    foreach(short frame, in->frameNumbers())
+    {
+      CMedIOVolume v;
+      QVERIFY(in->readVolume(v, frame) && out->writeVolume(v, frame));
+      slices = v.dimension(2);
+    }
+    out->close();
+    QCOMPARE(out->errorStatus(), CMedIOData::MERR_Ok);
+  }
+
+  // read again: the volumes of the source, with their slices and their stored values
+  QScopedPointer<CMedIOData> written(CMedIODataFactory::create(target));
+  QVERIFY(written.isNull() == false && written->open(QIODevice::ReadOnly));
+  QCOMPARE(written->frameNumbers(), in->frameNumbers());
+  const int frames = in->frameNumbers().size();
+  bool scaled = (modality == "CT") || stored == false, unsignedValues = false;
+  foreach(short frame, in->frameNumbers())
+  {
+    CMedIOVolume v, w;
+    QVERIFY(in->readVolume(v, frame) && written->readVolume(w, frame));
+    QVERIFY(w.hasSameGeometry(v));
+    QCOMPARE(w.orientation(), v.orientation());
+    QCOMPARE(w.voxelCount(), v.voxelCount());
+    QCOMPARE(w.frameStart(), v.frameStart());
+    QCOMPARE(w.frameDuration(), v.frameDuration());
+    unsignedValues = (v.dataType() == CMedIOVolume::UInt16);
+    scaled = scaled || v.intercept() != 0.0;
+    if(stored)
+    {
+      QCOMPARE(w.dataType(), v.dataType());
+      QCOMPARE(w.intercept(), v.intercept());
+      for(int k = 0; k < slices; k++)
+      {
+        QCOMPARE(w.scaleFactor(k), v.scaleFactor(k));
+        scaled = scaled || v.scaleFactor(k) != 1.0;
+      }
+      for(qint64 i = 0; i < v.voxelCount(); i++)
+        QCOMPARE(w.storedValue(i), v.storedValue(i));
+    }
+    else
+    {
+      // values that are no 16 bit integers with one intercept: rounded like those of PET images
+      double largest = 0.0;
+      for(qint64 i = 0; i < v.voxelCount(); i++)
+        largest = qMax(largest, std::fabs(v.value(i)));
+      for(qint64 i = 0; i < v.voxelCount(); i++)
+        QVERIFY(std::fabs(w.value(i) - v.value(i)) <= 1.6e-5 * largest);
+    }
+  }
+
+  // the attributes of the source
+  QJsonObject a, b;
+  QVERIFY(in->readAttributes(a) && written->readAttributes(b));
+  QVERIFY(isNewUID(b.value("SeriesInstanceUID").toString()));
+  foreach(const QString& key, a.keys())
+  {
+    if(key != "SeriesInstanceUID" && key != "Frames" && key != "DICOM")
+      QVERIFY2(b.value(key) == a.value(key), qPrintable(key));
+  }
+  const QJsonObject sectionA = a.value("DICOM").toObject(), sectionB = b.value("DICOM").toObject();
+  QCOMPARE(sectionB.value("Modality").toString(), modality);
+  QCOMPARE(sectionB.value("SOPClassUID").toString(),
+           QString(modality == "CT" ? "1.2.840.10008.5.1.4.1.1.2" : "1.2.840.10008.5.1.4.1.1.4"));
+  QCOMPARE(sectionB.value("StudyInstanceUID"), sectionA.value("StudyInstanceUID"));
+
+  // the images: one per slice
+  QList<Image> images;
+  QString error;
+  QVERIFY2(readImages(target, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), frames * slices);
+  const quint32 ImageIndex = 0x00541330, NumberOfSlices = 0x00540081, FrameReferenceTime = 0x00541300;
+  const quint32 ActualFrameDuration = 0x00181242, Radiopharmaceutical = 0x00540016, NumberOfFrames = 0x00280008;
+  const quint32 RescaleIntercept = 0x00281052, RescaleSlope = 0x00281053, Modality = 0x00080060, SOPClassUID = 0x00080016;
+  const quint32 KVP = 0x00180060, AcquisitionNumber = 0x00200012, PatientPosition = 0x00185100;
+  const quint32 ScanningSequence = 0x00180020, SequenceVariant = 0x00180021, ScanOptions = 0x00180022;
+  const quint32 MRAcquisitionType = 0x00180023, RepetitionTime = 0x00180080, EchoTime = 0x00180081, EchoTrainLength = 0x00180091;
+  const quint32 notWritten[] = { ImageIndex, NumberOfSlices, FrameReferenceTime, ActualFrameDuration, Radiopharmaceutical,
+                                 NumberOfFrames, Tag::SeriesType, Tag::Units, Tag::CountsSource, Tag::DecayCorrection,
+                                 Tag::DecayFactor, Tag::CorrectedImage, Tag::CollimatorType, Tag::NumberOfTimeSlices,
+                                 0x52009229, 0x52009230 };
+  foreach(const Image& image, images)
+  {
+    QCOMPARE(image.d.text(Modality), modality);
+    QCOMPARE(image.d.text(SOPClassUID), sectionB.value("SOPClassUID").toString());
+    QCOMPARE(image.meta.text(Tag::MediaStorageSOPClassUID), image.d.text(SOPClassUID));
+    for(unsigned i = 0; i < sizeof(notWritten) / sizeof(notWritten[0]); i++)
+      QVERIFY2(image.d.contains(notWritten[i]) == false, qPrintable(QString::number(notWritten[i], 16)));
+    QCOMPARE(image.d.number(Tag::PixelRepresentation), stored && unsignedValues ? 0.0 : 1.0);
+    QCOMPARE(image.d.contains(RescaleSlope), scaled);
+    QCOMPARE(image.d.contains(RescaleIntercept), scaled);
+    QVERIFY(image.d.texts(Tag::ImageType).size() >= 3);
+    QVERIFY(image.d.contains(PatientPosition));
+    if(modality == "CT")
+      QVERIFY(image.d.contains(KVP) && image.d.contains(AcquisitionNumber));
+    else
+    {
+      QVERIFY(image.d.text(ScanningSequence).isEmpty() == false && image.d.text(SequenceVariant).isEmpty() == false);
+      QVERIFY(image.d.contains(ScanOptions) && image.d.contains(MRAcquisitionType) && image.d.contains(RepetitionTime) &&
+              image.d.contains(EchoTime) && image.d.contains(EchoTrainLength));
+    }
+  }
+}
+
+// Volumes that say to be CT or MR images, by the modality of their main header, and have
+// nothing else of one: the images get the values of the elements they need that say the
+// least (Image Type DERIVED\SECONDARY and AXIAL for CT, OTHER for MR; Scanning Sequence
+// RM and Sequence Variant NONE for MR), and no date and time of a series is made up as
+// for PET images, which need one.
+void TestDicomWriter::ctAndMrImages()
+{
+  const quint32 ScanningSequence = 0x00180020, SequenceVariant = 0x00180021, SeriesDate = 0x00080021;
+  const quint32 SeriesTime = 0x00080031, AcquisitionDate = 0x00080022, RescaleSlope = 0x00281053;
+  foreach(const QString& modality, QStringList() << "CT" << "MR")
+  {
+    const QString name = m_tmp.filePath("images-" + modality);
+    CDicomMainHeader mainHeader;
+    mainHeader.setModality(modality);
+    mainHeader.setNumFrames(2);
+    {
+      CDicomFile file(name);
+      QVERIFY(file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader));
+      QVERIFY(file.writeVolume(testVolume(0, 0.0, 10.0), 1) && file.writeVolume(testVolume(1, 10.0, 10.0), 2));
+      QVERIFY2(file.finish(), qPrintable(file.openError()));
+    }
+    QList<Image> images;
+    QString error;
+    QVERIFY2(readImages(name, images, &error), qPrintable(error));
+    QCOMPARE(images.size(), 2 * Nz);
+    foreach(const Image& image, images)
+    {
+      QCOMPARE(image.d.texts(Tag::ImageType),
+               QStringList() << "DERIVED" << "SECONDARY" << (modality == "CT" ? "AXIAL" : "OTHER"));
+      QCOMPARE(image.d.text(ScanningSequence), QString(modality == "MR" ? "RM" : ""));
+      QCOMPARE(image.d.text(SequenceVariant), QString(modality == "MR" ? "NONE" : ""));
+      QVERIFY(image.d.contains(SeriesDate) == false && image.d.contains(SeriesTime) == false &&
+              image.d.contains(AcquisitionDate) == false && image.d.contains(Tag::ContentDate) == false);
+      // (the values are no integers: signed values with a scale factor)
+      QCOMPARE(image.d.number(Tag::PixelRepresentation), 1.0);
+      QVERIFY(image.d.number(RescaleSlope) > 0.0);
+    }
+
+    // read again: two volumes with their values, in the order they were written in
+    CDicomFile file(name);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.numFrames(), 2);
+    for(int f = 0; f < 2; f++)
+    {
+      CMedIOVolume v;
+      QVERIFY(file.readVolume(v, short(f + 1)));
+      QVERIFY(v.reorient("LPI"));
+      const CMedIOVolume expected = testVolume(f, 0.0, 0.0);
+      for(qint64 i = 0; i < v.voxelCount(); i++)
+        QVERIFY(std::fabs(v.value(i) - expected.value(i)) <= 1.6e-5 * testValue(Nx - 1, Ny - 1, Nz - 1, f));
+    }
+  }
+}
+
+//-----------------------------------------------------------------------------------------
+// The images of a series are the slices of the volume: a volume of coronal or sagittal
+// slices is written with them, with the rows and columns images of that plane usually
+// have (coronal: rows to the left, columns to the feet; sagittal: rows to the back,
+// columns to the feet), not as transversal images cut through its slices. Transversal
+// slices are written as before, from head to feet.
+
+void TestDicomWriter::slices_data()
+{
+  QTest::addColumn<QString>("orientation");   // of the volume written
+  QTest::addColumn<QString>("order");         // of the voxels of the images
+  QTest::addColumn<QList<double> >("rows");   // direction of the rows of the images (LPS)
+  QTest::addColumn<QList<double> >("columns");
+
+  const QList<double> left = QList<double>() << 1.0 << 0.0 << 0.0, back = QList<double>() << 0.0 << 1.0 << 0.0;
+  const QList<double> feet = QList<double>() << 0.0 << 0.0 << -1.0;
+  QTest::newRow("transversal, LPI") << "LPI" << "LPI" << left << back;
+  QTest::newRow("transversal, RAS") << "RAS" << "LPI" << left << back;
+  QTest::newRow("transversal, PLS") << "PLS" << "LPI" << left << back;
+  QTest::newRow("coronal, LIP") << "LIP" << "LIP" << left << feet;
+  QTest::newRow("coronal, RSA") << "RSA" << "LIA" << left << feet;
+  QTest::newRow("coronal, SLP") << "SLP" << "LIP" << left << feet;
+  QTest::newRow("sagittal, PIL") << "PIL" << "PIL" << back << feet;
+  QTest::newRow("sagittal, ASR") << "ASR" << "PIR" << back << feet;
+  QTest::newRow("sagittal, IAL") << "IAL" << "PIL" << back << feet;
+}
+
+void TestDicomWriter::slices()
+{
+  QFETCH(QString, orientation);
+  QFETCH(QString, order);
+  QFETCH(QList<double>, rows);
+  QFETCH(QList<double>, columns);
+
+  CMedIOVolume volume = testVolume(0, 0.0, 60.0);
+  QVERIFY(volume.reorient(orientation));
+  QCOMPARE(volume.orientation(), orientation);
+  QCOMPARE(MedIOMatrix::dicomVoxelOrder(volume), order);
+
+  const QString name = m_tmp.filePath("slices-" + orientation);
+  {
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, CMedIOData::DICOM));
+    QVERIFY(out.isNull() == false);
+    CMedIOHeader* header = NULL;
+    QVERIFY(CMedIOData::mainHeaderFromVolume(volume, CMedIOData::DICOM, 1, header) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader) && out->writeVolume(volume, 1));
+    out->close();
+    QCOMPARE(out->errorStatus(), CMedIOData::MERR_Ok);
+  }
+
+  // an image per slice of the volume, with the rows and columns of its plane
+  QList<Image> images;
+  QString error;
+  QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), volume.dimension(2));
+  CMedIOVolume expected = volume;
+  QVERIFY(expected.reorient(order));
+  const quint32 Rows = 0x00280010, Columns = 0x00280011, ImageOrientationPatient = 0x00200037;
+  foreach(const Image& image, images)
+  {
+    QCOMPARE(int(image.d.number(Rows)), expected.dimension(1));
+    QCOMPARE(int(image.d.number(Columns)), expected.dimension(0));
+    QList<double> directions;
+    QVERIFY(image.d.numbers(ImageOrientationPatient, directions));
+    QCOMPARE(directions, rows + columns);
+  }
+
+  // every voxel at its position
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(name));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  CMedIOVolume v;
+  QVERIFY(in->readVolume(v, 1) && v.reorient(orientation));
+  QVERIFY(v.hasSameGeometry(volume));
+  double largest = 0.0;
+  for(qint64 i = 0; i < volume.voxelCount(); i++)
+    largest = qMax(largest, std::fabs(volume.value(i)));
+  for(qint64 i = 0; i < volume.voxelCount(); i++)
+    QVERIFY(std::fabs(v.value(i) - volume.value(i)) <= 1.6e-5 * largest);
 }
 
 QTEST_GUILESS_MAIN(TestDicomWriter)

@@ -36,11 +36,13 @@
 
 //! @class CDicomSeriesWriter
 //! @brief writes the volumes of an image as a new DICOM series: PET images (Positron
-//!        Emission Tomography Image Storage), one file per slice
+//!        Emission Tomography Image Storage), or CT or MR images, one file per slice
 //!
-//! Only PET images (modality PT) are written so far: attributes of another modality are
-//! refused. Images of MR and CT are to follow; they need the modules of their own
-//! information objects (see docs/dicom.md).
+//! The images are PET images unless the attributes say the modality CT or MR (Modality in
+//! their section DICOM): then they are CT or MR images (CT Image Storage, MR Image
+//! Storage) with the elements of these objects and the stored values, sign and intercept
+//! of the volumes. Attributes of another modality are refused: its images need the
+//! modules of their own information objects (see docs/dicom.md).
 //!
 //! The series is written into a directory of its own: begin() creates a temporary
 //! directory next to it, the files of the frames are written there, and finish() gives
@@ -129,6 +131,9 @@ class CDicomSeriesWriter
 
     //! SOP Class UID of the images written: Positron Emission Tomography Image Storage
     static const char* const PETImageStorage;
+    //! ... CT Image Storage and MR Image Storage, for the series of these modalities
+    static const char* const CTImageStorage;
+    static const char* const MRImageStorage;
     //! SOP Class UID of the multi-frame image written: Legacy Converted Enhanced PET Image Storage
     static const char* const LegacyConvertedEnhancedPETImageStorage;
 
@@ -194,8 +199,12 @@ class CDicomSeriesWriter
     CDicomSeriesWriter(const CDicomSeriesWriter&);
     CDicomSeriesWriter& operator=(const CDicomSeriesWriter&);
 
+    //! the modalities whose images are written
+    enum Modality { PET, CT, MR };
+
     QString imageName(int index) const;
     CDicomDataSet multiFrameDataSet() const;
+    void completeImage(CDicomDataSet& image);
 
     QString m_directory;       //!< the directory of the series, or the file of the multi-frame image
     QString m_temporary;       //!< the directory the files are written into
@@ -206,6 +215,8 @@ class CDicomSeriesWriter
     QFile m_pixels;            //!< multi-frame: the pixels of the frames, until the file is written
     double m_spacing;          //!< distance of the slices of the volumes along their normal (mm), 0 if they have one slice
     bool m_bSeries;
+    Modality m_modality;       //!< of the series (Modality PT, CT or MR)
+    bool m_bDefaultsWarned;    //!< elements an image needs were given a default value, which was told once
     int m_frames;
     CDicomDataSet m_series;    //!< the elements all images have
     QByteArray m_seriesUID;

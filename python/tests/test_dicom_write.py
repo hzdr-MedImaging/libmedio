@@ -153,12 +153,14 @@ def assert_values(images, data, affine, frames, exact=False, float32=False):
         assert np.abs(index - voxel).max() < (1e-6 * (1 + max(data.shape[:3])) if float32 else 1e-6)
         expected = data[voxel[..., 0], voxel[..., 1], voxel[..., 2], frame]
         seen[voxel[..., 0], voxel[..., 1], voxel[..., 2], frame] = True
-        values = d.pixel_array.astype(np.float64) * float(d.RescaleSlope) + float(d.RescaleIntercept)
+        # (an MR image without scaling has no Rescale Slope and Intercept)
+        slope, intercept = float(getattr(d, "RescaleSlope", 1)), float(getattr(d, "RescaleIntercept", 0))
+        values = d.pixel_array.astype(np.float64) * slope + intercept
         largest = np.abs(expected).max()
         tolerance = 1e-9 * largest if exact else ROUNDING * largest
         assert np.abs(values - expected).max() <= tolerance
         if exact:
-            assert float(d.RescaleSlope) == 1.0
+            assert slope == 1.0
         # the position of the slice along the normal of the images
         orientation = np.array([float(v) for v in d.ImageOrientationPatient])
         normal = np.cross(orientation[:3], orientation[3:])
@@ -422,14 +424,186 @@ def test_directories_that_are_not_replaced(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["empty", "file", "other"]
 
 
-def test_only_pet_images_are_written(tmp_path):
-    """Images of another modality than PT are refused; MR and CT are to follow."""
+def test_only_pet_ct_and_mr_images_are_written(tmp_path):
+    """Images of another modality than PT, CT and MR are refused, and so is a multi-frame
+    image of a CT or MR series, which is to follow."""
     data = np.ones(SHAPE, dtype=np.int16)
-    for modality in ("CT", "MR", "NM"):
+    for modality in ("NM", "OT", "RTDOSE", "US"):
         image = pmedio.Image(data, affine=ALIGNED, attributes={"DICOM": {"Modality": modality}})
         with pytest.raises(ValueError, match="images of the modality %s cannot be written yet" % modality):
             pmedio.save(tmp_path / modality, image, format=pmedio.Format.DICOM)
+    for modality in ("CT", "MR"):
+        image = pmedio.Image(data, affine=ALIGNED, attributes={"DICOM": {"Modality": modality}})
+        with pytest.raises(ValueError, match="a multi-frame image of the modality %s cannot be written yet" % modality):
+            pmedio.save(tmp_path / (modality + ".dcm"), image)
     assert list(tmp_path.iterdir()) == []
+
+
+CT_IMAGE_STORAGE = "1.2.840.10008.5.1.4.1.1.2"
+MR_IMAGE_STORAGE = "1.2.840.10008.5.1.4.1.1.4"
+# elements of PET images and of multi-frame images, which CT and MR images do not have
+NOT_IN_CT_AND_MR_IMAGES = ("ImageIndex", "NumberOfSlices", "NumberOfTimeSlices", "SeriesType", "Units", "CountsSource",
+                           "DecayCorrection", "CorrectedImage", "FrameReferenceTime", "ActualFrameDuration", "DecayFactor",
+                           "RadiopharmaceuticalInformationSequence", "CollimatorType", "NumberOfFrames",
+                           "SharedFunctionalGroupsSequence", "PerFrameFunctionalGroupsSequence", "DimensionIndexSequence")
+
+
+def read_images(directory):
+    """The images of a series in the order of their names and Instance Numbers, with pydicom."""
+    files = sorted(pathlib.Path(directory).iterdir())
+    assert [f.name for f in files] == ["IM%06d.dcm" % (n + 1) for n in range(len(files))]
+    images = [pydicom.dcmread(f) for f in files]
+    assert [int(d.InstanceNumber) for d in images] == list(range(1, len(images) + 1))
+    return images
+
+
+@needs_fixtures
+@pytest.mark.parametrize("name", ["ct-tilted", "mr-temporal", "mr-cine", "enhanced-mr", "enhanced-mr-echoes",
+                                  "jpeg-lossless", "jpeg-lossless-frames"])
+def test_ct_and_mr_series_as_series(tmp_path, name):
+    """A CT or MR series is written as a series of CT or MR images: the volumes of the source
+    as pydicom and numpy give them (series.json), every slice at its position with its stored
+    values, their sign and their scaling. The slices stay the slices of the source, also
+    coronal and sagittal ones (mr-temporal, enhanced-mr); the images of a multi-frame image
+    (Enhanced MR) are single MR images."""
+    with open(FIXTURE_DIR / "series.json", encoding="utf-8") as f:
+        (series,) = json.load(f)["directories"][name]
+    source = FIXTURE_DIR / "series" / name
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        for n in f.frame_numbers():
+            out.write_volume(f.read_volume(n), n)
+
+    ct = series["modality"] == "CT"
+    volumes = series["volumes"]
+    slices, rows, columns = series["slices"], series["rows"], series["columns"]
+    images = read_images(tmp_path / "series")
+    assert len(images) == len(volumes) * slices == series["images"]
+    assert len({d.SOPInstanceUID for d in images}) == len(images)
+    (original, *_) = [pydicom.dcmread(p, stop_before_pixels=True) for p in sorted(source.iterdir())]
+
+    for k, volume in enumerate(volumes):
+        affine = np.array(volume["affine"])
+        values = np.array(volume["values"]).reshape(slices, rows, columns)
+        stored = np.array(volume["stored"]).reshape(slices, rows, columns)
+        scaled = ct or volume["intercept"] != 0.0 or any(factor != 1.0 for factor in volume["scale_factors"])
+        for z in range(slices):
+            # the image of the slice among those of the volume
+            (d,) = [image for image in images[k * slices:(k + 1) * slices]
+                    if np.abs(np.array([float(v) for v in image.ImagePositionPatient]) - affine[:, 3] - z * affine[:, 2]).max() < 1e-3]
+            assert d.file_meta.TransferSyntaxUID == EXPLICIT_VR_LITTLE_ENDIAN
+            assert d.SOPClassUID == d.file_meta.MediaStorageSOPClassUID == (CT_IMAGE_STORAGE if ct else MR_IMAGE_STORAGE)
+            assert d.Modality == series["modality"]
+            for keyword in NOT_IN_CT_AND_MR_IMAGES:
+                assert keyword not in d, keyword
+            # the pixels at the positions the affine of the reference gives: the rows and
+            # columns of the images are those of the source
+            assert (d.Rows, d.Columns) == (rows, columns)
+            column, row = np.meshgrid(np.arange(columns), np.arange(rows), indexing="xy")
+            index = np.stack([column, row, np.full((rows, columns), z), np.ones((rows, columns))], axis=-1)
+            assert pixel_positions(d) == pytest.approx(index @ affine.T, abs=1e-4)
+            # the stored values with their sign and scaling; an MR image has the elements
+            # of a scaling only if its values have one
+            # (unsigned values with the bits they need, at least 12; signed ones with 16)
+            unsigned = series["data_type"].startswith("uint")
+            bits = max(12, int(stored.max()).bit_length()) if unsigned else 16
+            assert (d.BitsAllocated, d.BitsStored, d.HighBit, d.SamplesPerPixel) == (16, bits, bits - 1, 1)
+            assert d.PixelRepresentation == (0 if unsigned else 1)
+            assert np.array_equal(d.pixel_array, stored[z])
+            assert ("RescaleSlope" in d) == ("RescaleIntercept" in d) == scaled
+            slope, intercept = float(d.get("RescaleSlope", 1)), float(d.get("RescaleIntercept", 0))
+            assert (slope, intercept) == (volume["scale_factors"][z], volume["intercept"])
+            assert d.pixel_array * slope + intercept == pytest.approx(values[z], rel=1e-12)
+            # the elements a CT or MR image has: three values of Image Type, the elements
+            # of its acquisition (with or without a value)
+            assert len(d.ImageType) >= 3 and all(d.ImageType[:3])
+            for keyword in (("KVP", "AcquisitionNumber") if ct else
+                            ("ScanOptions", "MRAcquisitionType", "RepetitionTime", "EchoTime", "EchoTrainLength")):
+                assert keyword in d, keyword
+            if not ct:
+                assert d.ScanningSequence and d.SequenceVariant
+            assert "PatientPosition" in d
+            # the series is a new one of the same study
+            assert d.SeriesInstanceUID != original.SeriesInstanceUID
+            for keyword in ("StudyInstanceUID", "FrameOfReferenceUID", "PatientID", "PatientName"):
+                assert d.get(keyword) == original.get(keyword), keyword
+
+    # read again: the volumes of the source, with their stored values
+    with pmedio.open(source) as f, pmedio.open(tmp_path / "series") as g:
+        assert g.frame_numbers() == f.frame_numbers()
+        for n in f.frame_numbers():
+            v, w = f.read_volume(n), g.read_volume(n)
+            assert w.stored().dtype == v.stored().dtype and np.array_equal(w.stored(), v.stored())
+            assert (w.intercept, list(w.scale_factors)) == (v.intercept, list(v.scale_factors))
+            assert np.asarray(w.affine) == pytest.approx(np.asarray(v.affine), abs=1e-6)
+            assert (w.frame_start, w.frame_duration) == (v.frame_start, v.frame_duration)
+
+
+@needs_fixtures
+def test_ct_series_of_other_values_as_series(tmp_path):
+    """A CT series whose images have different intercepts is read with its values as float32:
+    they are written as signed 16 bit integers with a scale factor of every image, rounded
+    like the values of PET images."""
+    with open(FIXTURE_DIR / "series.json", encoding="utf-8") as f:
+        (series,) = json.load(f)["directories"]["intercepts"]
+    image = pmedio.load(FIXTURE_DIR / "series" / "intercepts")
+    assert image.data.dtype == np.float32
+    pmedio.save(tmp_path / "series", image, format=pmedio.Format.DICOM)
+
+    (volume,) = series["volumes"]
+    slices, rows, columns = series["slices"], series["rows"], series["columns"]
+    affine = np.array(volume["affine"])
+    values = np.array(volume["values"]).reshape(slices, rows, columns)
+    images = read_images(tmp_path / "series")
+    assert len(images) == slices
+    for z in range(slices):
+        (d,) = [image for image in images
+                if np.abs(np.array([float(v) for v in image.ImagePositionPatient]) - affine[:, 3] - z * affine[:, 2]).max() < 1e-3]
+        assert d.SOPClassUID == CT_IMAGE_STORAGE and d.PixelRepresentation == 1
+        assert float(d.RescaleIntercept) == 0.0
+        assert d.pixel_array * float(d.RescaleSlope) == pytest.approx(values[z], abs=ROUNDING * np.abs(values[z]).max())
+
+
+@pytest.mark.parametrize("modality", ["CT", "MR"])
+def test_ct_and_mr_images_of_volumes(tmp_path, modality):
+    """Volumes that say to be a CT or MR image and have nothing else of one: the images get
+    the values of the elements they need that say the least (Image Type, for MR the sequence),
+    no times are made up, and unsigned values stay unsigned."""
+    stored = (np.arange(np.prod(SHAPE)).reshape(SHAPE) * 500).astype(np.uint16)
+    assert stored.max() > 32767
+    image = pmedio.Image(stored, affine=ALIGNED, attributes={"DICOM": {"Modality": modality}})
+    pmedio.save(tmp_path / "unsigned", image, format=pmedio.Format.DICOM)
+    images = read_images(tmp_path / "unsigned")
+    assert len(images) == SHAPE[2]
+    for d in images:
+        assert d.SOPClassUID == (CT_IMAGE_STORAGE if modality == "CT" else MR_IMAGE_STORAGE) and d.Modality == modality
+        assert list(d.ImageType) == ["DERIVED", "SECONDARY", "AXIAL" if modality == "CT" else "OTHER"]
+        assert d.PixelRepresentation == 0 and d.pixel_array.dtype == np.uint16
+        assert (d.BitsStored, d.HighBit) == (16, 15)
+        if modality == "MR":
+            assert (d.ScanningSequence, d.SequenceVariant) == ("RM", "NONE")
+            assert "RescaleSlope" not in d and "RescaleIntercept" not in d
+        else:
+            assert (float(d.RescaleSlope), float(d.RescaleIntercept)) == (1.0, 0.0)
+        for keyword in NOT_IN_CT_AND_MR_IMAGES + ("SeriesDate", "SeriesTime", "AcquisitionDate", "AcquisitionTime",
+                                                    "ContentDate", "ContentTime", "TimezoneOffsetFromUTC"):
+            assert keyword not in d, keyword
+        # (elements an image has also without a value)
+        for keyword in ("PatientName", "PatientID", "StudyDate", "StudyTime", "PatientPosition", "SliceThickness"):
+            assert keyword in d, keyword
+    assert_values(images, stored.astype(np.float64)[..., None], ALIGNED, 1, exact=True)
+    with pmedio.open(tmp_path / "unsigned") as f:
+        volume = f.read_volume(1)
+    # (the slices of a series are read in the order of their positions along their normal)
+    assert volume.stored().dtype == np.uint16 and np.array_equal(volume.stored(), stored[:, :, ::-1])
+
+    # values that are no integers: rounded to 16 bits like those of PET images
+    values = np.linspace(-1000.0, 3000.5, int(np.prod(SHAPE))).reshape(SHAPE)
+    image = pmedio.Image(values, affine=ALIGNED, attributes={"DICOM": {"Modality": modality}})
+    pmedio.save(tmp_path / "float", image, format=pmedio.Format.DICOM)
+    images = read_images(tmp_path / "float")
+    for d in images:
+        assert d.PixelRepresentation == 1 and float(d.RescaleIntercept) == 0.0 and float(d.RescaleSlope) > 0.0
+    assert_values(images, values[..., None], ALIGNED, 1)
 
 
 def test_oblique_volumes(tmp_path):
@@ -868,15 +1042,15 @@ def test_scaled_counts_as_series(tmp_path):
 
 
 @needs_fixtures
-@pytest.mark.parametrize("name, modality", [("ct-tilted", "CT"), ("mr-temporal", "MR"), ("single-slice", "OT"),
-                                            ("enhanced-mr", "MR"), ("nm-tomo", "NM"), ("rt-dose", "RTDOSE"),
-                                            ("jpeg-lossless", "MR"), ("rle-frames", "RTDOSE")])
+@pytest.mark.parametrize("name, modality", [("single-slice", "OT"), ("float-timed", "OT"), ("nm-tomo", "NM"),
+                                            ("rt-dose", "RTDOSE"), ("rle-frames", "RTDOSE")])
 def test_series_of_other_modalities(tmp_path, name, modality):
+    """The series of modalities other than PT, CT and MR are not written."""
     with pmedio.open(FIXTURE_DIR / "series" / name) as source:
         with pytest.raises(ValueError, match="images of the modality %s cannot be written yet" % modality):
             pmedio.create(tmp_path / "series", like=source, format=pmedio.Format.DICOM)
     image = pmedio.load(FIXTURE_DIR / "series" / name)
-    with pytest.raises(ValueError, match="only PET images"):
+    with pytest.raises(ValueError, match="only PET, CT and MR images"):
         pmedio.save(tmp_path / "series", image, format=pmedio.Format.DICOM)
     assert list(tmp_path.iterdir()) == []
 

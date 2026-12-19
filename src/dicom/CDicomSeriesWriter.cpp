@@ -43,6 +43,8 @@
 #include <rtdebug.h>
 
 const char* const CDicomSeriesWriter::PETImageStorage = "1.2.840.10008.5.1.4.1.1.128";
+const char* const CDicomSeriesWriter::CTImageStorage = "1.2.840.10008.5.1.4.1.1.2";
+const char* const CDicomSeriesWriter::MRImageStorage = "1.2.840.10008.5.1.4.1.1.4";
 const char* const CDicomSeriesWriter::LegacyConvertedEnhancedPETImageStorage = "1.2.840.10008.5.1.4.1.1.128.1";
 
 namespace {
@@ -62,9 +64,18 @@ namespace Tag {
   const quint32 PatientID = 0x00100020;                               // LO
   const quint32 PatientBirthDate = 0x00100030;                        // DA
   const quint32 PatientSex = 0x00100040;                              // CS
+  const quint32 ScanningSequence = 0x00180020;                        // CS
+  const quint32 SequenceVariant = 0x00180021;                         // CS
+  const quint32 ScanOptions = 0x00180022;                             // CS
+  const quint32 MRAcquisitionType = 0x00180023;                       // CS
+  const quint32 KVP = 0x00180060;                                     // DS
+  const quint32 RepetitionTime = 0x00180080;                          // DS
+  const quint32 EchoTime = 0x00180081;                                // DS
+  const quint32 EchoTrainLength = 0x00180091;                         // IS
   const quint32 FrameTime = 0x00181063;                               // DS
   const quint32 BeatRejectionFlag = 0x00181080;                       // CS
   const quint32 CollimatorType = 0x00181181;                          // CS
+  const quint32 PatientPosition = 0x00185100;                         // CS
   const quint32 StudyInstanceUID = 0x0020000D;                        // UI
   const quint32 StudyID = 0x00200010;                                 // SH
   const quint32 FrameOfReferenceUID = 0x00200052;                     // UI
@@ -73,6 +84,7 @@ namespace Tag {
   const quint32 CorrectedImage = 0x00280051;                          // CS
   const quint32 PixelPaddingValue = 0x00280120;                       // US or SS
   const quint32 PixelPaddingRangeLimit = 0x00280121;                  // US or SS
+  const quint32 RescaleType = 0x00281054;                             // LO
   const quint32 NumberOfRRIntervals = 0x00540061;                     // US
   const quint32 NumberOfTimeSlots = 0x00540071;                       // US
   const quint32 NumberOfTimeSlices = 0x00540101;                      // US
@@ -329,6 +341,56 @@ bool keepsStoredValues(const CMedIOVolume& v)
   return true;
 }
 
+// How the values of a volume of a CT or MR series are written. Their images have a Rescale
+// Intercept and signed or unsigned values, so that the stored values of the volume are
+// those of the images more often than for PET images (e.g. the unsigned values of a CT
+// series with the intercept -1024).
+enum Representation {
+  Rescaled = 0,     //!< the values of the volume, rounded to signed 16 bit integers with a scale factor of every slice
+  SignedValues,     //!< the stored values of the volume: signed 16 bit integers
+  UnsignedValues    //!< the stored values of the volume: unsigned 16 bit integers
+};
+
+Representation representationOf(const CMedIOVolume& v)
+{
+  if(isInteger(v.dataType()) == false || std::isfinite(v.intercept()) == false)
+    return Rescaled;
+  for(int k=0; k < v.dimension(2); k++) {
+    const double factor = v.scaleFactor(k);
+    if(std::isfinite(factor) == false || (CDicomDataSet::encodeDecimal(factor).toDouble() > 0.0) == false)
+      return Rescaled;
+  }
+
+  if(v.dataType() == CMedIOVolume::Int16 || v.dataType() == CMedIOVolume::UInt8 || v.dataType() == CMedIOVolume::Int8)
+    return SignedValues;
+  if(v.dataType() == CMedIOVolume::UInt16)
+    return UnsignedValues;
+  // wider integers: if their values fit
+  double smallest = 0.0, largest = 0.0;
+  const qint64 voxels = v.voxelCount();
+  for(qint64 i=0; i < voxels; i++) {
+    const double stored = v.storedValue(i);
+    smallest = qMin(smallest, stored);
+    largest = qMax(largest, stored);
+  }
+  if(smallest >= -32768.0 && largest <= 32767.0)
+    return SignedValues;
+  return (smallest >= 0.0 && largest <= 65535.0) ? UnsignedValues : Rescaled;
+}
+
+// the stored values of a slice as they are, in 16 bits
+void keptSlice(const CMedIOVolume& v, int slice, bool unsignedValues, QByteArray& pixels)
+{
+  const qint64 voxels = static_cast<qint64>(v.dimension(0)) * v.dimension(1);
+  const qint64 first = slice * voxels;
+  pixels.resize(static_cast<int>(voxels * 2));
+  qint16* out = reinterpret_cast<qint16*>(pixels.data());
+  for(qint64 i=0; i < voxels; i++) {
+    const double stored = v.storedValue(first + i);
+    out[i] = unsignedValues ? static_cast<qint16>(static_cast<quint16>(stored)) : static_cast<qint16>(stored);
+  }
+}
+
 // the stored values of a slice as 16 bit integers and their scale factor (Rescale Slope)
 void storedSlice(const CMedIOVolume& v, int slice, bool keep, QByteArray& pixels, double& slope)
 {
@@ -383,7 +445,7 @@ QFileInfoList entriesOf(const QString& directory)
 //=============================================================================================
 
 CDicomSeriesWriter::CDicomSeriesWriter()
-  : m_bMultiFrame(false), m_spacing(0.0), m_bSeries(false), m_frames(0), m_reference(0), m_bReferenceKnown(false), m_halfLife(0.0), m_bDecayCorrected(false), m_bDecayNone(false),
+  : m_bMultiFrame(false), m_spacing(0.0), m_bSeries(false), m_modality(PET), m_bDefaultsWarned(false), m_frames(0), m_reference(0), m_bReferenceKnown(false), m_halfLife(0.0), m_bDecayCorrected(false), m_bDecayNone(false),
     m_bFloatGeometry(false)
 {
   m_dimensions[0] = m_dimensions[1] = m_dimensions[2] = 0;
@@ -605,14 +667,22 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
     error = QString("the main header of a series cannot be changed after its first volume");
   else if(numFrames < 1 || numFrames > MaxImages)
     error = QString("a series cannot have %1 frames").arg(numFrames);
-  else if(modality.isEmpty() == false && modality != "PT")
-    // (images of MR and CT are to follow)
-    error = QString("images of the modality %1 cannot be written yet: only PET images (modality PT)").arg(modality);
+  else if(modality.isEmpty() == false && modality != "PT" && modality != "CT" && modality != "MR")
+    error = QString("images of the modality %1 cannot be written yet: only PET, CT and MR images (modalities PT, CT and MR)")
+            .arg(modality);
+  else if(m_bMultiFrame && modality.isEmpty() == false && modality != "PT")
+    // (the multi-frame images of CT and MR are to follow)
+    error = QString("a multi-frame image of the modality %1 cannot be written yet: write a series of single images, "
+                    "into a directory").arg(modality);
 
   if(error.isEmpty() == false) {
     RETURN(false);
     return false;
   }
+  // (images without a modality are PET images, which is what the other formats hold)
+  m_modality = (modality == "CT") ? CT : (modality == "MR") ? MR : PET;
+  m_bDefaultsWarned = false;
+  const bool pet = (m_modality == PET);
 
   // the elements of the source and the attributes
   CDicomDataSet d;
@@ -622,19 +692,23 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
     W("elements of the section DICOM that cannot be written are left out: %s", qPrintable(invalid.join(", ")));
   removeImageElements(d);
   d.setAttributes(attributes, CMedIOHeaderDictionary::MainHeader);
-  // (the acquisition of the images of a frame is given by Acquisition Date and Time)
-  d.remove(DicomTag::AcquisitionDateTime);
+  // (the acquisition of the images of a frame of a PET series is given by Acquisition
+  // Date and Time. CT and MR images keep the date and time of the attributes, unless they
+  // have a date or time of their own: see writeVolume())
+  if(modality.isEmpty() || modality == "PT")
+    d.remove(DicomTag::AcquisitionDateTime);
 
-  // a new series of PET images
+  // a new series of PET, CT or MR images
   m_seriesUID = createUID();
-  d.insert(CDicomDataSet::Element(DicomTag::SOPClassUID, "UI", PETImageStorage));
-  d.insert(CDicomDataSet::Element(DicomTag::Modality, "CS", "PT"));
+  d.insert(CDicomDataSet::Element(DicomTag::SOPClassUID, "UI", pet ? PETImageStorage : (m_modality == CT ? CTImageStorage
+                                                                                                         : MRImageStorage)));
+  d.insert(CDicomDataSet::Element(DicomTag::Modality, "CS", pet ? "PT" : (m_modality == CT ? "CT" : "MR")));
   d.insert(CDicomDataSet::Element(DicomTag::SeriesInstanceUID, "UI", m_seriesUID));
   if(isUID(d.text(Tag::StudyInstanceUID)) == false)
     d.insert(CDicomDataSet::Element(Tag::StudyInstanceUID, "UI", createUID()));
   if(isUID(d.text(Tag::FrameOfReferenceUID)) == false)
     d.insert(CDicomDataSet::Element(Tag::FrameOfReferenceUID, "UI", createUID()));
-  if(d.text(Tag::ImageType).isEmpty())
+  if(pet && d.text(Tag::ImageType).isEmpty())
     d.insert(CDicomDataSet::Element(Tag::ImageType, "CS", "DERIVED\\PRIMARY"));
 
   // Series Date and Time, the reference of the frame times, in the time zone of the
@@ -662,7 +736,7 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
         zoneKnown = true;
         d.insert(CDicomDataSet::Element(DicomTag::TimezoneOffsetFromUTC, "SH", zoneValue(zone)));
       }
-    } else {
+    } else if(pet) {
       // (whole seconds of UTC, so that the result does not depend on the time zone of this machine)
       m_bReferenceKnown = false;
       reference = (QDateTime::currentMSecsSinceEpoch() / 1000) * Second;
@@ -672,9 +746,14 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
         zoneKnown = true;
         d.insert(CDicomDataSet::Element(DicomTag::TimezoneOffsetFromUTC, "SH", zoneValue(0)));
       }
+    } else {
+      // (CT and MR images need no date and time of their series: none is made up)
+      m_bReferenceKnown = false;
     }
-    d.insert(CDicomDataSet::Element(DicomTag::SeriesDate, "DA", dateValue(reference)));
-    d.insert(CDicomDataSet::Element(DicomTag::SeriesTime, "TM", timeValue(reference)));
+    if(pet || m_bReferenceKnown) {
+      d.insert(CDicomDataSet::Element(DicomTag::SeriesDate, "DA", dateValue(reference)));
+      d.insert(CDicomDataSet::Element(DicomTag::SeriesTime, "TM", timeValue(reference)));
+    }
   }
   m_reference = reference;
 
@@ -688,8 +767,10 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
   // the radiopharmaceutical: the start of its administration also as time of the day,
   // which many programs read instead of the date and time
   m_halfLife = 0.0;
-  require(d, DicomTag::RadiopharmaceuticalInformationSequence, "SQ");
-  CDicomDataSet::Element radiopharmaceutical = *d.find(DicomTag::RadiopharmaceuticalInformationSequence);
+  if(pet)
+    require(d, DicomTag::RadiopharmaceuticalInformationSequence, "SQ");
+  const CDicomDataSet::Element* given = d.find(DicomTag::RadiopharmaceuticalInformationSequence);
+  CDicomDataSet::Element radiopharmaceutical = (pet && given != NULL) ? *given : CDicomDataSet::Element();
   if(radiopharmaceutical.vr == "SQ" && radiopharmaceutical.items.isEmpty() == false) {
     CDicomDataSet& item = radiopharmaceutical.items[0];
     m_halfLife = item.number(DicomTag::RadionuclideHalfLife, 0.0);
@@ -729,76 +810,82 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
     d.insert(radiopharmaceutical);
   }
 
-  // the kind of the series: several frames are the time slices of a dynamic series, or,
-  // if the source is a gated series, the time slots of its R-R intervals
-  QStringList type = d.texts(Tag::SeriesType);
-  while(type.size() < 2)
-    type << QString();
-  if(numFrames > 1 && type[0] != "GATED")
-    type[0] = "DYNAMIC";
-  else if(type[0] != "STATIC" && type[0] != "DYNAMIC" && type[0] != "GATED" && type[0] != "WHOLE BODY")
-    type[0] = "STATIC";
-  if(type[1] != "IMAGE" && type[1] != "REPROJECTION")
-    type[1] = "IMAGE";
-  d.insert(CDicomDataSet::Element(Tag::SeriesType, "CS", (type[0] + "\\" + type[1]).toLatin1()));
-  if(type[0] == "DYNAMIC")
-    d.setUnsigned(Tag::NumberOfTimeSlices, static_cast<quint16>(numFrames));
-  if(type[0] == "GATED") {
-    // the numbers of the source, if its frames are all of them; otherwise the frames are
-    // the time slots of one R-R interval
-    double intervals = d.number(Tag::NumberOfRRIntervals, 0.0);
-    double timeSlots = d.number(Tag::NumberOfTimeSlots, 0.0);
-    if(intervals < 1.0 || timeSlots < 1.0 || intervals != std::floor(intervals) || timeSlots != std::floor(timeSlots) ||
-       intervals * timeSlots != numFrames) {
-      intervals = 1.0;
-      timeSlots = numFrames;
-    }
-    d.setUnsigned(Tag::NumberOfRRIntervals, static_cast<quint16>(intervals));
-    d.setUnsigned(Tag::NumberOfTimeSlots, static_cast<quint16>(timeSlots));
-    require(d, Tag::BeatRejectionFlag, "CS");
-  }
-  if(type[1] == "REPROJECTION")
-    require(d, Tag::ReprojectionMethod, "CS");
-
-  if(d.text(Tag::Units).isEmpty())
-    d.insert(CDicomDataSet::Element(Tag::Units, "CS", "NONE"));
-  if(d.text(Tag::CountsSource).isEmpty())
-    d.insert(CDicomDataSet::Element(Tag::CountsSource, "CS", "EMISSION"));
-  const QString correction = d.text(Tag::DecayCorrection);
-  if(correction != "NONE" && correction != "START" && correction != "ADMIN") {
-    // decay corrected values without a term of their correction: to the start of the
-    // series, or to the start of the administration if that is the time they are
-    // corrected to. DICOM has no term for another time (it is written as Decay
-    // Correction DateTime).
-    QByteArray term = d.texts(Tag::CorrectedImage).contains("DECY") ? "START" : "NONE";
-    qint64 corrected = 0, administration = 0;
-    bool correctedZone = false, administrationZone = false;
-    int correctedOffset = 0, administrationOffset = 0;
-    if(term == "START" &&
-       parseAttribute(attributes.value("DecayCorrectionDateTime").toString(), corrected, correctedZone, correctedOffset)) {
-      const QString time = attributes.value("DecayCorrectionDateTime").toString();
-      if(parseAttribute(attributes.value("RadiopharmaceuticalStartDateTime").toString(), administration, administrationZone,
-                        administrationOffset) &&
-         correctedZone == administrationZone &&
-         qAbs((corrected - correctedOffset * 60 * Second) - (administration - administrationOffset * 60 * Second)) < Second) {
-        term = "ADMIN";
-      } else if(m_bReferenceKnown && (correctedZone == false || zoneKnown) &&
-                qAbs(corrected + (correctedZone ? (zone - correctedOffset) * 60 * Second : 0) - reference) >= Second) {
-        W("the values are decay corrected to %s, which is neither the start of the series nor of the administration: "
-          "Decay Correction START is written", qPrintable(time));
+  // what only a PET series has
+  m_bDecayCorrected = false;
+  m_bDecayNone = false;
+  if(pet) {
+    // the kind of the series: several frames are the time slices of a dynamic series, or,
+    // if the source is a gated series, the time slots of its R-R intervals
+    QStringList type = d.texts(Tag::SeriesType);
+    while(type.size() < 2)
+      type << QString();
+    if(numFrames > 1 && type[0] != "GATED")
+      type[0] = "DYNAMIC";
+    else if(type[0] != "STATIC" && type[0] != "DYNAMIC" && type[0] != "GATED" && type[0] != "WHOLE BODY")
+      type[0] = "STATIC";
+    if(type[1] != "IMAGE" && type[1] != "REPROJECTION")
+      type[1] = "IMAGE";
+    d.insert(CDicomDataSet::Element(Tag::SeriesType, "CS", (type[0] + "\\" + type[1]).toLatin1()));
+    if(type[0] == "DYNAMIC")
+      d.setUnsigned(Tag::NumberOfTimeSlices, static_cast<quint16>(numFrames));
+    if(type[0] == "GATED") {
+      // the numbers of the source, if its frames are all of them; otherwise the frames are
+      // the time slots of one R-R interval
+      double intervals = d.number(Tag::NumberOfRRIntervals, 0.0);
+      double timeSlots = d.number(Tag::NumberOfTimeSlots, 0.0);
+      if(intervals < 1.0 || timeSlots < 1.0 || intervals != std::floor(intervals) || timeSlots != std::floor(timeSlots) ||
+         intervals * timeSlots != numFrames) {
+        intervals = 1.0;
+        timeSlots = numFrames;
       }
+      d.setUnsigned(Tag::NumberOfRRIntervals, static_cast<quint16>(intervals));
+      d.setUnsigned(Tag::NumberOfTimeSlots, static_cast<quint16>(timeSlots));
+      require(d, Tag::BeatRejectionFlag, "CS");
     }
-    d.insert(CDicomDataSet::Element(Tag::DecayCorrection, "CS", term));
+    if(type[1] == "REPROJECTION")
+      require(d, Tag::ReprojectionMethod, "CS");
+
+    if(d.text(Tag::Units).isEmpty())
+      d.insert(CDicomDataSet::Element(Tag::Units, "CS", "NONE"));
+    if(d.text(Tag::CountsSource).isEmpty())
+      d.insert(CDicomDataSet::Element(Tag::CountsSource, "CS", "EMISSION"));
+    const QString correction = d.text(Tag::DecayCorrection);
+    if(correction != "NONE" && correction != "START" && correction != "ADMIN") {
+      // decay corrected values without a term of their correction: to the start of the
+      // series, or to the start of the administration if that is the time they are
+      // corrected to. DICOM has no term for another time (it is written as Decay
+      // Correction DateTime).
+      QByteArray term = d.texts(Tag::CorrectedImage).contains("DECY") ? "START" : "NONE";
+      qint64 corrected = 0, administration = 0;
+      bool correctedZone = false, administrationZone = false;
+      int correctedOffset = 0, administrationOffset = 0;
+      if(term == "START" &&
+         parseAttribute(attributes.value("DecayCorrectionDateTime").toString(), corrected, correctedZone, correctedOffset)) {
+        const QString time = attributes.value("DecayCorrectionDateTime").toString();
+        if(parseAttribute(attributes.value("RadiopharmaceuticalStartDateTime").toString(), administration, administrationZone,
+                          administrationOffset) &&
+           correctedZone == administrationZone &&
+           qAbs((corrected - correctedOffset * 60 * Second) - (administration - administrationOffset * 60 * Second)) < Second) {
+          term = "ADMIN";
+        } else if(m_bReferenceKnown && (correctedZone == false || zoneKnown) &&
+                  qAbs(corrected + (correctedZone ? (zone - correctedOffset) * 60 * Second : 0) - reference) >= Second) {
+          W("the values are decay corrected to %s, which is neither the start of the series nor of the administration: "
+            "Decay Correction START is written", qPrintable(time));
+        }
+      }
+      d.insert(CDicomDataSet::Element(Tag::DecayCorrection, "CS", term));
+    }
+    m_bDecayCorrected = (d.text(Tag::DecayCorrection) == "START");
+    m_bDecayNone = (d.text(Tag::DecayCorrection) == "NONE");
   }
-  m_bDecayCorrected = (d.text(Tag::DecayCorrection) == "START");
-  m_bDecayNone = (d.text(Tag::DecayCorrection) == "NONE");
 
   // NIfTI and ECAT7 files store the positions and sizes of their voxels as 32 bit
   // floating point values: an image read from one (its attributes have the section of
   // the native fields of the format) has them with that precision
   m_bFloatGeometry = attributes.value("NIfTI").isObject() || attributes.value("ECAT7").isObject();
 
-  // the elements a PET image has, with or without value
+  // the elements an image has, with or without value: those of the patient, the study,
+  // the series and the frame of reference ...
   require(d, DicomTag::StudyDate, "DA");
   require(d, DicomTag::StudyTime, "TM");
   require(d, Tag::AccessionNumber, "SH");
@@ -808,25 +895,45 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
   require(d, Tag::PatientID, "LO");
   require(d, Tag::PatientBirthDate, "DA");
   require(d, Tag::PatientSex, "CS");
-  // (the images of PET scanners without septa, which is what is known of an image
-  // without this element)
-  if(d.text(Tag::CollimatorType).isEmpty())
-    d.insert(CDicomDataSet::Element(Tag::CollimatorType, "CS", "NONE"));
   require(d, Tag::StudyID, "SH");
   require(d, DicomTag::SeriesNumber, "IS");
   require(d, Tag::PositionReferenceIndicator, "LO");
-  require(d, Tag::CorrectedImage, "CS");
-  require(d, Tag::PatientOrientationCodeSequence, "SQ");
-  require(d, Tag::PatientGantryRelationshipCodeSequence, "SQ");
+  if(pet) {
+    // ... of a PET series (the images of PET scanners without septa, which is what is
+    // known of an image without this element)
+    if(d.text(Tag::CollimatorType).isEmpty())
+      d.insert(CDicomDataSet::Element(Tag::CollimatorType, "CS", "NONE"));
+    require(d, Tag::CorrectedImage, "CS");
+    require(d, Tag::PatientOrientationCodeSequence, "SQ");
+    require(d, Tag::PatientGantryRelationshipCodeSequence, "SQ");
+  } else {
+    // ... of CT and MR images: the position of the patient, and the elements of their
+    // acquisition that an image has also without a value (PS3.3 C.8.2.1, C.8.3.1). Those
+    // that need a value are given with every image, see completeImage().
+    require(d, Tag::PatientPosition, "CS");
+    if(m_modality == CT) {
+      require(d, Tag::KVP, "DS");
+      require(d, DicomTag::AcquisitionNumber, "IS");
+    } else {
+      require(d, Tag::ScanOptions, "CS");
+      require(d, Tag::MRAcquisitionType, "CS");
+      require(d, Tag::RepetitionTime, "DS");
+      require(d, Tag::EchoTime, "DS");
+      require(d, Tag::EchoTrainLength, "IS");
+    }
+  }
 
-  // the stored values: 16 bit integers with the scale factor of the image
+  // the stored values: 16 bit integers. PET images have signed values with the scale
+  // factor of the image and no intercept; CT and MR images get the representation and
+  // scaling of their volume with every image.
   d.setUnsigned(DicomTag::SamplesPerPixel, 1);
   d.insert(CDicomDataSet::Element(DicomTag::PhotometricInterpretation, "CS", "MONOCHROME2"));
   d.setUnsigned(DicomTag::BitsAllocated, 16);
   d.setUnsigned(DicomTag::BitsStored, 16);
   d.setUnsigned(DicomTag::HighBit, 15);
   d.setUnsigned(DicomTag::PixelRepresentation, 1);
-  d.insert(CDicomDataSet::Element(DicomTag::RescaleIntercept, "DS", "0"));
+  if(pet)
+    d.insert(CDicomDataSet::Element(DicomTag::RescaleIntercept, "DS", "0"));
 
   m_series = d;
   m_frames = numFrames;
@@ -851,7 +958,7 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
   else if(volume.isEmpty())
     error = QString("the volume has no data");
   else if(nx > 65535 || ny > 65535 || static_cast<qint64>(m_frames) * nz > MaxImages)
-    error = QString("a PET series has at most %1 images of 65535 x 65535 pixels (%2 frames of %3 x %4 x %5 voxels)")
+    error = QString("a series has at most %1 images of 65535 x 65535 pixels (%2 frames of %3 x %4 x %5 voxels)")
             .arg(MaxImages).arg(m_frames).arg(nx).arg(ny).arg(nz);
   else if(m_bMultiFrame && static_cast<qint64>(m_frames) * nz * nx * ny * 2 > CDicomInstance::MaxPixelLength)
     error = QString("the pixels of %1 frames of %2 x %3 x %4 voxels are more than the 4 GiB a DICOM file can hold without "
@@ -887,7 +994,8 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
 
   // the images of a gated series tell their time slot with these elements, which only
   // the source can give
-  if(m_series.texts(Tag::SeriesType).value(0) == "GATED" &&
+  const bool pet = (m_modality == PET);
+  if(pet && m_series.texts(Tag::SeriesType).value(0) == "GATED" &&
      (d.hasNumbers(DicomTag::TriggerTime) == false || d.hasNumbers(Tag::FrameTime) == false))
     W("frame %d of the gated series has no Trigger Time or no Frame Time: its images are written without", frame);
 
@@ -899,11 +1007,16 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
   // at. The Frame Reference Time of the attributes is kept if it is that time or the
   // middle of the frame, which is what images give as well: the start of a frame is
   // read from one of the two (see CDicomSeries), so another time would move the frame.
-  d.insert(CDicomDataSet::Element(DicomTag::ActualFrameDuration, "IS", QByteArray::number(qRound64(duration * 1000.0))));
+  // (CT and MR images have no elements for the times of a frame: their volumes are told
+  // apart by the elements of their source, e.g. their acquisition or echo times, and by
+  // the numbers of their images)
+  if(pet)
+    d.insert(CDicomDataSet::Element(DicomTag::ActualFrameDuration, "IS", QByteArray::number(qRound64(duration * 1000.0))));
   const double reference = (start + CDicomSeries::meanTime(duration, m_halfLife)) * 1000.0;
   const double middle = (start + duration / 2.0) * 1000.0;
   const double given = d.hasNumbers(DicomTag::FrameReferenceTime) ? d.number(DicomTag::FrameReferenceTime) : -1.0;
-  if(d.hasNumbers(DicomTag::FrameReferenceTime) == false || (std::fabs(given - reference) > 0.5 && std::fabs(given - middle) > 0.5))
+  if(pet && (d.hasNumbers(DicomTag::FrameReferenceTime) == false ||
+             (std::fabs(given - reference) > 0.5 && std::fabs(given - middle) > 0.5)))
     d.setDecimals(DicomTag::FrameReferenceTime, QList<double>() << reference);
 
   // the factor of a decay correction to the start of the series; images without decay
@@ -921,7 +1034,7 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
   // the start of the acquisition of the frame: the one of the source, or the start of
   // the frame after the date and time of the series (which is the time the series was
   // written at, if the source has no date: the images of a PET series need these values)
-  if(d.text(DicomTag::AcquisitionDate).isEmpty() || d.text(DicomTag::AcquisitionTime).isEmpty()) {
+  if(pet && (d.text(DicomTag::AcquisitionDate).isEmpty() || d.text(DicomTag::AcquisitionTime).isEmpty())) {
     const qint64 acquisition = m_reference + qRound64(start * 1e6);
     d.insert(CDicomDataSet::Element(DicomTag::AcquisitionDate, "DA", dateValue(acquisition)));
     d.insert(CDicomDataSet::Element(DicomTag::AcquisitionTime, "TM", timeValue(acquisition)));
@@ -966,7 +1079,8 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
   }
   d.setDecimals(DicomTag::PixelSpacing, QList<double>() << spacing[0] << spacing[1]);
   d.setDecimals(DicomTag::ImageOrientationPatient, orientation);
-  d.setUnsigned(DicomTag::NumberOfSlices, static_cast<quint16>(nz));
+  if(pet)
+    d.setUnsigned(DicomTag::NumberOfSlices, static_cast<quint16>(nz));
   const double distance = std::fabs(m[0][2] * normal[0] + m[1][2] * normal[1] + m[2][2] * normal[2]);
   m_spacing = (nz > 1) ? (m_bFloatGeometry ? floatPrecision(distance) : distance) : 0.0;
   if(d.hasNumbers(DicomTag::SliceThickness) == false) {
@@ -984,8 +1098,29 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
   if(slices.isEmpty() == false && sliceOf.isEmpty())
     W("the slices of the attributes of frame %d are not the slices of its volume: their elements are not written", frame);
 
-  // an image per slice
-  const bool keep = keepsStoredValues(volume);
+  // an image per slice. The images of a CT or MR series have the stored values of the
+  // volume with its intercept, signed or unsigned, if these are 16 bit integers. MR images
+  // have no elements for a scaling in their definition: they are written with Rescale
+  // Slope and Intercept, as many scanners do it, only if their values have one.
+  const bool keep = pet && keepsStoredValues(volume);
+  const Representation representation = pet ? Rescaled : representationOf(volume);
+  bool scaled = (m_modality != MR) || representation == Rescaled || volume.intercept() != 0.0;
+  for(int k=0; k < nz && scaled == false; k++)
+    scaled = (volume.scaleFactor(k) != 1.0);
+  // The bits of unsigned values: as many as the values of the volume need, and at least
+  // the 12 bits the values of CT and MR scanners usually have, so that a series keeps
+  // them (the reader gives the values, not the number of their bits). Signed values
+  // have their sign in the highest of the 16 bits.
+  int bitsStored = 16;
+  if(representation == UnsignedValues) {
+    double largest = 0.0;
+    const qint64 voxels = volume.voxelCount();
+    for(qint64 i=0; i < voxels; i++)
+      largest = qMax(largest, volume.storedValue(i));
+    bitsStored = 12;
+    while(bitsStored < 16 && largest >= static_cast<double>(1 << bitsStored))
+      bitsStored++;
+  }
   const QDir directory(m_temporary);
   bool result = MedIOLimits::fitsByteArray(static_cast<qint64>(nx) * ny * 2);
   if(result == false)
@@ -994,7 +1129,12 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
     const int index = (frame - 1) * nz + k + 1;
     QByteArray pixels;
     double slope = 1.0;
-    storedSlice(volume, k, keep, pixels, slope);
+    if(representation == Rescaled) {
+      storedSlice(volume, k, keep, pixels, slope);
+    } else {
+      keptSlice(volume, k, representation == UnsignedValues, pixels);
+      slope = volume.scaleFactor(k);
+    }
 
     QList<double> position;
     double location = 0.0;
@@ -1024,7 +1164,7 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
         image.remove(Tag::DecayFactor);
       // a slice with times of its own and without the start of its acquisition (the
       // slices of a format other than DICOM): the Frame Reference Time is its middle
-      if(elements.contains(DicomTag::AcquisitionTime) == false && slice.value("FrameReferenceTime").isDouble() &&
+      if(pet && elements.contains(DicomTag::AcquisitionTime) == false && slice.value("FrameReferenceTime").isDouble() &&
          slice.value("ActualFrameDuration").isDouble()) {
         const qint64 acquisition = m_reference + qRound64((slice.value("FrameReferenceTime").toDouble() -
                                                            slice.value("ActualFrameDuration").toDouble() / 2.0) * 1000.0);
@@ -1036,14 +1176,21 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
       image.insert(CDicomDataSet::Element(DicomTag::SpecificCharacterSet, "CS", "ISO_IR 192"));
     // Content Date and Time, which images that belong together in time have: those of
     // the source, otherwise the start of the acquisition of the image, as scanners give it
-    if(image.text(Tag::ContentDate).isEmpty())
+    // (the start of the acquisition of the series is not the one of an image that has
+    // its own)
+    if(pet == false && (image.text(DicomTag::AcquisitionDate).isEmpty() == false ||
+                        image.text(DicomTag::AcquisitionTime).isEmpty() == false))
+      image.remove(DicomTag::AcquisitionDateTime);
+    // (CT and MR images need none if they have no time)
+    if(image.text(Tag::ContentDate).isEmpty() && (pet || image.text(DicomTag::AcquisitionDate).isEmpty() == false))
       image.insert(CDicomDataSet::Element(Tag::ContentDate, "DA", image.text(DicomTag::AcquisitionDate).toLatin1()));
-    if(image.text(Tag::ContentTime).isEmpty())
+    if(image.text(Tag::ContentTime).isEmpty() && (pet || image.text(DicomTag::AcquisitionTime).isEmpty() == false))
       image.insert(CDicomDataSet::Element(Tag::ContentTime, "TM", image.text(DicomTag::AcquisitionTime).toLatin1()));
 
     image.insert(CDicomDataSet::Element(DicomTag::SOPInstanceUID, "UI", createUID()));
     image.insert(CDicomDataSet::Element(DicomTag::InstanceNumber, "IS", QByteArray::number(index)));
-    image.setUnsigned(DicomTag::ImageIndex, static_cast<quint16>(index));
+    if(pet)
+      image.setUnsigned(DicomTag::ImageIndex, static_cast<quint16>(index));
     if(m_bFloatGeometry) {
       for(int i=0; i < 3; i++)
         position[i] = floatPrecision(position[i], positionScale[i]);
@@ -1051,7 +1198,21 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
     }
     image.setDecimals(DicomTag::ImagePositionPatient, position);
     image.setDecimals(Tag::SliceLocation, QList<double>() << location);
-    image.setDecimals(DicomTag::RescaleSlope, QList<double>() << slope);
+    if(pet) {
+      image.setDecimals(DicomTag::RescaleSlope, QList<double>() << slope);
+    } else {
+      image.setUnsigned(DicomTag::PixelRepresentation, representation == UnsignedValues ? 0 : 1);
+      image.setUnsigned(DicomTag::BitsStored, static_cast<quint16>(bitsStored));
+      image.setUnsigned(DicomTag::HighBit, static_cast<quint16>(bitsStored - 1));
+      if(scaled) {
+        image.setDecimals(DicomTag::RescaleIntercept, QList<double>() << (representation == Rescaled ? 0.0 : volume.intercept()));
+        image.setDecimals(DicomTag::RescaleSlope, QList<double>() << slope);
+      } else {
+        // (the type of a scaling the images do not have)
+        image.remove(Tag::RescaleType);
+      }
+      completeImage(image);
+    }
 
     if(m_bMultiFrame) {
       // the image is a frame of the file, which is written when the series is complete:
@@ -1102,6 +1263,43 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
 
   RETURN(result);
   return result;
+}
+
+// The elements of a CT or MR image that need a value (PS3.3 C.8.2.1, C.8.3.1) and that only
+// the source can give: an image without them gets the value that says the least. Image
+// Type has three values (the third tells the kind of the image: AXIAL for the slices of a
+// CT volume, OTHER for an MR image); an MR image tells its sequence (RM, a sequence of
+// none of the kinds DICOM names, and no variant).
+void CDicomSeriesWriter::completeImage(CDicomDataSet& image)
+{
+  QStringList defaults;
+
+  QStringList type = image.texts(Tag::ImageType);
+  if(type.size() < 3 || type.at(0).isEmpty() || type.at(1).isEmpty() || type.at(2).isEmpty()) {
+    const QString values[] = { QString("DERIVED"), QString("SECONDARY"), QString(m_modality == CT ? "AXIAL" : "OTHER") };
+    for(int i=0; i < 3; i++) {
+      if(type.size() <= i)
+        type << values[i];
+      else if(type.at(i).isEmpty())
+        type[i] = values[i];
+    }
+    image.insert(CDicomDataSet::Element(Tag::ImageType, "CS", type.join("\\").toLatin1()));
+    defaults << QString("Image Type %1").arg(type.join("\\"));
+  }
+  if(m_modality == MR && image.text(Tag::ScanningSequence).isEmpty()) {
+    image.insert(CDicomDataSet::Element(Tag::ScanningSequence, "CS", "RM"));
+    defaults << "Scanning Sequence RM";
+  }
+  if(m_modality == MR && image.text(Tag::SequenceVariant).isEmpty()) {
+    image.insert(CDicomDataSet::Element(Tag::SequenceVariant, "CS", "NONE"));
+    defaults << "Sequence Variant NONE";
+  }
+
+  if(defaults.isEmpty() == false && m_bDefaultsWarned == false) {
+    W("the images have no value of elements a %s image needs, they are written with %s",
+      m_modality == CT ? "CT" : "MR", qPrintable(defaults.join(", ")));
+    m_bDefaultsWarned = true;
+  }
 }
 
 namespace {
@@ -1637,6 +1835,8 @@ void CDicomSeriesWriter::abort()
   m_largest.clear();
   m_spacing = 0.0;
   m_bSeries = false;
+  m_modality = PET;
+  m_bDefaultsWarned = false;
   m_frames = 0;
   m_series.clear();
   m_seriesUID.clear();

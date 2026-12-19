@@ -82,10 +82,12 @@ class CDicomFilePrivate;
 //! writeVolume(), writeMatrix()). The file name is the directory of the new series,
 //! which gets one file per slice (IM000001.dcm, ...). Written are PET images (Positron
 //! Emission Tomography Image Storage, explicit VR little endian) with 16 bit integers
-//! and the scale factor of every slice; a main header of another modality is refused
-//! (images of MR and CT are to follow). The series gets a new Series Instance UID and
-//! new SOP Instance UIDs; Study Instance UID and Frame of Reference UID are those of
-//! the attributes, if they have them. See docs/dicom.md for the elements written.
+//! and the scale factor of every slice, or CT or MR images if the main header says that
+//! modality (CT Image Storage, MR Image Storage: with the stored values, sign and
+//! intercept of the volumes); a main header of another modality is refused. The series
+//! gets a new Series Instance UID and new SOP Instance UIDs; Study Instance UID and Frame
+//! of Reference UID are those of the attributes, if they have them. See docs/dicom.md
+//! for the elements written.
 //!
 //! The files are written into a temporary directory next to the one of the series, which
 //! gets its name when the series is closed and its main header and all frames of the

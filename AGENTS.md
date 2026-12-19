@@ -11,7 +11,7 @@ formats, primarily from nuclear medicine (PET): ECAT 6/7, NIfTI-1/NIfTI-2
 (single files and header/image pairs, also gzip compressed), Philips PET
 (image, Syntegra, sinograms, list mode), Interfile (incl. Siemens
 reconstructions; written as STIR writes images), Siemens Concorde microPET and
-DICOM image series (written: PET images only so far, as single images or as one
+DICOM image series (written: PET, CT and MR images, PET also as one
 multi-frame image, see docs/dicom.md). It also
 converts complete images between ECAT7/Philips and NIfTI (`CNIFTIConverter`).
 

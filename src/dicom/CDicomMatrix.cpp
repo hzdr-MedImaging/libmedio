@@ -146,6 +146,20 @@ bool dicomMainHeaderFromFrame(const CMedIOFrame& f, CMedIOHeader*& header)
   return true;
 }
 
+QString dicomVoxelOrder(const CMedIOVolume& volume)
+{
+  const QString order = volume.orientation();
+  if(order.size() != 3)
+    return QString("LPI");
+
+  const QChar slices = order.at(2);
+  if(slices == QChar('A') || slices == QChar('P'))
+    return QString("LI") + slices;
+  if(slices == QChar('L') || slices == QChar('R'))
+    return QString("PI") + slices;
+  return QString("LPI");
+}
+
 bool writeDicomFrame(CDicomFile* file, short frame, const CMedIOFrame& f)
 {
   ENTER();

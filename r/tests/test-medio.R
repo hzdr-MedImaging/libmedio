@@ -415,10 +415,10 @@ fails(writeMedio(medioImage(values, attributes = list(PatientWeight = sum)), out
 fails(writeMedio(medioImage(values, attributes = list(ECAT7 = list(1, 2))), out), "invalid header attributes")
 fails(writeMedio(values, file.path(dir, "image.xyz")), "unknown file format")
 fails(writeMedio(values, file.path(dir, "image.xyz"), format = "micropet"), "cannot be written")
-# a DICOM series holds PET images only so far: other modalities are refused
-fails(writeMedio(medioImage(values, attributes = list(DICOM = list(Modality = "CT"))), file.path(dir, "series"),
+# a DICOM series holds PET, CT or MR images: other modalities are refused
+fails(writeMedio(medioImage(values, attributes = list(DICOM = list(Modality = "NM"))), file.path(dir, "series"),
                  format = "dicom"),
-      "images of the modality CT cannot be written yet")
+      "images of the modality NM cannot be written yet")
 # the name of a directory tells no format
 fails(writeMedio(values, file.path(dir, "series")), "unknown file format")
 fails(writeMedio(values, file.path(dir, "image.xyz"), format = "xyz"), "unknown format 'xyz'")

@@ -327,7 +327,7 @@ class CMedIOData : public QFile {
 
     //---------------------------------------------------------------------------------------
     // Writing new files of any writable format (ECAT7, NIfTI, Philips, Interfile, HDF5,
-    // DICOM series of PET images): create the object
+    // DICOM series of PET, CT and MR images): create the object
     // with CMedIODataFactory::createForWriting(), check fileNames() for existing files,
     // open() it for writing, write the main header with writeMainHeader() and the frames
     // with writeVolume(), and removeFiles() if writing fails. A DICOM series is the

@@ -1262,17 +1262,17 @@ void TestMedioConvert::dicomTargetDirectory()
            QStringList() << "empty" << "image.dicom" << "image.v" << "notes");
 }
 
-// what is not written as DICOM series: images of another modality than PT, and a series
-// into the directory of its source
+// what is not written as DICOM series: images of another modality than PT, CT and MR, a
+// multi-frame image of a CT or MR series, and a series into the directory of its source
 void TestMedioConvert::dicomTargetErrors()
 {
   const QString fixtures = QString(MEDIO_DICOM_FIXTURE_DIR) + "/series";
   QVERIFY(QDir(m_tmp.path()).mkpath("dicom-errors"));
   const QDir dir(m_tmp.filePath("dicom-errors"));
 
-  // CT and MR images, and images without a modality of their own (OT)
+  // images without a modality of their own (OT), NM and RT Dose images
   struct Case { const char* series; const char* modality; };
-  const Case cases[] = { { "ct-tilted", "CT" }, { "mr-temporal", "MR" }, { "single-slice", "OT" } };
+  const Case cases[] = { { "single-slice", "OT" }, { "nm-tomo", "NM" }, { "rt-dose", "RTDOSE" } };
   for(unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
   {
     const Result result = run(tool("medioConvert"), QStringList() << "-f" << "dicom" << fixtures + "/" + cases[i].series
@@ -1280,9 +1280,26 @@ void TestMedioConvert::dicomTargetErrors()
     QVERIFY2(result.exitCode == 1, cases[i].series);
     QVERIFY2(result.error.contains(QString("images of the modality %1 cannot be written yet").arg(cases[i].modality)),
              qPrintable(result.error));
-    QVERIFY2(result.error.contains("only PET images"), qPrintable(result.error));
+    QVERIFY2(result.error.contains("only PET, CT and MR images"), qPrintable(result.error));
+  }
+  foreach(const QString& series, QStringList() << "ct-tilted" << "mr-temporal")
+  {
+    const Result result = run(tool("medioConvert"), QStringList() << fixtures + "/" + series << dir.filePath(series + ".dcm"));
+    QVERIFY2(result.exitCode == 1, qPrintable(series));
+    QVERIFY2(result.error.contains("a multi-frame image of the modality"), qPrintable(result.error));
   }
   QVERIFY(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+
+  // CT and MR series are written as series of their images, with the frames of the source
+  QVERIFY(QDir(m_tmp.path()).mkpath("dicom-ct-mr"));
+  const QDir written(m_tmp.filePath("dicom-ct-mr"));
+  foreach(const QString& series, QStringList() << "ct-tilted" << "mr-temporal" << "enhanced-mr")
+  {
+    const Result result = run(tool("medioConvert"), QStringList() << "-f" << "dicom" << fixtures + "/" + series
+                                                                   << written.filePath(series));
+    QVERIFY2(result.exitCode == 0, qPrintable(series + ": " + result.error));
+    QCOMPARE(difference(fixtures + "/" + series, written.filePath(series), CMedIOData::DICOM), QString());
+  }
 
   // a series of PET images is written as a new series (with medioConvert: there is no
   // program dicom2dicom), but not into its own directory
