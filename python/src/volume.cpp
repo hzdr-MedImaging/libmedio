@@ -1343,7 +1343,7 @@ completed, there is no new file (OSError). A DICOM series gets its directory (a
 multi-frame image, a name with the extension .dcm: its file) now, if all
 of its frames were written (otherwise ValueError, and nothing is written); an existing
 directory is replaced only if it is empty or holds nothing but the images of one DICOM
-series (otherwise OSError).
+series that can be removed (otherwise OSError).
 )doc")
     .def("__enter__", [](py::object self) { return self; }, py::sig("def __enter__(self) -> File"))
     .def("__exit__", [](MedIOFile& self, const py::object& type, const py::object&, const py::object&) {

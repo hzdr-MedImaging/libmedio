@@ -607,7 +607,9 @@ Limits:
 - An existing directory is replaced if it is empty or holds nothing but the
   images of one DICOM series, and only when the new series is complete. A
   series is not written into a directory with other files or sub directories,
-  not over a file, and not into a directory whose parent does not exist.
+  not over a file or a link (also not a link to the directory of a series,
+  whose images would be removed), and not into a directory whose parent does
+  not exist.
 - **Access rights** (Unix): the directory and its files are created like every
   new directory and file, with the rights the umask of the process gives
   (`0777 & ~umask` and `0666 & ~umask`: `drwxrwx---` and `-rw-rw----` with the
@@ -616,6 +618,25 @@ Limits:
   takes its access rights, with its set-group-ID and sticky bits, as a file
   that replaces one does; the files in it are new files with the rights of the
   umask. Its owner and group are those of a new directory.
+
+  As for a file, the rights of the parent directory decide whether a directory
+  can be replaced, not its own: also one that is not writable (e.g. `0550`,
+  `0500`) is replaced, and the new directory has its rights. The directory that
+  is replaced is removed with all of its images; nothing of it is left, also not
+  under another name. Its images need no rights for that, and a directory of
+  the process that is not writable gets the rights of its owner before it is
+  removed (it has been replaced already). Whether this can be done is checked
+  before anything is written, when the series is opened and again before it
+  gets its directory: a directory whose images the process cannot remove (one
+  of another user that is not writable for the process, or one with the
+  sticky bit whose images belong to others) is not replaced, and the series
+  is refused with the reason (`cannot replace the directory …: its images
+  cannot be removed`; in Python an `OSError`), as is one that cannot be read,
+  whose images cannot be checked (`the directory … cannot be read: it is not
+  replaced`). The existing directory stays as it is then, and nothing is
+  written (all or nothing). Should the directory be changed after the last
+  check so that it cannot be removed, the new series stays and a warning
+  names the directory that is left.
 
 ### The images
 

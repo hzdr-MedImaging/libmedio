@@ -29,8 +29,10 @@
 
 #ifdef Q_OS_UNIX
 #include <cstdio>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 #endif
 
 namespace MedIOFileMode {
@@ -107,6 +109,72 @@ bool apply(const QString& path, quint32 mode)
   Q_UNUSED(mode);
   return false;
 #endif
+}
+
+bool canList(const QString& directory)
+{
+#ifdef Q_OS_UNIX
+  // (the rights of the effective user, as for opening the directory)
+  return ::faccessat(AT_FDCWD, QFile::encodeName(directory).constData(), R_OK | X_OK, AT_EACCESS) == 0;
+#else
+  const QFileInfo info(directory);
+  return info.isDir() && info.isReadable();
+#endif
+}
+
+bool canEmpty(const QString& directory)
+{
+#ifdef Q_OS_UNIX
+  const QByteArray name = QFile::encodeName(directory);
+  struct stat status;
+  if(::lstat(name.constData(), &status) != 0 || S_ISDIR(status.st_mode) == false)
+    return false;
+
+  // a directory of the process: it can give itself the rights it needs (removeDirectory())
+  const uid_t user = ::geteuid();
+  if(status.st_uid == user)
+    return true;
+  if(::faccessat(AT_FDCWD, name.constData(), R_OK | W_OK | X_OK, AT_EACCESS) != 0)
+    return false;
+
+  // with the sticky bit only the owners of a file and of the directory can remove the file
+  if((status.st_mode & S_ISVTX) != 0 && user != 0) {
+    const QStringList entries = QDir(directory).entryList(QDir::AllEntries | QDir::Hidden | QDir::System |
+                                                          QDir::NoDotAndDotDot);
+    foreach(const QString& entry, entries) {
+      struct stat file;
+      if(::lstat(QFile::encodeName(QDir(directory).filePath(entry)).constData(), &file) != 0 || file.st_uid != user)
+        return false;
+    }
+  }
+  return true;
+#else
+  Q_UNUSED(directory);
+  return true;
+#endif
+}
+
+bool removeDirectory(const QString& directory)
+{
+  const QFileInfo info(directory);
+  if(info.isSymLink())
+    return QFile::remove(directory);
+  if(info.exists() == false)
+    return true;
+
+#ifdef Q_OS_UNIX
+  // the files of a directory can be removed if the directory is writable (and searchable);
+  // one of the process gets these rights, whatever it had (it is removed)
+  const QByteArray name = QFile::encodeName(directory);
+  struct stat status;
+  if(::lstat(name.constData(), &status) == 0 && S_ISDIR(status.st_mode) && status.st_uid == ::geteuid() &&
+     (status.st_mode & S_IRWXU) != S_IRWXU)
+    apply(directory, static_cast<quint32>(status.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO | S_ISGID | S_ISVTX)) | S_IRWXU);
+#endif
+
+  QDir(directory).removeRecursively();
+  const QFileInfo left(directory);
+  return left.exists() == false && left.isSymLink() == false;
 }
 
 bool replace(const QString& fileName, const QString& temporaryName)
