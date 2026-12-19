@@ -303,6 +303,17 @@ bool dicomMatrixFromFrame(const CMedIOFrame& f, QByteArray& data, CMedIOHeader*&
 bool dicomMainHeaderFromFrame(const CMedIOFrame& f, CMedIOHeader*& header);
 bool writeDicomFrame(CDicomFile* file, short frame, const CMedIOFrame& f);
 
+//! The voxel order a volume is written with as the images of a DICOM series
+//! (CMedIOVolume::reorient()): its slices stay its slices, with the rows and columns
+//! DICOM images of that plane usually have. Transversal slices are "LPI", the order of
+//! the frames of all formats (rows to the left of the patient, columns to the back,
+//! slices from head to feet), so that nothing changes for them; coronal slices have their
+//! rows to the left and their columns to the feet, sagittal ones their rows to the back
+//! and their columns to the feet, in the order of the slices of the volume. So a coronal
+//! or sagittal series, e.g. of an MR scanner, is written with its slices, not as
+//! transversal images cut through them.
+QString dicomVoxelOrder(const CMedIOVolume& volume);
+
 } // namespace MedIOMatrix
 
 #endif // CMEDIOMATRIX_H

@@ -85,8 +85,9 @@ for(int k=0; k < frames.size(); k++) {
   of their files. Their volumes are the frames 1..n, with
   the slices in the order of their positions, the scale factor of every slice
   and the affine of the series, which can have oblique axes like the one of a
-  NIfTI file. New series are written as PET images (modality PT; images of
-  other modalities are refused so far) into a new directory, which gets its
+  NIfTI file. New series are written as PET images (modality PT), or as CT or
+  MR images if their attributes say so (images of other modalities are
+  refused), into a new directory, which gets its
   name when the series is closed with all of its frames; the values are 16 bit
   integers with a scale factor per slice.
 - Without a format, `readMainHeader(header)` and `readMatrix(data, header, frame)`

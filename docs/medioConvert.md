@@ -2,7 +2,7 @@
 The command line tool `medioConvert` converts a complete image file of any
 format libmedio reads (ECAT7, NIfTI, Philips, Interfile, microPET, HDF5, DICOM
 series) into any format it writes (ECAT7, NIfTI, Philips, Interfile, HDF5, DICOM
-series of PET images):
+series of PET, CT and MR images):
 ```bash
 medioConvert [-f|--format ecat|nifti|philips|interfile|hdf5|dicom] [--layout medio|itk|minc]
              [--resample[=linear|nearest] | --no-resample] [--oblique-tolerance=<voxels>]
@@ -25,9 +25,9 @@ A DICOM series is given as its directory or as one of its files, see
 A DICOM series is written with `--format dicom` (or by `<source>2dicom`) into
 the directory given as output, as the name of a directory tells no format:
 `medioConvert --format dicom pet.v study/pet-new/`. Written are PET images
-(modality PT), one file per slice (`IM000001.dcm`, ...); a source of another
-modality, e.g. a CT or MR series, is refused, see
-[Writing series](dicom.md#writing-series). The directory gets its name when
+(modality PT), one file per slice (`IM000001.dcm`, ...); a CT or MR series is
+written as CT or MR images, a source of another modality (NM, RT Dose, ...) is
+refused, see [Writing series](dicom.md#writing-series). The directory gets its name when
 the series is complete. An existing directory is replaced if it is empty or
 holds nothing but the images of one DICOM series; a series is not written into
 a directory with other files, and not into the directory of its input.

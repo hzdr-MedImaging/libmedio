@@ -499,15 +499,18 @@ if(series->open(QIODevice::WriteOnly) &&
 }
 ```
 
-### Only PET images so far
+### PET, CT and MR images
 
 The images are written as PET images (Positron Emission Tomography Image
-Storage, modality `PT`), which is what the other formats of libmedio hold. An
-image that says it is of another modality (`Modality` in the section `DICOM`
-of its attributes, e.g. a CT or MR series that was read or converted) is
-refused with the reason in `openError()`, and nothing is written: its images
-would need the modules of their own information object. Writing MR and CT
-series is to follow. A PET series that was read from a multi-frame image
+Storage, modality `PT`), which is what the other formats of libmedio hold,
+unless the image says it is a CT or MR image (`Modality` `CT` or `MR` in the
+section `DICOM` of its attributes, as a CT or MR series that was read has it,
+or `CDicomMainHeader::setModality()`): then they are CT images (CT Image
+Storage) or MR images (MR Image Storage), see
+[CT and MR images](#ct-and-mr-images). An image of another modality (NM, RT
+Dose, `OT`, ...) is refused with the reason in `openError()`, and nothing is
+written: its images would need the modules of their own information object.
+A PET series that was read from a multi-frame image
 (Enhanced PET, a legacy converted image) is written as a series of single PET
 images, one file per frame of the source: with the elements of its frames, but
 without its functional groups and dimensions, and with the times of its frames
@@ -584,7 +587,9 @@ Limits:
 - The image has no Conversion Source Attributes, which refer to the single
   images a legacy converted image was made of: the images libmedio makes it of
   are no stored instances.
-- MR and CT images are not written, as for series of single images.
+- Only PET series are written as multi-frame image: a CT or MR series is
+  refused with the reason (it is written as a series of single images, into a
+  directory). The legacy converted images of CT and MR are to follow.
 - Checked with `dciodvfy` (no errors for the images written of the test data),
   pydicom and highdicom, which read the images; `dcm2niix` reads their volumes
   and frames.
@@ -756,6 +761,86 @@ Limits of what is written, known from checking the series with `dciodvfy`
   (0018,9701), and a warning is logged: set `DecayCorrection` (and the values)
   as the series is to say it.
 
+### CT and MR images
+
+A series whose attributes say `Modality` `CT` or `MR` is written as a series of
+CT or MR images, one file per slice like a PET series, with the elements of its
+source (section `DICOM`). This is made for series that were read from DICOM and
+are written again, e.g. after their values were changed; the other formats of
+libmedio hold PET images and have no modality.
+
+- **Stored values**: the images have the stored values of the volume if these
+  are 16 bit integers, signed or unsigned (Pixel Representation), with the
+  scale factor of every slice as Rescale Slope and the intercept of the volume
+  as Rescale Intercept, so that a CT series with unsigned values and the
+  intercept -1024 is written as it was read. Unsigned values have the number of
+  bits they need, at least 12 (Bits Stored; the reader gives the values, not
+  the number of their bits), signed ones 16. Other values (floating point
+  numbers, values of images with different intercepts, which are read as
+  float32) are rounded to signed 16 bit integers with a Rescale Slope of every
+  image and the intercept 0, like the values of PET images.
+- **Scaling of MR images**: an MR image has no elements for a scaling in its
+  definition. It is written with Rescale Slope and Intercept, as many scanners
+  do it, only if its values have a scaling (a scale factor other than 1, an
+  intercept, or rounded values); otherwise without them and without a Rescale
+  Type.
+- **Elements an image needs**: those of the patient, study, series and frame of
+  reference as for PET images, Patient Position, and with or without a value
+  KVP and Acquisition Number (CT), Scan Options, MR Acquisition Type,
+  Repetition Time, Echo Time and Echo Train Length (MR). Three elements need a
+  value that only the source can give; an image without them gets the value
+  that says the least, and a warning is logged once: Image Type gets three
+  values (`DERIVED\SECONDARY`, and `AXIAL` for CT or `OTHER` for MR as third
+  value), an MR image Scanning Sequence `RM` and Sequence Variant `NONE`.
+- **No elements of PET images**: no Image Index, Number of Slices, Series Type,
+  Units, Frame Reference Time, Actual Frame Duration, decay correction or
+  radiopharmaceutical.
+- **Dates and times** are those of the source: no Series Date and Time and no
+  acquisition time is made up (a PET image needs them). The images keep the
+  Acquisition DateTime of the attributes unless they have an Acquisition Date
+  or Time of their own.
+- **Several volumes** (the temporal positions, phases or echoes of an MR
+  series) are told apart by the elements of their source, which are written
+  with their images (Temporal Position Identifier, Trigger Time, Echo Time,
+  acquisition times), and by their Instance Numbers, which follow the frames:
+  the series is read with its volumes in the order they were written in. Start
+  and duration of a frame have no elements of their own in CT and MR images.
+- **Slices**: see [The slices of a volume](#the-slices-of-a-volume) below: a
+  coronal or sagittal series keeps its slices.
+
+Limits:
+
+- A series read from an Enhanced MR or Enhanced CT image is written as single
+  MR or CT images with the functional groups that are no part of the layout as
+  they are (e.g. the MR Echo Sequence): they are not translated into the
+  elements of single images (Echo Time, Repetition Time, ...), which are
+  written without a value then. `dcm2niix` reads such a sequence in a single
+  image and takes its values as echoes.
+- CT and MR series are not written as multi-frame image, see above.
+- Checked with `dciodvfy` (the written images of the test series have none of
+  the errors of missing elements their sources have; it reports the missing
+  Laterality of the series, as for PET images, and elements of the source that
+  are no part of the objects) and `dcm2niix`, which reads the written series
+  with the values and, for the same order of the Instance Numbers, the affine
+  of their sources.
+
+### The slices of a volume
+
+The images of a series are the slices of the volume that is written, for all
+modalities:
+
+- Transversal slices are written from head to feet, with their rows to the left
+  of the patient and their columns to the back (the voxel order `LPI` of ECAT7
+  frames, see `CMedIOVolume::reorient()`), whatever the voxel order of the
+  volume is.
+- Coronal slices are written as coronal images, with their rows to the left and
+  their columns to the feet, sagittal slices as sagittal images, with their
+  rows to the back and their columns to the feet, in the order of the slices of
+  the volume. So a coronal or sagittal series, e.g. of an MR scanner, keeps its
+  slices with their thickness and their stored values, instead of being
+  written as transversal images cut through them.
+- Oblique slices count as those of the patient axis they are closest to.
+
 ## Classes
 
 | Class | |
@@ -798,6 +883,13 @@ numpy makes of the files pydicom reads. So is a whole body PET series with
 continuous bed motion (`pet-bed-motion`), whose slices have times and factors
 of their own; the values of the slices are compared with the elements pydicom
 reads from the images (`dicom_section.py`).
+
+CT and MR series written by libmedio are compared with the volumes pydicom and
+numpy give of the CT and MR series of the fixtures (`series.json`): every image
+with its position, stored values, sign and scaling, also the coronal and
+sagittal series and those read from Enhanced MR images
+(`python/tests/test_dicom_write.py`), and they are read image by image in
+`testDicomWriter.cpp` (`ctAndMrSeries`, `ctAndMrImages`, `slices`).
 
 Multi-frame images written by libmedio are read element by element
 (`testDicomWriter.cpp`: the functional groups, the dimensions, the pixels of

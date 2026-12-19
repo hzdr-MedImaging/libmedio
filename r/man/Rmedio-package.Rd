@@ -26,7 +26,7 @@
   Reads and writes medical imaging data with the 'libmedio' C++ library
   (\url{https://github.com/hzdr-MedImaging/libmedio}): images of the
   formats used in nuclear medicine, ECAT7, NIfTI, Philips PET, Interfile,
-  DICOM image series (written: PET images), Siemens Concorde microPET
+  DICOM image series (written: PET, CT and MR images), Siemens Concorde microPET
   (read only) and, if the
   package was built with the HDF5 library (\code{\link{medioHDF5}}), HDF5.
 }

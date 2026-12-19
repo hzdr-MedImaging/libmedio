@@ -162,9 +162,10 @@ with pmedio.create("study/copy", like=f, format=pmedio.Format.DICOM) as out:   #
         out.write_volume(f.read_volume(n), n)
 ```
 - Written are PET images (modality PT), one file per slice with 16 bit
-  integers and a scale factor per slice; an image whose attributes give
-  another modality (`attributes["DICOM"]["Modality"]`, e.g. a CT or MR series
-  that was loaded) raises a `ValueError`. MR and CT series are to follow.
+  integers and a scale factor per slice. An image whose attributes say `CT` or
+  `MR` (`attributes["DICOM"]["Modality"]`, as a CT or MR series that was
+  loaded has it) is written as CT or MR images, with its slices and its stored
+  values; another modality raises a `ValueError`.
 - The directory gets its name when the file is closed and all of its frames
   (`frames=n`, with `like` those of the source) were written: a series without
   all of them raises a `ValueError` on `close()` and leaves nothing behind.

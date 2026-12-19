@@ -445,7 +445,18 @@ bool CMedIOData::writeVolume(const CMedIOVolume& volume, short frame)
       case CMedIOData::Interfile: f.frameAttributes.remove("Interfile"); break;
       default: break;
     }
-    result = MedIOMatrix::writeFrame(this, frame, f, &m_bResampled);
+    // A frame has its voxels in the order of ECAT7 frames, with transversal slices. The
+    // images of a DICOM series are the slices of the volume: a volume of coronal or
+    // sagittal slices keeps them (see MedIOMatrix::dicomVoxelOrder()).
+    if(dataFormat() == CMedIOData::DICOM) {
+      const QString order = MedIOMatrix::dicomVoxelOrder(volume);
+      if(order != f.volume.orientation()) {
+        f.volume = volume;
+        result = f.volume.reorient(order);
+      }
+    }
+    if(result)
+      result = MedIOMatrix::writeFrame(this, frame, f, &m_bResampled);
   }
   m_iErrStatus = result ? MERR_Ok : MERR_Unspecified;
   RETURN(result);
