@@ -491,8 +491,13 @@ bool CDicomSeriesWriter::canWriteInto(const QString& directory, QString& error)
   } else if(info.exists() == false) {
     if(info.absoluteDir().exists() == false)
       error = QString("the directory %1 does not exist").arg(info.absoluteDir().path());
+  } else if(info.isSymLink()) {
+    // (replacing it would remove the images of the directory it leads to, not the link)
+    error = QString("%1 is a link: it is not replaced by a DICOM series").arg(directory);
   } else if(info.isDir() == false) {
     error = QString("%1 is a file: a DICOM series is written into a directory of its own").arg(directory);
+  } else if(MedIOFileMode::canList(directory) == false) {
+    error = QString("the directory %1 cannot be read: it is not replaced").arg(directory);
   } else {
     // an existing directory is replaced: only the images of one series
     const QFileInfoList entries = entriesOf(directory);
@@ -511,6 +516,11 @@ bool CDicomSeriesWriter::canWriteInto(const QString& directory, QString& error)
         error = QString("the directory %1 holds other files than the images of one DICOM series: it is not replaced")
                 .arg(directory);
     }
+    // it is removed with all of its images when the new series takes its place: nothing of
+    // it may be left. (One that is not writable can be emptied if it belongs to the
+    // process, see MedIOFileMode::removeDirectory(); an empty one can always be removed.)
+    if(error.isEmpty() && entries.isEmpty() == false && MedIOFileMode::canEmpty(directory) == false)
+      error = QString("cannot replace the directory %1: its images cannot be removed").arg(directory);
   }
 
   RETURN(error.isEmpty());
@@ -1790,13 +1800,18 @@ bool CDicomSeriesWriter::finish(QString& error)
     }
     if(error.isEmpty() && QDir().rename(m_temporary, m_directory) == false) {
       error = QString("cannot rename the directory %1 to %2").arg(m_temporary, m_directory);
-      // (so that it can be removed)
+      // (its own rights again; abort() removes it)
       if(changed)
         MedIOFileMode::apply(m_temporary, own);
-      if(replaced.isEmpty() == false)
-        QDir().rename(replaced, m_directory);
+      if(replaced.isEmpty() == false && QDir().rename(replaced, m_directory) == false)
+        error += QString("; the series that was there is now %1").arg(replaced);
     } else if(error.isEmpty() && replaced.isEmpty() == false) {
-      QDir(replaced).removeRecursively();
+      // the series that was replaced, whatever its rights were: the new directory has them
+      // now. canWriteInto() made sure that it can be removed; should it be changed in the
+      // meantime, the new series stays and what is left is named.
+      if(MedIOFileMode::removeDirectory(replaced) == false)
+        W("the series that %s replaces cannot be removed completely: what is left of it is in %s",
+          qPrintable(m_directory), qPrintable(replaced));
     }
   }
 
@@ -1825,8 +1840,8 @@ void CDicomSeriesWriter::abort()
 
   if(m_pixels.isOpen())
     m_pixels.close();
-  if(m_temporary.isEmpty() == false)
-    QDir(m_temporary).removeRecursively();
+  if(m_temporary.isEmpty() == false && MedIOFileMode::removeDirectory(m_temporary) == false)
+    W("cannot remove the temporary directory %s", qPrintable(m_temporary));
   m_temporary.clear();
   m_directory.clear();
   m_bMultiFrame = false;

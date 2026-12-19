@@ -894,6 +894,75 @@ def test_access_rights_of_saved_files(tmp_path, mask):
         os.umask(previous)
 
 
+def _series_image(offset=0):
+    return pmedio.Image(np.arange(24, dtype=np.float32).reshape(4, 3, 2) + offset,
+                        affine=np.diag([2.0, 2.0, 3.0, 1.0])[:3], frame_start=[0.0], frame_duration=[60.0])
+
+
+@pytest.mark.skipif(os.name != "posix", reason="access rights: on Unix")
+@pytest.mark.parametrize(("rights", "images"), [(0o550, None), (0o500, None), (0o770, 0o440)])
+def test_save_replaces_series_that_is_not_writable(tmp_path, rights, images):
+    """A DICOM series replaces an existing directory that is not writable as one that is
+    (the rights of its parent decide, as for a file): the new directory has its rights, and
+    nothing of the old one is left beside it, also not under another name. A writable
+    directory of images that are not writable (0440) for comparison."""
+    previous = os.umask(0o007)
+    try:
+        path = tmp_path / "series"
+        pmedio.save(path, _series_image(), format=pmedio.Format.DICOM)
+        for image in path.iterdir() if images is not None else []:
+            os.chmod(image, images)
+        os.chmod(path, rights)
+        try:
+            pmedio.save(path, _series_image(1), format=pmedio.Format.DICOM, overwrite=True)
+            replaced = stat.S_IMODE(os.stat(path).st_mode)
+        finally:
+            # (so that the directories of the test can be removed)
+            for directory in tmp_path.iterdir():
+                os.chmod(directory, 0o750)
+    finally:
+        os.umask(previous)
+    assert replaced == rights
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["series"]
+    assert {stat.S_IMODE(os.stat(image).st_mode) for image in path.iterdir()} == {0o660}
+    np.testing.assert_allclose(pmedio.load(path).data[..., 0], _series_image(1).data[..., 0], rtol=1e-5)
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0,
+                    reason="a directory that cannot be read: on Unix, not as super user (who can read every directory)")
+def test_save_does_not_replace_series_that_cannot_be_read(tmp_path):
+    """A directory whose images cannot be listed, and so cannot be checked to be one series,
+    is not replaced: the series is refused before anything is written."""
+    path = tmp_path / "series"
+    pmedio.save(path, _series_image(), format=pmedio.Format.DICOM)
+    images = sorted(entry.name for entry in path.iterdir())
+    os.chmod(path, 0o300)
+    try:
+        with pytest.raises(OSError, match="cannot be read: it is not replaced"):
+            pmedio.save(path, _series_image(1), format=pmedio.Format.DICOM, overwrite=True)
+    finally:
+        os.chmod(path, 0o750)
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["series"]
+    assert sorted(entry.name for entry in path.iterdir()) == images
+    np.testing.assert_allclose(pmedio.load(path).data[..., 0], _series_image().data[..., 0], rtol=1e-5)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="links: on Unix")
+def test_save_does_not_replace_link_to_series(tmp_path):
+    """A link to the directory of a series is not replaced: the images of the directory it
+    leads to are kept."""
+    target = tmp_path / "target"
+    pmedio.save(target, _series_image(), format=pmedio.Format.DICOM)
+    images = sorted(entry.name for entry in target.iterdir())
+    (tmp_path / "series").symlink_to(target)
+    with pytest.raises(OSError, match="is a link"):
+        pmedio.save(tmp_path / "series", _series_image(1), format=pmedio.Format.DICOM, overwrite=True)
+    assert (tmp_path / "series").is_symlink()
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["series", "target"]
+    assert sorted(entry.name for entry in target.iterdir()) == images
+    np.testing.assert_allclose(pmedio.load(target).data[..., 0], _series_image().data[..., 0], rtol=1e-5)
+
+
 def test_save_frame_attributes(tmp_path):
     """save() stores the attributes of the frames ("Frames") with the frames: an image keeps
     the decay factors of an ECAT7 file through an HDF5 file and back."""

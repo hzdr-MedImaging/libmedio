@@ -141,8 +141,8 @@ for(int k=0; k < frames.size(); k++) {
   and `removeFiles()` removes them if writing fails. On Unix, new files and
   directories have the access rights the umask of the process gives
   (`0666 & ~umask`, `0777 & ~umask`), and a file or directory that replaces an
-  existing one takes its access rights in every format, whether a file was
-  writable or not. ECAT7, Philips, NIfTI and Interfile files replace existing
+  existing one takes its access rights in every format, whether a file (or the
+  directory of a DICOM series, which is removed completely) was writable or not. ECAT7, Philips, NIfTI and Interfile files replace existing
   files when they are opened for writing (ECAT7, Philips and NIfTI files remove
   them and create new ones), so that these are gone if writing fails; the
   directory of a DICOM series, the file of a multi-frame DICOM image and HDF5

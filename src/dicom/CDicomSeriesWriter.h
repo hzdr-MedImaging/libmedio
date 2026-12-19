@@ -153,7 +153,9 @@ class CDicomSeriesWriter
 
     //! @brief true if a series can be written into the directory: there is no such path
     //!        (but its parent directory), or it is a directory that is empty or holds
-    //!        nothing but the images of one DICOM series, which are replaced
+    //!        nothing but the images of one DICOM series, which are replaced. It is no
+    //!        link, the process can read it and can remove all of its images
+    //!        (MedIOFileMode::canEmpty()), also of one that is not writable.
     static bool canWriteInto(const QString& directory, QString& error);
 
     //! @brief true if the rows and columns of the volume are orthogonal and its slices

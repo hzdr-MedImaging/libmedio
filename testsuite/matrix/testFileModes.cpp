@@ -39,6 +39,7 @@
 #include <QFileInfo>
 #include <QRegExp>
 #include <QScopedPointer>
+#include <QSet>
 #include <QTemporaryDir>
 
 #include "CMedIOData.h"
@@ -51,6 +52,7 @@
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -112,6 +114,34 @@ int modeOf(const QString& path)
     return -1;
   return int(status.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO | S_ISUID | S_ISGID | S_ISVTX));
 }
+
+// the inode numbers of the files in a directory: which files they are
+QSet<quint64> inodesOf(const QString& directory)
+{
+  QSet<quint64> inodes;
+  foreach(const QString& entry, QDir(directory).entryList(QDir::Files | QDir::Hidden | QDir::System))
+  {
+    struct stat status;
+    if(::lstat(QFile::encodeName(QDir(directory).filePath(entry)).constData(), &status) == 0)
+      inodes.insert(quint64(status.st_ino));
+  }
+  return inodes;
+}
+
+// sets the effective user of the process and restores the super user
+class EffectiveUser
+{
+  public:
+    explicit EffectiveUser(uid_t user) : m_set(::seteuid(user) == 0) {}
+    ~EffectiveUser() { if(m_set && ::seteuid(0) != 0) qFatal("the super user cannot be restored"); }
+    bool isSet() const { return m_set; }
+
+  private:
+    EffectiveUser(const EffectiveUser&);
+    EffectiveUser& operator=(const EffectiveUser&);
+
+    bool m_set;
+};
 
 QStringList entriesOf(const QString& directory)
 {
@@ -197,6 +227,11 @@ class TestFileModes : public QObject
     void groupDirectory();
     void nothingLeft_data();
     void nothingLeft();
+    void removeDirectory();
+    void replacedUnwritable_data();
+    void replacedUnwritable();
+    void notReplaced_data();
+    void notReplaced();
 };
 
 void TestFileModes::initTestCase()
@@ -230,6 +265,11 @@ void TestFileModes::groupDirectory_data() {}
 void TestFileModes::groupDirectory() { QSKIP("the access rights of new files are tested on systems with a umask"); }
 void TestFileModes::nothingLeft_data() {}
 void TestFileModes::nothingLeft() { QSKIP("the access rights of new files are tested on systems with a umask"); }
+void TestFileModes::removeDirectory() { QSKIP("the access rights of new files are tested on systems with a umask"); }
+void TestFileModes::replacedUnwritable_data() {}
+void TestFileModes::replacedUnwritable() { QSKIP("the access rights of new files are tested on systems with a umask"); }
+void TestFileModes::notReplaced_data() {}
+void TestFileModes::notReplaced() { QSKIP("the access rights of new files are tested on systems with a umask"); }
 
 #else
 
@@ -586,6 +626,217 @@ void TestFileModes::nothingLeft()
     QCOMPARE(entriesOf(name), images);
   else
     QCOMPARE(QFileInfo(name).size(), size);
+}
+
+//-----------------------------------------------------------------------------------------
+// MedIOFileMode::removeDirectory() removes a directory of the process with its files also
+// if it is not writable (the rights of the files do not count), a link but not what it
+// leads to; canEmpty() tells whether it can.
+
+void TestFileModes::removeDirectory()
+{
+  const Umask umask(0022);
+  int directoryMode = 0, fileMode = 0;
+  const QString base = m_tmp.filePath("remove");
+  if(makeDirectory(base, 0022, directoryMode, fileMode) == false)
+    QSKIP("the file system has no access rights of the umask");
+
+  const int modes[] = { 0755, 0555, 0500, 0300, 0000, 01555 };
+  for(int m = 0; m < int(sizeof(modes) / sizeof(modes[0])); m++)
+  {
+    const QString directory = QDir(base).filePath(QString("directory-%1").arg(modes[m], 0, 8));
+    QVERIFY(QDir().mkdir(directory));
+    for(int f = 0; f < 3; f++)
+    {
+      QFile file(QDir(directory).filePath(QString("file-%1").arg(f)));
+      QVERIFY(file.open(QIODevice::WriteOnly) && file.write("data") == 4);
+      file.close();
+      QCOMPARE(::chmod(QFile::encodeName(file.fileName()).constData(), f == 0 ? 0644 : 0444), 0);
+    }
+    QCOMPARE(::chmod(QFile::encodeName(directory).constData(), static_cast<mode_t>(modes[m])), 0);
+    QVERIFY2(MedIOFileMode::canEmpty(directory), qPrintable(QString::number(modes[m], 8)));
+    QVERIFY2(MedIOFileMode::removeDirectory(directory), qPrintable(QString::number(modes[m], 8)));
+    QVERIFY(QFileInfo(directory).exists() == false);
+  }
+
+  // a link: removed, what it leads to stays
+  const QString target = QDir(base).filePath("target");
+  QVERIFY(QDir().mkdir(target));
+  QFile file(QDir(target).filePath("file"));
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  file.close();
+  const QString link = QDir(base).filePath("link");
+  QVERIFY(QFile::link(target, link));
+  QVERIFY(MedIOFileMode::canEmpty(link) == false);
+  QVERIFY(MedIOFileMode::removeDirectory(link));
+  QVERIFY(QFileInfo(link).isSymLink() == false && QFileInfo(link).exists() == false);
+  QCOMPARE(entriesOf(target), QStringList() << "file");
+
+  // nothing there: nothing to remove
+  QVERIFY(MedIOFileMode::removeDirectory(QDir(base).filePath("missing")));
+  QVERIFY(MedIOFileMode::canEmpty(QDir(base).filePath("missing")) == false);
+  QVERIFY(MedIOFileMode::canEmpty(file.fileName()) == false);
+  QCOMPARE(entriesOf(base), QStringList() << "target");
+}
+
+//-----------------------------------------------------------------------------------------
+// An existing directory of a series that is not writable is replaced as one that is: the
+// rights of its parent decide, and nothing of it is left, also not under another name. The
+// new directory has its rights. (Also a run as super user, who can remove every file.)
+
+void TestFileModes::replacedUnwritable_data()
+{
+  QTest::addColumn<int>("mask");
+  QTest::addColumn<int>("directoryRights");
+  QTest::addColumn<int>("imageRights");
+
+  const int masks[] = { 0007, 0022 };
+  for(int m = 0; m < 2; m++)
+  {
+    const QString umask = QString("umask %1").arg(masks[m], 3, 8, QChar('0'));
+    QTest::newRow(qPrintable("0550, " + umask)) << masks[m] << 0550 << -1;
+    QTest::newRow(qPrintable("0500, " + umask)) << masks[m] << 0500 << -1;
+    QTest::newRow(qPrintable("0555 with the sticky bit, " + umask)) << masks[m] << 01555 << -1;
+    // (for comparison: a writable directory of images that are not)
+    QTest::newRow(qPrintable("0770 with images 0440, " + umask)) << masks[m] << 0770 << 0440;
+  }
+}
+
+void TestFileModes::replacedUnwritable()
+{
+  QFETCH(int, mask);
+  QFETCH(int, directoryRights);
+  QFETCH(int, imageRights);
+  const Target& target = Targets[0];
+
+  const Umask umask(static_cast<mode_t>(mask));
+  int directoryMode = 0, fileMode = 0;
+  const QString base = m_tmp.filePath(QString("unwritable-%1-%2-%3").arg(mask).arg(directoryRights).arg(imageRights));
+  if(makeDirectory(base, mask, directoryMode, fileMode) == false)
+    QSKIP("the file system has no access rights of the umask");
+
+  QString error;
+  const QString name = QDir(base).filePath(QString::fromLatin1(target.file));
+  QVERIFY2(writeImage(name, target, true, error), qPrintable(error));
+  QVERIFY(QFileInfo(name).isDir());
+  const QStringList images = entriesOf(name);
+  const QSet<quint64> before = inodesOf(name);
+  QCOMPARE(before.size(), images.size());
+  if(imageRights >= 0)
+  {
+    foreach(const QString& image, images)
+      QCOMPARE(::chmod(QFile::encodeName(QDir(name).filePath(image)).constData(), static_cast<mode_t>(imageRights)), 0);
+  }
+  const QByteArray encoded = QFile::encodeName(name);
+  if(::chmod(encoded.constData(), static_cast<mode_t>(directoryRights)) != 0 || modeOf(name) != directoryRights)
+    QSKIP("the access rights cannot be set");
+
+  const bool written = writeImage(name, target, true, error);
+  // (so that the test directory can be removed, whatever the result is)
+  const int after = modeOf(name);
+  QVERIFY(::chmod(encoded.constData(), 0750) == 0 || QFileInfo(name).exists() == false);
+  QVERIFY2(written, qPrintable(error));
+
+  // the new series with the rights of the one it replaced; nothing else in the directory
+  QCOMPARE(entriesOf(base), QStringList() << QString::fromLatin1(target.file));
+  QVERIFY2(after == directoryRights, qPrintable(QString::number(after, 8)));
+  QCOMPARE(entriesOf(name), images);
+  QVERIFY(inodesOf(name).intersect(before).isEmpty());
+  foreach(const QString& image, entriesOf(name))
+    QCOMPARE(modeOf(QDir(name).filePath(image)), fileMode);
+  QVERIFY2(entriesOf(m_tmp.filePath("tmp")).isEmpty(), qPrintable(entriesOf(m_tmp.filePath("tmp")).join(", ")));
+}
+
+//-----------------------------------------------------------------------------------------
+// An existing directory whose images cannot be removed, which cannot be read, or which is
+// a link is not replaced: the series is refused before anything is written, and the
+// existing directory and its images are kept as they are (all or nothing). The super user
+// can read and remove every file: the directories of another user are tested with a run
+// as super user that writes as another user, the directories that cannot be read with a
+// run as another user.
+
+void TestFileModes::notReplaced_data()
+{
+  QTest::addColumn<QString>("kind");
+  QTest::addColumn<int>("rights");
+
+  QTest::newRow("cannot be read: 0300") << "own" << 0300;
+  QTest::newRow("cannot be read: 0000") << "own" << 0000;
+  QTest::newRow("a link to a series") << "link" << 0750;
+  QTest::newRow("of another user: 0755") << "other" << 0755;
+  QTest::newRow("of another user: 0555") << "other" << 0555;
+  QTest::newRow("of another user, writable with the sticky bit: 1777") << "other" << 01777;
+}
+
+void TestFileModes::notReplaced()
+{
+  QFETCH(QString, kind);
+  QFETCH(int, rights);
+  const Target& target = Targets[0];
+  const bool superUser = ::geteuid() == 0;
+  if(kind == "own" && superUser)
+    QSKIP("the super user can read every directory: tested with a run as another user");
+  if(kind == "other" && superUser == false)
+    QSKIP("a directory of another user: tested with a run as super user");
+
+  const Umask umask(0022);
+  int directoryMode = 0, fileMode = 0;
+  const QString base = m_tmp.filePath(QString("not-replaced-%1-%2").arg(kind).arg(rights));
+  if(makeDirectory(base, 0022, directoryMode, fileMode) == false)
+    QSKIP("the file system has no access rights of the umask");
+
+  QString error;
+  const QString series = QDir(base).filePath(kind == "link" ? "linked" : QString::fromLatin1(target.file));
+  QVERIFY2(writeImage(series, target, true, error), qPrintable(error));
+  const QStringList images = entriesOf(series);
+  const QSet<quint64> before = inodesOf(series);
+  const QString name = QDir(base).filePath(QString::fromLatin1(target.file));
+  if(kind == "link")
+    QVERIFY(QFile::link(series, name));
+  QStringList entries = entriesOf(base);
+
+  const QByteArray encoded = QFile::encodeName(series);
+  QCOMPARE(::chmod(encoded.constData(), static_cast<mode_t>(rights)), 0);
+  bool written = false;
+  if(kind == "other")
+  {
+    // a user who may write into the directory of the series (but is no member of the
+    // group of its files) and into the one of temporary files, but owns nothing
+    const uid_t other = 65534;
+    QCOMPARE(::chmod(QFile::encodeName(base).constData(), 0777), 0);
+    QCOMPARE(::chmod(QFile::encodeName(m_tmp.path()).constData(), 0711), 0);
+    QCOMPARE(::chmod(QFile::encodeName(m_tmp.filePath("tmp")).constData(), 0777), 0);
+    {
+      const EffectiveUser user(other);
+      QVERIFY(user.isSet());
+      QVERIFY(::geteuid() == other);
+      written = writeImage(name, target, true, error);
+    }
+    QCOMPARE(::geteuid(), uid_t(0));
+    QCOMPARE(::chmod(QFile::encodeName(m_tmp.filePath("tmp")).constData(), 0700), 0);
+    QCOMPARE(::chmod(QFile::encodeName(m_tmp.path()).constData(), 0700), 0);
+  }
+  else
+  {
+    written = writeImage(name, target, true, error);
+  }
+  QVERIFY(::chmod(encoded.constData(), 0750) == 0);
+
+  QVERIFY(written == false);
+  QCOMPARE(entriesOf(base), entries);
+  QCOMPARE(entriesOf(series), images);
+  QCOMPARE(inodesOf(series), before);
+  QCOMPARE(QFileInfo(name).isSymLink(), kind == "link");
+  QVERIFY2(entriesOf(m_tmp.filePath("tmp")).isEmpty(), qPrintable(entriesOf(m_tmp.filePath("tmp")).join(", ")));
+
+  // ... and replaced once it can be
+  if(kind != "link")
+  {
+    QVERIFY2(writeImage(name, target, true, error), qPrintable(error));
+    QCOMPARE(entriesOf(base), entries);
+    QCOMPARE(entriesOf(name), images);
+    QVERIFY(inodesOf(name).intersect(before).isEmpty());
+  }
 }
 
 #endif // Q_OS_UNIX

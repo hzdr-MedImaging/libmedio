@@ -56,6 +56,26 @@ bool read(const QString& path, quint32& mode);
 //! @return false if they cannot be set, and on systems without modes (Windows)
 bool apply(const QString& path, quint32 mode);
 
+//! @brief whether the process can list what an existing directory holds (it may read and
+//!        search it)
+bool canList(const QString& directory);
+
+//! @brief Whether removeDirectory() can remove the files in an existing directory: its
+//!        access rights allow the process to remove them, or it belongs to the process,
+//!        which can give itself these rights. In a directory with the sticky bit that does
+//!        not belong to the process, also every file in it has to belong to the process.
+//!        The rights of the files do not count. Sub directories are not looked into.
+//!        Always true on systems without modes (Windows).
+bool canEmpty(const QString& directory);
+
+//! @brief Removes a directory with everything in it. A directory that belongs to the
+//!        process gets the rights of its owner (S_IRWXU) first, so that also the files of
+//!        a directory that is not writable can be removed (the files themselves need no
+//!        rights for that); its sub directories do not. A link is removed, not what it
+//!        leads to.
+//! @return false if anything of it is left
+bool removeDirectory(const QString& directory);
+
 //! @brief Gives a complete file that was written under another name in the same
 //!        directory (unusedName()) its name. It takes the place of an existing file of
 //!        that name, whatever the rights of that file are, and gets its access rights.
