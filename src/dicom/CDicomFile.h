@@ -153,6 +153,22 @@ class CDicomFile : public CMedIOData
 
     CMedIOData::Format dataFormat() const;
 
+    //! how the pixel data of a new series is written
+    enum Compression { NoCompression = 0,   //!< as it is (explicit VR little endian), the default
+                       RLELossless          //!< compressed with RLE Lossless (PS3.5 annex G), which changes no value
+                     };
+
+    //! @brief Selects how the pixel data of the series that is written with this object
+    //!        is stored: without compression (the default) or with RLE Lossless, a
+    //!        compression without loss that needs no further library and that the common
+    //!        DICOM toolkits read (pydicom, DCMTK, GDCM). The files of a series of single
+    //!        images are usually smaller then, and a multi-frame image (".dcm") can hold
+    //!        more than the 4 GiB of pixel data a file has room for without compression.
+    //!        Set it before the volumes are written.
+    void setCompression(Compression compression);
+    //! @brief the compression new series are written with (see setCompression())
+    Compression compression() const;
+
     //! @brief the reason why the last open(), write or finish() failed (empty if it did not)
     QString openError() const;
 

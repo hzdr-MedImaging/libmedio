@@ -20,7 +20,7 @@
 
 
 //! @file CDicomCodec.h
-//! @brief private: decoders of the compressed pixel data of DICOM files
+//! @brief private: decoders of the compressed pixel data of DICOM files, and the encoder of RLE Lossless
 
 #ifndef CDICOMCODEC_H
 #define CDICOMCODEC_H
@@ -67,6 +67,15 @@ namespace DicomCodec {
 
   //! @brief decode a frame of RLE Lossless
   bool decodeRLE(const QByteArray& frame, int rows, int columns, int bytesPerValue, QByteArray& data, QString& error);
+
+  //! @brief encode a frame as RLE Lossless (PS3.5 annex G): a segment for every byte of the
+  //!        values, the most significant one first, each row compressed with the PackBits
+  //!        scheme on its own; the frame has an even number of bytes
+  //! @param data the rows x columns values of the frame, in little endian byte order
+  //! @param bytesPerValue Bits Allocated in bytes: 1, 2 or 4
+  //! @param frame set to the frame as a fragment of the pixel data holds it
+  //! @return false if the data is not that of such a frame
+  bool encodeRLE(const QByteArray& data, int rows, int columns, int bytesPerValue, QByteArray& frame);
 
   //! @brief decode a frame of JPEG Lossless (Process 14)
   bool decodeJPEGLossless(const QByteArray& frame, int rows, int columns, int bytesPerValue, QByteArray& data, QString& error);

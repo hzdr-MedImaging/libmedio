@@ -161,6 +161,59 @@ bool DicomCodec::isSupported(const QByteArray& transferSyntaxUID)
   return transferSyntaxUID == RLELossless || transferSyntaxUID == JPEGLossless || transferSyntaxUID == JPEGLosslessSV1;
 }
 
+bool DicomCodec::encodeRLE(const QByteArray& data, int rows, int columns, int bytesPerValue, QByteArray& frame)
+{
+  frame.clear();
+  if(rows < 1 || columns < 1 || (bytesPerValue != 1 && bytesPerValue != 2 && bytesPerValue != 4) ||
+     static_cast<qint64>(data.size()) != static_cast<qint64>(rows) * columns * bytesPerValue)
+    return false;
+
+  // the header: the number of segments and the offsets of up to 15 of them
+  frame.fill('\0', 64);
+  QByteArray row(columns, '\0');
+  for(int segment=0; segment < bytesPerValue; segment++) {
+    const quint32 offset = static_cast<quint32>(frame.size());
+    qToLittleEndian(offset, reinterpret_cast<uchar*>(frame.data()) + 4 + 4 * segment);
+
+    // the bytes of this significance (the most significant ones are the first segment)
+    const int byte = bytesPerValue - 1 - segment;
+    for(int y=0; y < rows; y++) {
+      const char* values = data.constData() + static_cast<qint64>(y) * columns * bytesPerValue + byte;
+      for(int x=0; x < columns; x++)
+        row[x] = values[static_cast<qint64>(x) * bytesPerValue];
+
+      // PackBits: n + 1 literal bytes after the count n (0 to 127), or a byte that is
+      // repeated 1 - n times after the count n (-1 to -127)
+      int i = 0;
+      while(i < columns) {
+        int run = 1;
+        while(i + run < columns && run < 128 && row.at(i + run) == row.at(i))
+          run++;
+        if(run >= 2) {
+          frame.append(static_cast<char>(1 - run));
+          frame.append(row.at(i));
+          i += run;
+          continue;
+        }
+        // literal bytes, up to the next run of three or more equal ones
+        const int start = i;
+        i++;
+        while(i < columns && i - start < 128 &&
+              (i + 2 >= columns || row.at(i) != row.at(i + 1) || row.at(i) != row.at(i + 2)))
+          i++;
+        frame.append(static_cast<char>(i - start - 1));
+        frame.append(row.constData() + start, i - start);
+      }
+    }
+    // (a segment has an even number of bytes)
+    if(frame.size() % 2 != 0)
+      frame.append('\0');
+  }
+  qToLittleEndian(static_cast<quint32>(bytesPerValue), reinterpret_cast<uchar*>(frame.data()));
+
+  return true;
+}
+
 bool DicomCodec::isJPEG(const QByteArray& transferSyntaxUID)
 {
   // (JPEG, JPEG-LS, JPEG 2000 and JPEG XL have the UIDs 1.2.840.10008.1.2.4.x; of them

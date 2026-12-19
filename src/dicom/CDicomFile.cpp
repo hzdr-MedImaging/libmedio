@@ -136,6 +136,16 @@ QList<CDicomFile::Series> CDicomFile::seriesOf(const QString& fileName)
   return result;
 }
 
+void CDicomFile::setCompression(Compression compression)
+{
+  m_pData->writer.setCompressed(compression == RLELossless);
+}
+
+CDicomFile::Compression CDicomFile::compression() const
+{
+  return m_pData->writer.isCompressed() ? RLELossless : NoCompression;
+}
+
 void CDicomFile::setSeriesInstanceUID(const QString& uid)
 {
   m_pData->seriesInstanceUID = uid;

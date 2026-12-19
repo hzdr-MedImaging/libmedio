@@ -45,6 +45,7 @@ class TestDicomDataSet : public QObject
     void headerDictionary();
     void transferSyntaxes();
     void codecRLE();
+    void codecRLEEncoder();
     void codecJPEGLossless();
     void fragments();
     void identify_data();
@@ -295,6 +296,68 @@ void TestDicomDataSet::codecRLE()
   QVERIFY2(error.contains("no frame of 1 x 0 values"), qPrintable(error));
   QVERIFY(DicomCodec::decodeRLE(frame, 3, 1, 3, data, error) == false);
   QVERIFY(DicomCodec::decodeRLE(frame, 65536, 65536, 2, data, error) == false);
+}
+
+// The encoder of RLE Lossless (PS3.5 annex G). The expected frames are made by hand: a
+// segment for every byte of the values, the most significant one first; every row on its
+// own; n equal bytes as the count 257 - n and the byte (2 to 128 of them), other bytes
+// as their number less one and the bytes (1 to 128 of them); segments of an even length.
+void TestDicomDataSet::codecRLEEncoder()
+{
+  QByteArray frame, data;
+  QString error;
+
+  // values of one byte: four equal ones, then four that are no run of three
+  QVERIFY(DicomCodec::encodeRLE(QByteArray::fromHex("0505050501020303"), 1, 8, 1, frame));
+  QCOMPARE(frame, rleFrame(QList<QByteArray>() << QByteArray::fromHex("FD05" "0301020303" "00")));
+  // a run of three ends the other bytes
+  QVERIFY(DicomCodec::encodeRLE(QByteArray::fromHex("0102030303"), 1, 5, 1, frame));
+  QCOMPARE(frame, rleFrame(QList<QByteArray>() << QByteArray::fromHex("010102" "FE03" "00")));
+  // every row on its own: two rows of equal bytes are two runs
+  QVERIFY(DicomCodec::encodeRLE(QByteArray(6, '\x07'), 2, 3, 1, frame));
+  QCOMPARE(frame, rleFrame(QList<QByteArray>() << QByteArray::fromHex("FE07" "FE07")));
+  // values of two bytes in little endian byte order: the high bytes, then the low bytes
+  QVERIFY(DicomCodec::encodeRLE(QByteArray::fromHex("020102010403"), 1, 3, 2, frame));
+  QCOMPARE(frame, rleFrame(QList<QByteArray>() << QByteArray::fromHex("FF01" "0003") << QByteArray::fromHex("FF02" "0004")));
+  // values of four bytes: four segments
+  QVERIFY(DicomCodec::encodeRLE(QByteArray::fromHex("04030201" "08070605"), 2, 1, 4, frame));
+  QCOMPARE(frame, rleFrame(QList<QByteArray>() << QByteArray::fromHex("0001" "0005") << QByteArray::fromHex("0002" "0006")
+                                               << QByteArray::fromHex("0003" "0007") << QByteArray::fromHex("0004" "0008")));
+  // more than 128 equal bytes, and more than 128 other ones
+  QVERIFY(DicomCodec::encodeRLE(QByteArray(300, '\x09'), 1, 300, 1, frame));
+  QCOMPARE(frame, rleFrame(QList<QByteArray>() << QByteArray::fromHex("8109" "8109" "D509")));
+  QByteArray counting(200, '\0');
+  for(int i=0; i < 200; i++)
+    counting[i] = static_cast<char>(i);
+  QVERIFY(DicomCodec::encodeRLE(counting, 1, 200, 1, frame));
+  QCOMPARE(frame, rleFrame(QList<QByteArray>() << (QByteArray::fromHex("7F") + counting.left(128) +
+                                                   QByteArray::fromHex("47") + counting.mid(128))));
+
+  // data that is no frame of these sizes
+  QVERIFY(DicomCodec::encodeRLE(QByteArray(5, '\0'), 2, 3, 1, frame) == false && frame.isEmpty());
+  QVERIFY(DicomCodec::encodeRLE(QByteArray(6, '\0'), 2, 3, 3, frame) == false);
+  QVERIFY(DicomCodec::encodeRLE(QByteArray(), 0, 3, 1, frame) == false);
+
+  // frames of values of 1, 2 and 4 bytes are decoded to what was encoded: runs, single
+  // values and noise
+  const int sizes[] = { 1, 2, 4 };
+  for(int s=0; s < 3; s++) {
+    const int rows = 13, columns = 301;
+    QByteArray values(rows * columns * sizes[s], '\0');
+    quint32 state = 12345u + static_cast<quint32>(s);
+    for(int i=0; i < values.size(); i++) {
+      state = state * 1664525u + 1013904223u;
+      const int row = (i / sizes[s]) / columns;
+      // (rows of noise, rows of long runs, rows of short runs)
+      values[i] = (row % 3 == 0) ? static_cast<char>(state >> 24)
+                                 : static_cast<char>(((i / sizes[s]) % columns) / (row % 3 == 1 ? 150 : 3));
+    }
+    QVERIFY(DicomCodec::encodeRLE(values, rows, columns, sizes[s], frame));
+    QVERIFY(frame.size() % 2 == 0);
+    QCOMPARE(qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(frame.constData())), quint32(sizes[s]));
+    QVERIFY2(DicomCodec::decodeRLE(frame, rows, columns, sizes[s], data, error), qPrintable(error));
+    QCOMPARE(data, values);
+  }
 }
 
 // JPEG lossless: an image of 4 x 3 samples of 16 bits made with the encoder of DCMTK

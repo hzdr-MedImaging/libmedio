@@ -6,11 +6,13 @@ and header attributes (`CDicomFile`, `CMedIOData::DICOM`). No DICOM toolkit is
 needed: the data dictionary and the reader and writer of DICOM files (PS3.10)
 are part of the library.
 
-Series of any modality are read. Written are series of PET images (modality
-`PT`) so far, see [Writing series](#writing-series): as one file per slice in
-a directory, or as one file with all slices and frames, a multi-frame image
-(see [One file: a multi-frame image](#one-file-a-multi-frame-image)). MR and
-CT series are to follow.
+Series of any modality are read. Written are series of PET, CT and MR images
+(modality `PT`, `CT`, `MR`), see [Writing series](#writing-series): as one
+file per slice in a directory, or as one file with all slices and frames, a
+multi-frame image (see
+[One file: a multi-frame image](#one-file-a-multi-frame-image)), without
+compression or with the lossless compression RLE Lossless (see
+[Compression](#compression)).
 
 ## Series and files
 
@@ -225,8 +227,9 @@ need codecs libmedio does not have; such series can be decompressed with other
 tools before they are read (e.g. `gdcmconv --raw` of GDCM, `dcmdjpeg` or
 `dcmdjpls` of DCMTK).
 
-Series are always [written](#writing-series) without compression, also those
-that were read from compressed images.
+Series are [written](#writing-series) without compression, also those that
+were read from compressed images, unless a compression is asked for: RLE
+Lossless is the one libmedio writes, see [Compression](#compression).
 
 ## Volumes
 
@@ -586,7 +589,8 @@ Limits:
 
 - The pixels of a file without compression can have 4 GiB: an image with more
   (e.g. 100 frames of 600 slices of 220 x 220 pixels) is refused and has to be
-  written as a series of single images.
+  written with [compression](#compression), which has no such limit, or as a
+  series of single images.
 - The image has no Conversion Source Attributes, which refer to the single
   images a legacy converted image was made of: the images libmedio makes it of
   are no stored instances.
@@ -598,6 +602,58 @@ Limits:
 - Checked with `dciodvfy` (no errors for the images written of the test data),
   pydicom and highdicom, which read the images; `dcm2niix` reads their volumes
   and frames.
+
+### Compression
+
+The pixel data of the images is written without compression (explicit VR
+little endian) unless a compression is asked for. libmedio writes one, RLE
+Lossless (transfer syntax `1.2.840.10008.1.2.5`, PS3.5 annex G), which changes
+no value and needs no further library:
+
+```cpp
+CDicomFile* series = static_cast<CDicomFile*>(CMedIODataFactory::createForWriting(name, CMedIOData::DICOM));
+series->setCompression(CDicomFile::RLELossless);     // before the volumes are written
+```
+
+`medioConvert --compress` (`ecat2dicom --compress image.v series/`, also
+`--compress=rle`), `pmedio.save(path, image, compression="rle")` and
+`pmedio.create(..., compression="rle")`, `writeMedio(image, path, compression
+= "rle")` do the same. It holds for the images of a series and for the frames
+of a multi-frame image, of PET, CT and MR images alike; files of the other
+formats have no such compression, and asking for it is an error there.
+
+- **What is compressed** are the stored 16 bit values of every image or frame,
+  nothing else: the data set of a compressed image has the elements of the
+  image without compression, and the values, scale factors, positions, times
+  and attributes that are read from it are the same.
+- **RLE Lossless** stores the two bytes of the values of a frame as two
+  segments, the more significant bytes first, and every row of a segment as
+  runs: a byte to repeat up to 128 times, or up to 128 bytes that are taken as
+  they are. Equal values next to each other in a row become short (the
+  background of an image, the more significant bytes of small values); the
+  other bytes of an image stay as long as they are, plus a byte for every run.
+  The pixel data of the PET images of the test data gets as small as 21 % to
+  62 % of its size, the smaller the fewer of its voxels are in the body. An
+  image without such a background does not get smaller: one whose values fill
+  their 16 bits everywhere can grow by 1 % (a byte per 128), a small one with
+  rows of some 30 voxels by 4 %. The lossless JPEG methods compress images
+  better but need their codecs; libmedio reads JPEG Lossless and writes none
+  of them.
+- **The file** holds the pixel data in fragments (encapsulated pixel data,
+  PS3.5 A.4): one fragment per frame behind the Basic Offset Table with the
+  offset of every fragment, so that a frame of a multi-frame image is found
+  without reading the frames before it. The table is left empty if the
+  fragments have more than 4 GiB and an offset does not fit its 32 bits; the
+  frames are told apart by their fragments then, as RLE Lossless has one per
+  frame. There is no limit of 4 GiB for the pixels of a compressed image: the
+  frames are compressed one by one when the image is finished, into a file
+  next to the new one that is removed again.
+- **Other programs** have to know the transfer syntax: pydicom, DCMTK
+  (`dcmdrle` writes the images without compression), GDCM and the viewers
+  based on them read RLE Lossless; some programs read no compressed images at
+  all, which is why it is no default. Checked with pydicom and DCMTK, which
+  decode the pixels of the images written without compression, and with
+  `dciodvfy`.
 
 ### The directory
 
@@ -646,7 +702,7 @@ Limits:
 ### The images
 
 Every image is a DICOM file (PS3.10) in explicit VR little endian with one
-slice:
+slice (with [compression](#compression): its pixel data as RLE Lossless):
 
 - **Values**: 16 bit integers (signed) with the Rescale Slope of the slice and
   Rescale Intercept 0, as PET images have them. 16 bit integers without
@@ -887,7 +943,7 @@ modalities:
 
 | Class | |
 | --- | --- |
-| `CDicomFile` | a series: `seriesOf()`, `setSeriesInstanceUID()`, `openError()`, `numFrames()`, `seriesFileNames()`, `readMainHeader()`, `readSubHeader()`, `readMatrix()`; a new series (a directory, or a file `.dcm` for a multi-frame image): `writeMainHeader()`, `writeMatrix()`, `finish()` |
+| `CDicomFile` | a series: `seriesOf()`, `setSeriesInstanceUID()`, `openError()`, `numFrames()`, `seriesFileNames()`, `readMainHeader()`, `readSubHeader()`, `readMatrix()`; a new series (a directory, or a file `.dcm` for a multi-frame image): `writeMainHeader()`, `writeMatrix()`, `finish()`, with `setCompression()` its pixel data compressed |
 | `CDicomMainHeader` | number of frames and slices, modality, SOP class and the attributes of the series |
 | `CDicomFrameHeader` | a volume: dimensions, data type, scale factors, intercept, affine, frame times and its attributes |
 

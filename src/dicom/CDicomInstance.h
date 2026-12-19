@@ -153,6 +153,25 @@ class CDicomInstance
     //! @param length the number of bytes of the pixel data (even, at most MaxPixelLength)
     static bool write(const QString& fileName, const CDicomDataSet& dataSet, QIODevice& pixels, qint64 length, QString& error);
 
+    //! @brief write a DICOM file with compressed (encapsulated) pixel data: the data set
+    //!        in explicit VR little endian, then the frames as the fragments of the pixel
+    //!        data, one fragment per frame, behind a Basic Offset Table (which is empty if
+    //!        an offset does not fit its 32 bits). No file is left behind if that fails.
+    //! @param transferSyntaxUID of the compression, e.g. CDicomTransferSyntax::RLELossless
+    //! @param fragments the device to read the fragments from, at its position: the
+    //!        frames one after the other, as the compression made them
+    //! @param lengths the number of bytes of the fragment of every frame (even)
+    static bool writeEncapsulated(const QString& fileName, const CDicomDataSet& dataSet, const QByteArray& transferSyntaxUID,
+                                  QIODevice& fragments, const QVector<qint64>& lengths, QString& error);
+
+    //! @brief the Basic Offset Table of encapsulated pixel data with one fragment per
+    //!        frame: the offsets of the fragments as 32 bit values. It is empty if an
+    //!        offset does not fit them (more than 4 GiB of fragments): the frames are told
+    //!        apart by their fragments then.
+    //! @param lengths the number of bytes of the fragment of every frame
+    //! @return false for lengths fragments cannot have (none, odd, more than MaxPixelLength)
+    static bool basicOffsetTable(const QVector<qint64>& lengths, QByteArray& table);
+
     //! the most bytes the pixel data of a file can have without compression: the length
     //! of an element is a 32 bit number, whose largest value stands for an undefined length
     static const qint64 MaxPixelLength = Q_INT64_C(0xFFFFFFFE);
@@ -187,6 +206,10 @@ class CDicomInstance
     bool hasAllFragments() const;
 
   private:
+    // writes a file, with or without encapsulated pixel data
+    static bool writeFile(const QString& fileName, const CDicomDataSet& dataSet, const QByteArray& transferSyntaxUID,
+                          QIODevice& pixels, qint64 pixelLength, const QVector<qint64>* lengths, QString& error);
+
     // the fragments of encapsulated pixel data: fills m_fragments, m_basicOffsets, ...
     void readFragments(QFile& file);
     // the first fragment of every frame: m_frameStarts

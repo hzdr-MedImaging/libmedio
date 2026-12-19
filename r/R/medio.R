@@ -97,7 +97,7 @@ readMedio <- function(fname, frames = NULL, orientation = NULL, oblique = c("res
 
 writeMedio <- function(image, fname, like = NULL, format = NULL, overwrite = FALSE, layout = NULL,
                        oblique = c("resample", "always", "closest", "error"),
-                       interpolation = c("linear", "nearest"), tolerance = 0.1)
+                       interpolation = c("linear", "nearest"), tolerance = 0.1, compression = NULL)
 {
   oblique <- match.arg(oblique)
   interpolation <- match.arg(interpolation)
@@ -112,6 +112,8 @@ writeMedio <- function(image, fname, like = NULL, format = NULL, overwrite = FAL
     stop("'overwrite' has to be TRUE or FALSE")
   if (!is.null(layout) && (!is.character(layout) || length(layout) != 1L || is.na(layout)))
     stop("'layout' has to be \"medio\", \"itk\" or \"minc\"")
+  if (!is.null(compression) && (!is.character(compression) || length(compression) != 1L || is.na(compression)))
+    stop("'compression' has to be \"rle\" or \"none\"")
 
   # an array, or an image checked again (its elements can have been changed)
   image <- if (inherits(image, "medioImage"))
@@ -121,7 +123,7 @@ writeMedio <- function(image, fname, like = NULL, format = NULL, overwrite = FAL
 
   written <- .Call(C_writeMedio, path.expand(fname), image$data, image$affine, image$frame_start,
                    image$frame_duration, image$attributes, if (is.null(like)) NULL else path.expand(like),
-                   format, overwrite, layout, oblique, interpolation, tolerance)
+                   format, overwrite, layout, oblique, interpolation, tolerance, compression)
   invisible(written)
 }
 

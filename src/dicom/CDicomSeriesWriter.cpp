@@ -21,6 +21,7 @@
 //! @brief private helper: writes volumes as the images of a DICOM series
 
 #include "CDicomSeriesWriter.h"
+#include "CDicomCodec.h"
 #include "CDicomInstance.h"
 #include "CDicomSeries.h"
 #include "CMedIOHeaderDictionary.h"
@@ -28,6 +29,7 @@
 #include "MedIOFileMode.h"
 #include "MedIOLimits.h"
 
+#include <QBuffer>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -447,7 +449,7 @@ QFileInfoList entriesOf(const QString& directory)
 //=============================================================================================
 
 CDicomSeriesWriter::CDicomSeriesWriter()
-  : m_bMultiFrame(false), m_spacing(0.0), m_bSeries(false), m_modality(PET), m_bDefaultsWarned(false), m_representation(-1), m_frames(0), m_reference(0), m_bReferenceKnown(false), m_halfLife(0.0), m_bDecayCorrected(false), m_bDecayNone(false),
+  : m_bMultiFrame(false), m_bCompressed(false), m_spacing(0.0), m_bSeries(false), m_modality(PET), m_bDefaultsWarned(false), m_representation(-1), m_frames(0), m_reference(0), m_bReferenceKnown(false), m_halfLife(0.0), m_bDecayCorrected(false), m_bDecayNone(false),
     m_bFloatGeometry(false)
 {
   m_dimensions[0] = m_dimensions[1] = m_dimensions[2] = 0;
@@ -600,6 +602,16 @@ bool CDicomSeriesWriter::begin(const QString& directory, QString& error)
 
   RETURN(result);
   return result;
+}
+
+void CDicomSeriesWriter::setCompressed(bool rle)
+{
+  m_bCompressed = rle;
+}
+
+bool CDicomSeriesWriter::isCompressed() const
+{
+  return m_bCompressed;
 }
 
 bool CDicomSeriesWriter::isMultiFrame() const
@@ -969,9 +981,11 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
   else if(nx > 65535 || ny > 65535 || static_cast<qint64>(m_frames) * nz > MaxImages)
     error = QString("a series has at most %1 images of 65535 x 65535 pixels (%2 frames of %3 x %4 x %5 voxels)")
             .arg(MaxImages).arg(m_frames).arg(nx).arg(ny).arg(nz);
-  else if(m_bMultiFrame && static_cast<qint64>(m_frames) * nz * nx * ny * 2 > CDicomInstance::MaxPixelLength)
+  else if(m_bMultiFrame && m_bCompressed == false &&
+          static_cast<qint64>(m_frames) * nz * nx * ny * 2 > CDicomInstance::MaxPixelLength)
     error = QString("the pixels of %1 frames of %2 x %3 x %4 voxels are more than the 4 GiB a DICOM file can hold without "
-                    "compression: write a series of single images, into a directory").arg(m_frames).arg(nx).arg(ny).arg(nz);
+                    "compression: write the image with compression, or a series of single images into a directory")
+            .arg(m_frames).arg(nx).arg(ny).arg(nz);
   else if(m_dimensions[0] != 0 && (nx != m_dimensions[0] || ny != m_dimensions[1] || nz != m_dimensions[2]))
     error = QString("all volumes of a series have the same matrix size (%1 x %2 x %3 instead of %4 x %5 x %6)")
             .arg(nx).arg(ny).arg(nz).arg(m_dimensions[0]).arg(m_dimensions[1]).arg(m_dimensions[2]);
@@ -1270,7 +1284,23 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
 
     const QString name = directory.filePath(imageName(index));
     QString reason;
-    if(CDicomInstance::write(name, image, pixels, reason) == false) {
+    bool written = false;
+    if(m_bCompressed) {
+      // the frame of the image as RLE Lossless: of its values in little endian byte order
+      const qint16* stored = reinterpret_cast<const qint16*>(pixels.constData());
+      QByteArray bytes(pixels.size(), '\0'), fragment;
+      for(int i=0; i < pixels.size() / 2; i++)
+        qToLittleEndian<qint16>(stored[i], reinterpret_cast<uchar*>(bytes.data()) + 2 * i);
+      QBuffer buffer(&fragment);
+      if(DicomCodec::encodeRLE(bytes, ny, nx, 2, fragment) == false || buffer.open(QIODevice::ReadOnly) == false)
+        reason = QString("the pixel data cannot be compressed");
+      else
+        written = CDicomInstance::writeEncapsulated(name, image, CDicomTransferSyntax::RLELossless, buffer,
+                                                    QVector<qint64>() << fragment.size(), reason);
+    } else {
+      written = CDicomInstance::write(name, image, pixels, reason);
+    }
+    if(written == false) {
       error = QString("%1: %2").arg(name, reason);
       result = false;
     }
@@ -1837,10 +1867,31 @@ bool CDicomSeriesWriter::finish(QString& error)
     if(canWriteFile(m_directory, error)) {
       const qint64 length = static_cast<qint64>(m_images.size()) * m_dimensions[0] * m_dimensions[1] * 2;
       QString reason;
-      if(m_pixels.flush() == false || m_pixels.seek(0) == false || m_pixels.size() != length)
+      if(m_pixels.flush() == false || m_pixels.seek(0) == false || m_pixels.size() != length) {
         error = QString("%1: %2").arg(m_pixels.fileName(), m_pixels.errorString());
-      else if(CDicomInstance::write(m_directory, multiFrameDataSet(), m_pixels, length, reason) == false)
+      } else if(m_bCompressed) {
+        // the frames as RLE Lossless, one fragment each: they are compressed into a file
+        // next to the pixels first, as the offsets of all of them precede them
+        const int frameSize = m_dimensions[0] * m_dimensions[1] * 2;
+        QFile fragments(QDir(m_temporary).filePath("frames"));
+        QVector<qint64> lengths;
+        bool compressed = fragments.open(QIODevice::ReadWrite | QIODevice::Truncate);
+        for(int n=0; n < m_images.size() && compressed; n++) {
+          QByteArray fragment;
+          const QByteArray frame = m_pixels.read(frameSize);
+          compressed = frame.size() == frameSize &&
+                       DicomCodec::encodeRLE(frame, m_dimensions[1], m_dimensions[0], 2, fragment) &&
+                       fragments.write(fragment) == fragment.size();
+          lengths << fragment.size();
+        }
+        if(compressed == false || fragments.flush() == false || fragments.seek(0) == false)
+          error = QString("%1: the frames cannot be compressed").arg(m_directory);
+        else if(CDicomInstance::writeEncapsulated(m_directory, multiFrameDataSet(), CDicomTransferSyntax::RLELossless,
+                                                  fragments, lengths, reason) == false)
+          error = QString("%1: %2").arg(m_directory, reason);
+      } else if(CDicomInstance::write(m_directory, multiFrameDataSet(), m_pixels, length, reason) == false) {
         error = QString("%1: %2").arg(m_directory, reason);
+      }
     }
   } else if(canWriteInto(m_directory, error)) {
     // the directory gets its name; one that exists is moved aside until then. The new

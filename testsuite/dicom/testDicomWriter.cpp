@@ -285,6 +285,9 @@ class TestDicomWriter : public QObject
     void ctAndMrMultiFrameImage_data();
     void ctAndMrMultiFrameImage();
     void multiFrameImageOfMixedValues();
+    void encapsulatedPixelData();
+    void compressed_data();
+    void compressed();
     void directory();
     void incompleteSeries();
     void replacedDirectory();
@@ -1632,11 +1635,14 @@ void TestDicomWriter::multiFrameImageOfSeries_data()
 }
 
 // copies a series with the format independent interface
-static bool copySeries(const QString& source, const QString& target)
+static bool copySeries(const QString& source, const QString& target, bool compressed = false)
 {
   QScopedPointer<CMedIOData> in(CMedIODataFactory::create(source));
   QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(target, CMedIOData::DICOM));
   CMedIOHeader* header = NULL;
+  // (the pixel data with RLE Lossless)
+  if(compressed && out.isNull() == false)
+    static_cast<CDicomFile*>(out.data())->setCompression(CDicomFile::RLELossless);
   if(in.isNull() || out.isNull() || in->open(QIODevice::ReadOnly) == false || in->readMainHeader(header, CMedIOData::DICOM) == false)
     return false;
   QScopedPointer<CMedIOHeader> mainHeader(header);
@@ -3246,6 +3252,216 @@ void TestDicomWriter::multiFrameImageOfMixedValues()
     }
   }
   QVERIFY(entries(m_tmp.path()).filter("mixed.").isEmpty());
+}
+
+//-----------------------------------------------------------------------------------------
+// Encapsulated pixel data (PS3.5 A.4), as CDicomInstance::writeEncapsulated() writes it for
+// the fragments it is given: the element with the VR OB and an undefined length, the Basic
+// Offset Table as first item (the offset of every fragment from the first byte behind the
+// table: the fragments before it with the 8 bytes of their item headers), an item per
+// fragment and the delimiter of the sequence. The expected bytes are written by hand.
+
+void TestDicomWriter::encapsulatedPixelData()
+{
+  // the Basic Offset Table
+  QByteArray table;
+  QVERIFY(CDicomInstance::basicOffsetTable(QVector<qint64>() << 6, table));
+  QCOMPARE(table, QByteArray("\x00\x00\x00\x00", 4));
+  QVERIFY(CDicomInstance::basicOffsetTable(QVector<qint64>() << 6 << 2 << 0x10000 << 4, table));
+  // 0, 6 + 8 = 14, 14 + 2 + 8 = 24, 24 + 65536 + 8 = 65568 = 0x00010020
+  QCOMPARE(table, QByteArray("\x00\x00\x00\x00" "\x0E\x00\x00\x00" "\x18\x00\x00\x00" "\x20\x00\x01\x00", 16));
+  // the largest offset: 0xFFFFFFF6 + 8 = 0xFFFFFFFE, then 0xFFFFFFFE + 2 + 8 does not fit
+  QVERIFY(CDicomInstance::basicOffsetTable(QVector<qint64>() << Q_INT64_C(0xFFFFFFF6) << 2, table));
+  QCOMPARE(table, QByteArray("\x00\x00\x00\x00" "\xFE\xFF\xFF\xFF", 8));
+  QVERIFY(CDicomInstance::basicOffsetTable(QVector<qint64>() << Q_INT64_C(0xFFFFFFF6) << 2 << 2, table));
+  QVERIFY(table.isEmpty());
+  QVERIFY(CDicomInstance::basicOffsetTable(QVector<qint64>() << Q_INT64_C(0x80000000) << Q_INT64_C(0x80000000) << 2, table));
+  QVERIFY(table.isEmpty());
+  // (no fragments, an empty or odd one, more bytes than an item has)
+  table = "x";
+  QVERIFY(CDicomInstance::basicOffsetTable(QVector<qint64>(), table) == false && table.isEmpty());
+  QVERIFY(CDicomInstance::basicOffsetTable(QVector<qint64>() << 4 << 0, table) == false && table.isEmpty());
+  QVERIFY(CDicomInstance::basicOffsetTable(QVector<qint64>() << 4 << 3, table) == false);
+  QVERIFY(CDicomInstance::basicOffsetTable(QVector<qint64>() << Q_INT64_C(0x100000000), table) == false);
+  QVERIFY(CDicomInstance::basicOffsetTable(QVector<qint64>() << -2, table) == false);
+
+  // a file with two fragments
+  QVERIFY(QDir(m_tmp.path()).mkpath("encapsulated"));
+  const QDir dir(m_tmp.filePath("encapsulated"));
+  CDicomDataSet d;
+  d.insert(CDicomDataSet::Element(DicomTag::SOPClassUID, "UI", "1.2.840.10008.5.1.4.1.1.128"));
+  d.insert(CDicomDataSet::Element(DicomTag::SOPInstanceUID, "UI", "2.25.1"));
+  d.insert(CDicomDataSet::Element(Tag::PatientID, "LO", "ID"));
+  QByteArray fragments("ABCDEFuvwxyz012345", 18);
+  QBuffer device(&fragments);
+  QVERIFY(device.open(QIODevice::ReadOnly) && device.seek(6));
+  QString error;
+  const QString name = dir.filePath("two.dcm");
+  QVERIFY2(CDicomInstance::writeEncapsulated(name, d, "1.2.840.10008.1.2.5", device, QVector<qint64>() << 4 << 8, error),
+           qPrintable(error));
+  QCOMPARE(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot), QStringList() << "two.dcm");
+  QFile file(name);
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  const QByteArray bytes = file.readAll();
+  file.close();
+  const char expected[] = ("\xE0\x7F\x10\x00" "OB" "\x00\x00" "\xFF\xFF\xFF\xFF"                // Pixel Data, undefined length
+                             "\xFE\xFF\x00\xE0" "\x08\x00\x00\x00" "\x00\x00\x00\x00" "\x0C\x00\x00\x00"   // the offsets 0 and 4 + 8
+                             "\xFE\xFF\x00\xE0" "\x04\x00\x00\x00" "uvwx"
+                             "\xFE\xFF\x00\xE0" "\x08\x00\x00\x00" "yz012345"
+                             "\xFE\xFF\xDD\xE0" "\x00\x00\x00\x00");
+  const QByteArray pixelData(expected, sizeof(expected) - 1);
+  QCOMPARE(pixelData.size(), 12 + 16 + 12 + 16 + 8);
+  QVERIFY2(bytes.endsWith(pixelData), bytes.right(pixelData.size()).toHex().constData());
+  // (the data set before it: Patient ID is its last element)
+  QVERIFY(bytes.left(bytes.size() - pixelData.size()).endsWith(QByteArray("\x10\x00\x20\x00" "LO" "\x02\x00" "ID", 10)));
+  CDicomInstance instance;
+  QVERIFY2(instance.read(name), qPrintable(instance.error()));
+  QCOMPARE(instance.metaInformation().text(Tag::TransferSyntaxUID), QString("1.2.840.10008.1.2.5"));
+  QCOMPARE(instance.metaInformation().text(Tag::MediaStorageSOPInstanceUID), QString("2.25.1"));
+  QCOMPARE(instance.dataSet().text(Tag::PatientID), QString("ID"));
+  QCOMPARE(instance.fragments(), 2);
+  QVERIFY(instance.hasAllFragments());
+
+  // nothing is written and no file is left for fragments that cannot be written: an odd
+  // one, none, fewer bytes in the device than they have, a data set with pixel data
+  const QString other = dir.filePath("other.dcm");
+  QVERIFY(device.seek(0));
+  QVERIFY(CDicomInstance::writeEncapsulated(other, d, "1.2.840.10008.1.2.5", device, QVector<qint64>() << 4 << 3, error) == false);
+  QCOMPARE(error, QString("invalid pixel data"));
+  QVERIFY(CDicomInstance::writeEncapsulated(other, d, "1.2.840.10008.1.2.5", device, QVector<qint64>(), error) == false);
+  QVERIFY(device.seek(0));
+  QVERIFY(CDicomInstance::writeEncapsulated(other, d, "1.2.840.10008.1.2.5", device, QVector<qint64>() << 16 << 4, error) == false);
+  QVERIFY2(error.contains("the pixel data cannot be read"), qPrintable(error));
+  CDicomDataSet withPixels = d;
+  withPixels.insert(CDicomDataSet::Element(DicomTag::PixelData, "OW", QByteArray(4, '\0')));
+  QVERIFY(device.seek(0));
+  QVERIFY(CDicomInstance::writeEncapsulated(other, withPixels, "1.2.840.10008.1.2.5", device, QVector<qint64>() << 4, error) == false);
+  // (an existing file is kept then)
+  QVERIFY(device.seek(0));
+  QVERIFY(CDicomInstance::writeEncapsulated(name, d, "1.2.840.10008.1.2.5", device, QVector<qint64>() << 16 << 4, error) == false);
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  QCOMPARE(file.readAll(), bytes);
+  file.close();
+  QCOMPARE(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot), QStringList() << "two.dcm");
+}
+
+//-----------------------------------------------------------------------------------------
+// Compressed pixel data: with CDicomFile::setCompression(RLELossless) the images of a
+// series and the frames of a multi-frame image are written with RLE Lossless (transfer
+// syntax 1.2.840.10008.1.2.5): encapsulated pixel data with one fragment per frame behind
+// a Basic Offset Table. The compression changes no value: the frames are those of the
+// same series written without compression, and so are the volumes and attributes that
+// are read. pydicom decodes the files in python/tests/test_dicom_write.py.
+
+void TestDicomWriter::compressed_data()
+{
+  QTest::addColumn<QString>("series");
+  QTest::addColumn<bool>("image");   // one multi-frame image
+
+  const char* const names[] = { "pet-oblique", "pet-bed-motion", "enhanced-pet", "ct-tilted", "mr-temporal", "jpeg-lossless" };
+  for(unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+  {
+    QTest::newRow(qPrintable(QString("%1, series").arg(names[i]))) << names[i] << false;
+    QTest::newRow(qPrintable(QString("%1, multi-frame image").arg(names[i]))) << names[i] << true;
+  }
+}
+
+void TestDicomWriter::compressed()
+{
+  QFETCH(QString, series);
+  QFETCH(bool, image);
+
+  CDicomFile settings(m_tmp.filePath("settings"));
+  QCOMPARE(settings.compression(), CDicomFile::NoCompression);
+  settings.setCompression(CDicomFile::RLELossless);
+  QCOMPARE(settings.compression(), CDicomFile::RLELossless);
+
+  const QString source = fixture("series/" + series);
+  const QString suffix = image ? ".dcm" : "";
+  const QString prefix = QString(image ? "compressed-image-" : "compressed-series-") + series;
+  const QString plain = m_tmp.filePath(prefix + "-plain" + suffix);
+  const QString rle = m_tmp.filePath(prefix + "-rle" + suffix);
+  QVERIFY(copySeries(source, plain, false));
+  QVERIFY(copySeries(source, rle, true));
+  QCOMPARE(QFileInfo(rle).isFile(), image);
+  // (nothing else is left next to them)
+  QCOMPARE(QDir(m_tmp.path()).entryList(QStringList() << prefix + "-*", QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name),
+           QStringList() << QFileInfo(plain).fileName() << QFileInfo(rle).fileName());
+
+  // the files: the frames of the files without compression
+  QStringList plainFiles, rleFiles;
+  if(image)
+  {
+    plainFiles << plain;
+    rleFiles << rle;
+  }
+  else
+  {
+    foreach(const QString& name, entries(plain))
+      plainFiles << QDir(plain).filePath(name);
+    foreach(const QString& name, entries(rle))
+      rleFiles << QDir(rle).filePath(name);
+  }
+  QCOMPARE(rleFiles.size(), plainFiles.size());
+  QVERIFY(plainFiles.isEmpty() == false);
+  const quint32 Rows = 0x00280010, Columns = 0x00280011, NumberOfFrames = 0x00280008;
+  for(int n = 0; n < plainFiles.size(); n++)
+  {
+    CDicomInstance a, b;
+    QVERIFY2(a.read(plainFiles.at(n)) && b.read(rleFiles.at(n)), qPrintable(rleFiles.at(n)));
+    QCOMPARE(a.metaInformation().text(Tag::TransferSyntaxUID), QString("1.2.840.10008.1.2.1"));
+    QCOMPARE(b.metaInformation().text(Tag::TransferSyntaxUID), QString("1.2.840.10008.1.2.5"));
+    const int rows = int(b.dataSet().number(Rows)), columns = int(b.dataSet().number(Columns));
+    const int frames = image ? int(b.dataSet().number(NumberOfFrames)) : 1;
+    QVERIFY(rows > 0 && columns > 0 && frames > 0);
+    QCOMPARE(b.pixelLength(), qint64(-1));
+    QCOMPARE(b.fragments(), frames);
+    QVERIFY(b.hasAllFragments());
+    QCOMPARE(a.pixelLength(), qint64(frames) * rows * columns * 2);
+
+    QByteArray all;
+    QVERIFY(a.readPixelData(all, 2));
+    for(int f = 0; f < frames; f++)
+    {
+      QByteArray frame;
+      QVERIFY2(b.readFrame(f, frames, rows, columns, 2, frame), qPrintable(b.error()));
+      QCOMPARE(frame, all.mid(f * rows * columns * 2, rows * columns * 2));
+    }
+    // the same elements, but those that are new in every file
+    foreach(const CDicomDataSet::Element& e, a.dataSet().elements())
+    {
+      if(e.vr != "UI" && e.vr != "SQ" && e.tag != Tag::ContentDate && e.tag != Tag::ContentTime)
+        QVERIFY2(b.dataSet().contains(e.tag) && b.dataSet().find(e.tag)->value == e.value,
+                 qPrintable(QString::number(e.tag, 16)));
+    }
+  }
+
+  // read as the series without compression is
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(plain));
+  QScopedPointer<CMedIOData> out(CMedIODataFactory::create(rle));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly) && out.isNull() == false && out->open(QIODevice::ReadOnly));
+  QCOMPARE(out->frameNumbers(), in->frameNumbers());
+  foreach(short frame, in->frameNumbers())
+  {
+    CMedIOVolume v, w;
+    QVERIFY(in->readVolume(v, frame) && out->readVolume(w, frame));
+    QVERIFY(w.hasSameGeometry(v));
+    QCOMPARE(w.dataType(), v.dataType());
+    QCOMPARE(w.intercept(), v.intercept());
+    for(int k = 0; k < v.dimension(2); k++)
+      QCOMPARE(w.scaleFactor(k), v.scaleFactor(k));
+    for(qint64 i = 0; i < v.voxelCount(); i++)
+      QCOMPARE(w.storedValue(i), v.storedValue(i));
+    QCOMPARE(w.frameStart(), v.frameStart());
+    QCOMPARE(w.frameDuration(), v.frameDuration());
+  }
+  QJsonObject a, b;
+  QVERIFY(in->readAttributes(a) && out->readAttributes(b));
+  foreach(const QString& key, a.keys())
+  {
+    if(key != "SeriesInstanceUID" && key != "DICOM" && key != "Frames")
+      QVERIFY2(b.value(key) == a.value(key), qPrintable(key));
+  }
 }
 
 QTEST_GUILESS_MAIN(TestDicomWriter)

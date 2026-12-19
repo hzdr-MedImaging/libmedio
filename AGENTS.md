@@ -12,7 +12,7 @@ formats, primarily from nuclear medicine (PET): ECAT 6/7, NIfTI-1/NIfTI-2
 (image, Syntegra, sinograms, list mode), Interfile (incl. Siemens
 reconstructions; written as STIR writes images), Siemens Concorde microPET and
 DICOM image series (written: PET, CT and MR images, as single images or as one
-multi-frame image, see docs/dicom.md). It also
+multi-frame image, also compressed with RLE Lossless, see docs/dicom.md). It also
 converts complete images between ECAT7/Philips and NIfTI (`CNIFTIConverter`).
 
 - Licensed under Apache-2.0. Python bindings (`pmedio`, nanobind) live in `python/`,
@@ -38,10 +38,10 @@ src/                       # the library
   interfile/               # Interfile (see docs/interfile.md)
   hdf5/                    # HDF5 (optional, CMake option MEDIO_WITH_HDF5; reading and writing the layout of docs/hdf5.md)
   dicom/                   # DICOM: image series (CDicomFile, see docs/dicom.md); private: data dictionary, data sets and
-                           # Part 10 files, the decoders of compressed pixel data (CDicomCodec: RLE, JPEG lossless), the
-                           # series reader (CDicomSeries, also of the files of a DICOMDIR) and writer
-                           # (CDicomSeriesWriter, PET, CT and MR images: a file per slice or one multi-frame image);
-                           # also used by the DICOM extension of NIfTI
+                           # Part 10 files, the codecs of compressed pixel data (CDicomCodec: reading RLE and JPEG
+                           # lossless, writing RLE), the series reader (CDicomSeries, also of the files of a DICOMDIR)
+                           # and writer (CDicomSeriesWriter, PET, CT and MR images: a file per slice or one multi-frame
+                           # image, also with RLE Lossless); also used by the DICOM extension of NIfTI
   philips/                 # Philips PET formats
   micropet/                # Siemens Concorde microPET
   helpers/                 # shared utilities

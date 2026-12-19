@@ -180,6 +180,16 @@ with pmedio.create("study/copy", like=f, format=pmedio.Format.DICOM) as out:   #
   format: `pmedio.save("pet.dcm", image)`, `pmedio.create("pet.dcm", like=f)`.
   `overwrite=True` replaces a file that is a multi-frame image. See
   [dicom.md](dicom.md#one-file-a-multi-frame-image).
+- `compression="rle"` writes the pixel data of the images of a series or of
+  the frames of a multi-frame image with the lossless compression RLE
+  Lossless: `pmedio.save("pet.dcm", image, compression="rle")`,
+  `image.save(path, format="dicom", compression="rle")`, `pmedio.create(path,
+  like=f, format="dicom", compression="rle")`. The values stay the same, the
+  files usually get smaller, and a multi-frame image can hold more than the 4 GiB of
+  pixel data a file has room for without compression; see
+  [dicom.md](dicom.md#compression). `"none"` and `None` (the default) write no
+  compression; another name and a compression for a file of another format
+  raise a `ValueError`.
 - The series and its images get new UIDs; `StudyInstanceUID` and
   `FrameOfReferenceUID` of the attributes are kept, and the section `"DICOM"`
   of the attributes is written with its elements, see
