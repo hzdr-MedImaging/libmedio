@@ -542,7 +542,10 @@ its frames are the images such a series has.
 - **The object** is a Legacy Converted Enhanced PET Image (SOP Class
   `1.2.840.10008.5.1.4.1.1.128.1`, PS3.3 A.72), the multi-frame image DICOM
   defines for images that are converted: it needs no more than a PET image
-  has. The Enhanced PET Image (`1.2.840.10008.5.1.4.1.1.130`) is the object
+  has. A CT or MR series is written as Legacy Converted Enhanced CT Image
+  (`1.2.840.10008.5.1.4.1.1.2.2`, A.70) or Legacy Converted Enhanced MR Image
+  (`1.2.840.10008.5.1.4.1.1.4.4`, A.71), see
+  [CT and MR images](#ct-and-mr-images) for what differs. The Enhanced PET Image (`1.2.840.10008.5.1.4.1.1.130`) is the object
   of scanners: it requires some 30 more elements the images of other formats
   cannot give (the anatomic region as a code, the codes of the
   radiopharmaceutical and of its administration, the serial number of the
@@ -587,9 +590,11 @@ Limits:
 - The image has no Conversion Source Attributes, which refer to the single
   images a legacy converted image was made of: the images libmedio makes it of
   are no stored instances.
-- Only PET series are written as multi-frame image: a CT or MR series is
-  refused with the reason (it is written as a series of single images, into a
-  directory). The legacy converted images of CT and MR are to follow.
+- All frames of an image have one Pixel Representation: the volumes of a CT or
+  MR series with signed and with unsigned values are not written into one
+  image (the volume that differs is refused, and nothing is written). A series
+  that was read has one data type, so that this only concerns volumes made
+  otherwise; a series of single images has them.
 - Checked with `dciodvfy` (no errors for the images written of the test data),
   pydicom and highdicom, which read the images; `dcm2niix` reads their volumes
   and frames.
@@ -837,7 +842,23 @@ Limits:
   elements of single images (Echo Time, Repetition Time, ...), which are
   written without a value then. `dcm2niix` reads such a sequence in a single
   image and takes its values as echoes.
-- CT and MR series are not written as multi-frame image, see above.
+- **As multi-frame image** (`.dcm`) a CT or MR series is the legacy converted
+  image of its modality, built like the one of a PET series:
+  - the kind of the frames is the CT Image Frame Type or MR Image Frame Type
+    group in place of the PET Frame Type;
+  - the stored values, their sign and their bits are those of the series of
+    single images (Bits Stored is the largest one of the volumes);
+  - the scaling is the Pixel Value Transformation of the frames: of a CT image
+    always, with the Rescale Type `HU` (Hounsfield units) if the images say
+    nothing else; of an MR image only if its values have a scaling, with the
+    type of the images or `US` (unspecified);
+  - the elements of the CT or MR images (KVP, Scanning Sequence, Echo Time,
+    ...) are the unassigned converted attributes of the frames;
+  - Content Date and Time, which a multi-frame image needs, are those of the
+    images, or the time the image is written at if the images have no time.
+  The Real World Value Mapping of the frames of a source that is a multi-frame
+  image itself is written as that functional group in PET and MR images (the
+  CT object has none: there it is an unassigned converted attribute).
 - Checked with `dciodvfy` (the written images of the test series have none of
   the errors of missing elements their sources have; it reports the missing
   Laterality of the series, as for PET images, and elements of the source that
@@ -910,7 +931,10 @@ numpy give of the CT and MR series of the fixtures (`series.json`): every image
 with its position, stored values, sign and scaling, also the coronal and
 sagittal series and those read from Enhanced MR images
 (`python/tests/test_dicom_write.py`), and they are read image by image in
-`testDicomWriter.cpp` (`ctAndMrSeries`, `ctAndMrImages`, `slices`).
+`testDicomWriter.cpp` (`ctAndMrSeries`, `ctAndMrImages`, `slices`). The same
+holds for their multi-frame images, frame by frame (`ctAndMrMultiFrameImage`,
+`multiFrameImageOfSeries`); and Legacy Converted Enhanced CT and MR images
+that highdicom makes of a CT and an MR series are read as the series are.
 
 Multi-frame images written by libmedio are read element by element
 (`testDicomWriter.cpp`: the functional groups, the dimensions, the pixels of

@@ -11,7 +11,7 @@ formats, primarily from nuclear medicine (PET): ECAT 6/7, NIfTI-1/NIfTI-2
 (single files and header/image pairs, also gzip compressed), Philips PET
 (image, Syntegra, sinograms, list mode), Interfile (incl. Siemens
 reconstructions; written as STIR writes images), Siemens Concorde microPET and
-DICOM image series (written: PET, CT and MR images, PET also as one
+DICOM image series (written: PET, CT and MR images, as single images or as one
 multi-frame image, see docs/dicom.md). It also
 converts complete images between ECAT7/Philips and NIfTI (`CNIFTIConverter`).
 
@@ -40,7 +40,7 @@ src/                       # the library
   dicom/                   # DICOM: image series (CDicomFile, see docs/dicom.md); private: data dictionary, data sets and
                            # Part 10 files, the decoders of compressed pixel data (CDicomCodec: RLE, JPEG lossless), the
                            # series reader (CDicomSeries, also of the files of a DICOMDIR) and writer
-                           # (CDicomSeriesWriter, PET, CT and MR images: a file per slice; PET also one multi-frame image);
+                           # (CDicomSeriesWriter, PET, CT and MR images: a file per slice or one multi-frame image);
                            # also used by the DICOM extension of NIfTI
   philips/                 # Philips PET formats
   micropet/                # Siemens Concorde microPET

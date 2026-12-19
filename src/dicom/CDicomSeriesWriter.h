@@ -52,7 +52,8 @@
 //!
 //! One multi-frame image: a series whose name is a file with the extension ".dcm" (see
 //! isMultiFramePath()) is written as one file with all of its images as frames, a Legacy
-//! Converted Enhanced PET Image (PS3.3 A.72). The images are made as for a series of
+//! Converted Enhanced PET Image (PS3.3 A.72), or the Legacy Converted Enhanced CT or MR
+//! Image of a CT or MR series (A.70, A.71). The images are made as for a series of
 //! single images, and are converted into the multi-frame image when the series is
 //! finished, as DICOM defines the conversion of single images (PS3.4): the elements of
 //! the patient, study, series and equipment are those of the image, position,
@@ -136,6 +137,9 @@ class CDicomSeriesWriter
     static const char* const MRImageStorage;
     //! SOP Class UID of the multi-frame image written: Legacy Converted Enhanced PET Image Storage
     static const char* const LegacyConvertedEnhancedPETImageStorage;
+    //! ... Legacy Converted Enhanced CT and MR Image Storage, for the series of these modalities
+    static const char* const LegacyConvertedEnhancedCTImageStorage;
+    static const char* const LegacyConvertedEnhancedMRImageStorage;
 
     //! @brief true if a path names a multi-frame image, which holds all images of a
     //!        series in one file: a name with the extension ".dcm" that is no directory.
@@ -219,6 +223,7 @@ class CDicomSeriesWriter
     bool m_bSeries;
     Modality m_modality;       //!< of the series (Modality PT, CT or MR)
     bool m_bDefaultsWarned;    //!< elements an image needs were given a default value, which was told once
+    int m_representation;      //!< multi-frame, CT and MR: how the values of the frames are stored (-1: no frame yet)
     int m_frames;
     CDicomDataSet m_series;    //!< the elements all images have
     QByteArray m_seriesUID;

@@ -425,16 +425,14 @@ def test_directories_that_are_not_replaced(tmp_path):
 
 
 def test_only_pet_ct_and_mr_images_are_written(tmp_path):
-    """Images of another modality than PT, CT and MR are refused, and so is a multi-frame
-    image of a CT or MR series, which is to follow."""
+    """Images of another modality than PT, CT and MR are refused, as series and as
+    multi-frame image."""
     data = np.ones(SHAPE, dtype=np.int16)
     for modality in ("NM", "OT", "RTDOSE", "US"):
         image = pmedio.Image(data, affine=ALIGNED, attributes={"DICOM": {"Modality": modality}})
         with pytest.raises(ValueError, match="images of the modality %s cannot be written yet" % modality):
             pmedio.save(tmp_path / modality, image, format=pmedio.Format.DICOM)
-    for modality in ("CT", "MR"):
-        image = pmedio.Image(data, affine=ALIGNED, attributes={"DICOM": {"Modality": modality}})
-        with pytest.raises(ValueError, match="a multi-frame image of the modality %s cannot be written yet" % modality):
+        with pytest.raises(ValueError, match="images of the modality %s cannot be written yet" % modality):
             pmedio.save(tmp_path / (modality + ".dcm"), image)
     assert list(tmp_path.iterdir()) == []
 
@@ -536,6 +534,117 @@ def test_ct_and_mr_series_as_series(tmp_path, name):
             assert (w.intercept, list(w.scale_factors)) == (v.intercept, list(v.scale_factors))
             assert np.asarray(w.affine) == pytest.approx(np.asarray(v.affine), abs=1e-6)
             assert (w.frame_start, w.frame_duration) == (v.frame_start, v.frame_duration)
+
+
+LEGACY_CONVERTED_ENHANCED_CT = "1.2.840.10008.5.1.4.1.1.2.2"
+LEGACY_CONVERTED_ENHANCED_MR = "1.2.840.10008.5.1.4.1.1.4.4"
+
+
+@needs_fixtures
+@pytest.mark.parametrize("name", ["ct-tilted", "mr-temporal", "mr-cine", "enhanced-mr", "enhanced-mr-echoes",
+                                  "jpeg-lossless", "jpeg-lossless-frames"])
+def test_ct_and_mr_series_as_multi_frame_image(tmp_path, name):
+    """A CT or MR series is written as one multi-frame image, a Legacy Converted Enhanced CT
+    or MR Image (PS3.3 A.70, A.71): the frames are the slices of the volumes of the source as
+    pydicom and numpy give them (series.json), each at its position with its stored values,
+    their sign and their scaling, which is a functional group of the frames (of a CT image
+    always, of an MR image only if the values have a scaling)."""
+    with open(FIXTURE_DIR / "series.json", encoding="utf-8") as f:
+        (series,) = json.load(f)["directories"][name]
+    source = FIXTURE_DIR / "series" / name
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "image.dcm", like=f) as out:
+        for n in f.frame_numbers():
+            out.write_volume(f.read_volume(n), n)
+    assert [p.name for p in tmp_path.iterdir()] == ["image.dcm"]
+
+    ct = series["modality"] == "CT"
+    d, frames = read_multi_frame(tmp_path / "image.dcm", LEGACY_CONVERTED_ENHANCED_CT if ct else LEGACY_CONVERTED_ENHANCED_MR,
+                                 series["modality"])
+    volumes = series["volumes"]
+    slices, rows, columns = series["slices"], series["rows"], series["columns"]
+    assert len(frames) == len(volumes) * slices == series["images"]
+    unsigned = series["data_type"].startswith("uint")
+    largest = max(int(np.array(volume["stored"]).max()) for volume in volumes)
+    bits = max(12, largest.bit_length()) if unsigned else 16
+    assert (d.BitsAllocated, d.BitsStored, d.HighBit, d.SamplesPerPixel) == (16, bits, bits - 1, 1)
+    assert d.PixelRepresentation == (0 if unsigned else 1)
+    assert len(d.ImageType) == 4 and d.ContentDate and d.ContentTime
+
+    # the functional groups all frames share: the frame type of the modality
+    shared = d.SharedFunctionalGroupsSequence[0]
+    kind = shared.CTImageFrameTypeSequence if ct else shared.MRImageFrameTypeSequence
+    assert list(kind[0].FrameType) == list(d.ImageType)
+    for keyword in ("PETFrameTypeSequence", "MRImageFrameTypeSequence" if ct else "CTImageFrameTypeSequence"):
+        assert keyword not in shared, keyword
+    scaled = ct or any(volume["intercept"] != 0.0 or any(factor != 1.0 for factor in volume["scale_factors"])
+                       for volume in volumes)
+
+    for k, volume in enumerate(volumes):
+        affine = np.array(volume["affine"])
+        values = np.array(volume["values"]).reshape(slices, rows, columns)
+        stored = np.array(volume["stored"]).reshape(slices, rows, columns)
+        for z in range(slices):
+            # the frame of the slice among those of the volume
+            (frame,) = [image for image in frames[k * slices:(k + 1) * slices]
+                        if np.abs(np.array([float(v) for v in image.ImagePositionPatient]) - affine[:, 3] - z * affine[:, 2]).max() < 1e-3]
+            column, row = np.meshgrid(np.arange(columns), np.arange(rows), indexing="xy")
+            index = np.stack([column, row, np.full((rows, columns), z), np.ones((rows, columns))], axis=-1)
+            assert pixel_positions(frame) == pytest.approx(index @ affine.T, abs=1e-4)
+            assert np.array_equal(frame.pixel_array, stored[z])
+            assert ("RescaleSlope" in frame) == ("RescaleIntercept" in frame) == ("RescaleType" in frame) == scaled
+            slope, intercept = float(getattr(frame, "RescaleSlope", 1)), float(getattr(frame, "RescaleIntercept", 0))
+            assert (slope, intercept) == (volume["scale_factors"][z], volume["intercept"])
+            assert frame.pixel_array * slope + intercept == pytest.approx(values[z], rel=1e-12)
+            if ct:
+                assert frame.RescaleType == "HU"
+            # its place in the dimensions of the image: the volume and the slice
+            assert int(frame.TemporalPositionIndex) == k + 1
+            assert [int(v) for v in frame.DimensionIndexValues] == [k + 1, int(frame.InStackPositionNumber)]
+            # the elements of the single images are those of the frames
+            for keyword in (("KVP", "AcquisitionNumber") if ct else ("ScanningSequence", "SequenceVariant", "EchoTime")):
+                assert keyword in frame, keyword
+
+    # read again: the volumes of the source, with their stored values
+    with pmedio.open(source) as f, pmedio.open(tmp_path / "image.dcm") as g:
+        assert g.frame_numbers() == f.frame_numbers()
+        for n in f.frame_numbers():
+            v, w = f.read_volume(n), g.read_volume(n)
+            assert w.stored().dtype == v.stored().dtype and np.array_equal(w.stored(), v.stored())
+            assert (w.intercept, list(w.scale_factors)) == (v.intercept, list(v.scale_factors))
+            assert np.asarray(w.affine) == pytest.approx(np.asarray(v.affine), abs=1e-6)
+
+
+@needs_fixtures
+@pytest.mark.parametrize("name", ["ct-tilted", "mr-temporal"])
+def test_ct_and_mr_multi_frame_image_of_another_program(tmp_path, name):
+    """A Legacy Converted Enhanced CT or MR Image that highdicom makes of a CT or MR series is
+    read as the series is. The series is the one libmedio writes of the fixture, which has
+    the elements highdicom needs of single images (the fixtures have few of them)."""
+    highdicom = pytest.importorskip("highdicom")
+    from highdicom import legacy
+
+    source = FIXTURE_DIR / "series" / name
+    with pmedio.open(source) as f, pmedio.create(tmp_path / "series", like=f, format=pmedio.Format.DICOM) as out:
+        for n in f.frame_numbers():
+            out.write_volume(f.read_volume(n), n)
+    datasets = read_images(tmp_path / "series")
+    convert = legacy.LegacyConvertedEnhancedCTImage if datasets[0].Modality == "CT" else legacy.LegacyConvertedEnhancedMRImage
+    path = tmp_path / "legacy.dcm"
+    # (highdicom keeps data bases of the frames, which it leaves to the garbage collector)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ResourceWarning)
+        converted = convert(legacy_datasets=datasets, series_instance_uid=highdicom.UID(), series_number=900,
+                            sop_instance_uid=highdicom.UID(), instance_number=1)
+        converted.save_as(path)
+        del converted
+        gc.collect()
+
+    with pmedio.open(source) as f, pmedio.open(path) as g:
+        assert g.frame_numbers() == f.frame_numbers()
+        for n in f.frame_numbers():
+            v, w = f.read_volume(n), g.read_volume(n)
+            assert np.array_equal(w.values(), v.values())
+            assert np.asarray(w.affine) == pytest.approx(np.asarray(v.affine), abs=1e-6)
 
 
 @needs_fixtures
@@ -1159,13 +1268,14 @@ def test_units_of_siemens_interfile(tmp_path, text, units):
     assert pmedio.load(tmp_path / "written.hv").attributes.get("Units") == units
 
 
-def read_multi_frame(path):
+def read_multi_frame(path, sop_class=None, modality="PT"):
     """A multi-frame image read with pydicom: its data set and its frames as images."""
+    sop_class = sop_class or LEGACY_CONVERTED_ENHANCED_PET
     d = pydicom.dcmread(path)
-    assert d.file_meta.MediaStorageSOPClassUID == LEGACY_CONVERTED_ENHANCED_PET
+    assert d.file_meta.MediaStorageSOPClassUID == sop_class
     assert d.file_meta.TransferSyntaxUID == EXPLICIT_VR_LITTLE_ENDIAN
     assert d.file_meta.MediaStorageSOPInstanceUID == d.SOPInstanceUID
-    assert d.SOPClassUID == LEGACY_CONVERTED_ENHANCED_PET and d.Modality == "PT"
+    assert d.SOPClassUID == sop_class and d.Modality == modality
     frames = int(d.NumberOfFrames)
     assert len(d.PerFrameFunctionalGroupsSequence) == frames and len(d.SharedFunctionalGroupsSequence) == 1
     pixels = d.pixel_array.reshape((frames, d.Rows, d.Columns))
