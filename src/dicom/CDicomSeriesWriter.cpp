@@ -236,6 +236,39 @@ void removeImageElements(CDicomDataSet& d)
   d.remove(Tag::PixelPaddingRangeLimit);
 }
 
+// Multiplies what an image of a source says in the unit of its values with a factor, as
+// its values are: the window that shows them, and the real world values of a frame of a
+// multi-frame image
+void scaleValues(CDicomDataSet& image, double factor)
+{
+  const quint32 WindowCenter = 0x00281050, WindowWidth = 0x00281051;
+  const quint32 RealWorldValueIntercept = 0x00409224, RealWorldValueSlope = 0x00409225;
+  const quint32 window[] = { WindowCenter, WindowWidth };
+  for(int i=0; i < 2; i++) {
+    QList<double> values;
+    if(image.numbers(window[i], values)) {
+      for(int n=0; n < values.size(); n++)
+        values[n] *= factor;
+      image.setDecimals(window[i], values);
+    }
+  }
+  const CDicomDataSet::Element* given = image.find(DicomTag::RealWorldValueMappingSequence);
+  if(given != NULL && given->vr == "SQ") {
+    CDicomDataSet::Element mapping = *given;
+    const quint32 scaled[] = { RealWorldValueIntercept, RealWorldValueSlope };
+    for(int n=0; n < mapping.items.size(); n++) {
+      for(int i=0; i < 2; i++) {
+        const CDicomDataSet::Element* e = mapping.items[n].find(scaled[i]);
+        if(e != NULL && e->vr == "FD" && e->value.isEmpty() == false)
+          mapping.items[n].insert(CDicomDataSet::Element(e->tag, "FD",
+                                                         CDicomDataSet::encodeDoubles(CDicomDataSet::decodeDoubles(e->value, false, 1.0),
+                                                                                      factor)));
+      }
+    }
+    image.insert(mapping);
+  }
+}
+
 // the elements that describe the series: they are the same in all of its images
 const quint32 seriesElements[] = {
   DicomTag::SOPClassUID, DicomTag::Modality, Tag::StudyInstanceUID, DicomTag::SeriesInstanceUID, Tag::FrameOfReferenceUID,
@@ -450,7 +483,7 @@ QFileInfoList entriesOf(const QString& directory)
 //=============================================================================================
 
 CDicomSeriesWriter::CDicomSeriesWriter()
-  : m_bMultiFrame(false), m_bCompressed(false), m_spacing(0.0), m_bSeries(false), m_modality(PET), m_bDefaultsWarned(false), m_representation(-1), m_frames(0), m_reference(0), m_bReferenceKnown(false), m_halfLife(0.0), m_bDecayCorrected(false), m_bDecayNone(false),
+  : m_bMultiFrame(false), m_bCompressed(false), m_spacing(0.0), m_bSeries(false), m_modality(PET), m_bDefaultsWarned(false), m_representation(-1), m_frames(0), m_reference(0), m_bReferenceKnown(false), m_halfLife(0.0), m_bDecayCorrected(false), m_bDecayNone(false), m_decayScale(1.0),
     m_bFloatGeometry(false)
 {
   m_dimensions[0] = m_dimensions[1] = m_dimensions[2] = 0;
@@ -613,6 +646,11 @@ void CDicomSeriesWriter::setCompressed(bool rle)
 bool CDicomSeriesWriter::isCompressed() const
 {
   return m_bCompressed;
+}
+
+double CDicomSeriesWriter::decayScale() const
+{
+  return m_decayScale;
 }
 
 bool CDicomSeriesWriter::isMultiFrame() const
@@ -835,6 +873,7 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
   // what only a PET series has
   m_bDecayCorrected = false;
   m_bDecayNone = false;
+  m_decayScale = 1.0;
   if(pet) {
     // the kind of the series: several frames are the time slices of a dynamic series, or,
     // if the source is a gated series, the time slots of its R-R intervals
@@ -875,8 +914,9 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
     if(correction != "NONE" && correction != "START" && correction != "ADMIN") {
       // decay corrected values without a term of their correction: to the start of the
       // series, or to the start of the administration if that is the time they are
-      // corrected to. DICOM has no term for another time (it is written as Decay
-      // Correction DateTime).
+      // corrected to. DICOM has no term for another time: values of an activity or of
+      // counts that are corrected to one are written corrected to the start of the series,
+      // which is a factor of all of them (see decayScale()).
       QByteArray term = d.texts(Tag::CorrectedImage).contains("DECY") ? "START" : "NONE";
       qint64 corrected = 0, administration = 0;
       bool correctedZone = false, administrationZone = false;
@@ -891,8 +931,25 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
           term = "ADMIN";
         } else if(m_bReferenceKnown && (correctedZone == false || zoneKnown) &&
                   qAbs(corrected + (correctedZone ? (zone - correctedOffset) * 60 * Second : 0) - reference) >= Second) {
-          W("the values are decay corrected to %s, which is neither the start of the series nor of the administration: "
-            "Decay Correction START is written", qPrintable(time));
+          // the decay from the time the values are corrected to until the start of the series
+          const qint64 inZone = corrected + (correctedZone ? (zone - correctedOffset) * 60 * Second : 0);
+          const double seconds = static_cast<double>(reference - inZone) / static_cast<double>(Second);
+          const double factor = (m_halfLife > 0.0) ? std::exp(-std::log(2.0) * seconds / m_halfLife) : 0.0;
+          const QString units = d.text(Tag::Units);
+          const bool decaying = (units == "BQML" || units == "CNTS" || units == "CPS" || units == "PROPCNTS" ||
+                                 units == "PROPCPS");
+          if(decaying && std::isfinite(factor) && factor > 0.0) {
+            m_decayScale = factor;
+            d.insert(CDicomDataSet::Element(DicomTag::DecayCorrectionDateTime, "DT",
+                                            dateValue(reference) + timeValue(reference) +
+                                            (zoneKnown ? zoneValue(zone) : QByteArray())));
+            W("the values are decay corrected to %s, which is neither the start of the series nor of the administration: "
+              "they are written decay corrected to the start of the series, multiplied by %.9g", qPrintable(time), factor);
+          } else {
+            W("the values are decay corrected to %s, which is neither the start of the series nor of the administration: "
+              "Decay Correction START is written with the values as they are (%s)", qPrintable(time),
+              decaying ? "the half life of the radionuclide is not known" : qPrintable(QString("units %1").arg(units)));
+          }
         }
       }
       d.insert(CDicomDataSet::Element(Tag::DecayCorrection, "CS", term));
@@ -1047,6 +1104,9 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
   // correction have none
   if(m_bDecayNone) {
     d.remove(Tag::DecayFactor);
+  } else if(m_decayScale != 1.0 && d.hasNumbers(Tag::DecayFactor)) {
+    // (the factor of the source is the one of a correction to another time)
+    d.setDecimals(Tag::DecayFactor, QList<double>() << d.number(Tag::DecayFactor) * m_decayScale);
   } else if(m_bDecayCorrected && d.hasNumbers(Tag::DecayFactor) == false && m_halfLife > 0.0) {
     const double lambda = std::log(2.0) / m_halfLife;
     const double x = lambda * duration;
@@ -1196,6 +1256,8 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
       image.setAttributes(slice, CMedIOHeaderDictionary::FrameHeader);
       if(m_bDecayNone)
         image.remove(Tag::DecayFactor);
+      else if(m_decayScale != 1.0 && (elements.hasNumbers(Tag::DecayFactor) || slice.value("DecayFactor").isDouble()))
+        image.setDecimals(Tag::DecayFactor, QList<double>() << image.number(Tag::DecayFactor) * m_decayScale);
       // a slice with times of its own and without the start of its acquisition (the
       // slices of a format other than DICOM): the Frame Reference Time is its middle
       if(pet && elements.contains(DicomTag::AcquisitionTime) == false && slice.value("FrameReferenceTime").isDouble() &&
@@ -1233,7 +1295,11 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
     image.setDecimals(DicomTag::ImagePositionPatient, position);
     image.setDecimals(Tag::SliceLocation, QList<double>() << location);
     if(pet) {
-      image.setDecimals(DicomTag::RescaleSlope, QList<double>() << slope);
+      // (values that are decay corrected to another time than the start of the series
+      // are written corrected to that start: with the factor of the decay in between)
+      image.setDecimals(DicomTag::RescaleSlope, QList<double>() << slope * m_decayScale);
+      if(m_decayScale != 1.0)
+        scaleValues(image, m_decayScale);
     } else {
       image.setUnsigned(DicomTag::PixelRepresentation, representation == UnsignedValues ? 0 : 1);
       image.setUnsigned(DicomTag::BitsStored, static_cast<quint16>(bitsStored));
@@ -1979,6 +2045,7 @@ void CDicomSeriesWriter::abort()
   m_halfLife = 0.0;
   m_bDecayCorrected = false;
   m_bDecayNone = false;
+  m_decayScale = 1.0;
   m_bFloatGeometry = false;
   m_dimensions[0] = m_dimensions[1] = m_dimensions[2] = 0;
   m_written.clear();

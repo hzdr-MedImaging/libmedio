@@ -184,6 +184,25 @@ class CDicomSeriesWriter
     //! @brief true between begin() and finish() or abort()
     bool isActive() const;
 
+    //! @brief The factor the values of the PET series are written with, known after
+    //!        setSeries(): 1, unless the values are decay corrected to a time DICOM has no
+    //!        term for.
+    //!
+    //! Decay Correction says to which event the values are corrected: START (the start of
+    //! the series, Series Date and Time) or ADMIN (the start of the administration). Values
+    //! of an activity or of counts (Units BQML, CNTS, CPS, PROPCNTS, PROPCPS) whose
+    //! attributes give no term and another time (DecayCorrectionDateTime, e.g. of a
+    //! Siemens Interfile image reconstructed with a reference time of its own) are
+    //! written corrected to the start of the series, so that START says what they are:
+    //! multiplied by 2^(-t / T) for the time t from the time they are corrected to until
+    //! the start of the series and the half life T. The factor is one of the Rescale
+    //! Slope of the images, whose stored values stay as they are, of the Decay Factor of
+    //! the source and of the windows and real world value mappings of its images; Decay
+    //! Correction DateTime is the start of the series then. Without a half life, and for
+    //! values of other units, the values are written as they are with START and a
+    //! warning, as is a series whose attributes say START themselves.
+    double decayScale() const;
+
     //! @brief the description of the series, before its first volume
     //! @param numFrames number of the volumes (frames 1..numFrames) the series gets
     //! @param attributes the main attributes (see above)
@@ -242,6 +261,8 @@ class CDicomSeriesWriter
     double m_halfLife;         //!< s, 0 if unknown
     bool m_bDecayCorrected;    //!< Decay Correction is START
     bool m_bDecayNone;         //!< Decay Correction is NONE
+    double m_decayScale;       //!< the factor the values are written with, see decayScale(): 1 unless their decay
+                               //!< correction is converted to the start of the series
     bool m_bFloatGeometry;     //!< the positions and sizes of the voxels come from 32 bit floating point values
     int m_dimensions[3];       //!< of the volumes, 0 before the first one
     QSet<int> m_written;       //!< the frames written

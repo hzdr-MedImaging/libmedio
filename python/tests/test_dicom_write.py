@@ -1197,10 +1197,10 @@ class FrameImage:
         return name in self.elements
 
 
-def write_siemens_image(directory, name, units):
+def write_siemens_image(directory, name, units, keys=""):
     """A small Interfile image as the Siemens e7_tools write it (main header, subheader of
-    the frame and 2 x 3 x 4 values), with these "quantification units". Returns the name of
-    its main header."""
+    the frame and 2 x 3 x 4 values), with these "quantification units" and further keys of
+    the subheader. Returns the name of its main header."""
     base = name + "_000_000.v"
     main = ("!INTERFILE:=\r\n!originating system:=1104\r\n%SMS-MI header name space:=image main header\r\n"
             "%SMS-MI version number:=3.4\r\n\r\n!GENERAL DATA:=\r\ndata description:=image\r\n"
@@ -1218,7 +1218,7 @@ def write_siemens_image(directory, name, units):
              "end horizontal bed position (mm):=-851.067\r\nstart vertical bed position (mm):=178\r\n\r\n"
              "!IMAGE DATA DESCRIPTION:=\r\n!image relative start time (sec):=0.0\r\n!image duration (sec):=900\r\n"
              "quantification units:=" + units + "\r\n!name of data file:=" + base + "\r\n"
-             "applied corrections:={normalization,deadtime,decay correction}\r\n"
+             "applied corrections:={normalization,deadtime,decay correction}\r\n" + keys +
              "%image orientation:={1,0,0,0,1,0}\r\n%patient orientation:=HFS\r\n")
     directory = pathlib.Path(directory)
     (directory / (name + ".mhdr")).write_bytes(main.encode("ascii"))
@@ -1787,3 +1787,64 @@ def test_enhanced_ct_and_mr_as_single_images(tmp_path, name, multi_frame):
     a, b = pmedio.load(source), pmedio.load(target)
     assert np.array_equal(a.data, b.data) and a.data.dtype == b.data.dtype
     assert np.array_equal(np.asarray(a.affine), np.asarray(b.affine))
+
+
+@pytest.mark.parametrize("reference, seconds", [("17:00:00", 803), ("17:20:03", -400)])
+def test_decay_correction_to_the_start_of_the_series(tmp_path, reference, seconds):
+    """An image whose values are decay corrected to a reference time of its own (a Siemens
+    Interfile image; here 803 s before and 400 s after the start of the study at 17:13:23)
+    has no Decay Correction of DICOM, which knows the start of the series (START) and of
+    the administration only. Its series and its multi-frame image are written decay
+    corrected to the start of the series: pydicom reads the values of the image times
+    2^(-t / T) for the time t from the reference time until that start and the half life T
+    of 6586.2 s, with Decay Correction START, also when the image went through a NIfTI file."""
+    keys = ("%decay correction:=reftime\r\n%decay correction reference time (hh:mm:ss GMT+00:00):=" + reference + "\r\n"
+            "%decay correction reference date (yyyy:mm:dd):=2026:03:10\r\n")
+    source = write_siemens_image(tmp_path, "image", "Bq/ml", keys)
+    image = pmedio.load(source)
+    assert "DecayCorrection" not in image.attributes
+    assert image.attributes["DecayCorrectionDateTime"] == "2026-03-10T%sZ" % reference
+    assert image.attributes["CorrectedImage"] == ["NORM", "DTIM", "DECY"]
+    assert image.attributes["RadionuclideHalfLife"] == 6586.2
+
+    factor = 2.0 ** (-seconds / 6586.2)
+    assert factor == pytest.approx(0.918962825 if seconds > 0 else 1.042995583, rel=1e-9)
+    expected = np.arange(1, 25, dtype=np.float64) * factor       # the values of the data file
+    # the factor of a correction to the start of the series, at which the frame of 900 s starts
+    x = np.log(2.0) / 6586.2 * 900.0
+    decay_factor = x / (1.0 - np.exp(-x))
+
+    pmedio.save(tmp_path / "image.nii", image)
+    through = pmedio.load(tmp_path / "image.nii")
+    assert through.attributes["DecayCorrectionDateTime"] == image.attributes["DecayCorrectionDateTime"]
+    for name, written in (("direct", image), ("through-nifti", through)):
+        pmedio.save(tmp_path / name, written, format=pmedio.Format.DICOM)
+        pmedio.save(tmp_path / (name + ".dcm"), written)
+        series = read_series(tmp_path / name)
+        d, frames = read_multi_frame(tmp_path / (name + ".dcm"))
+        assert len(series) == len(frames) == 4
+        for images, top in ((series, None), (frames, d)):
+            values = []
+            for item in images:
+                assert item.DecayCorrection == "START" and item.Units == "BQML"
+                assert float(item.DecayFactor) == pytest.approx(decay_factor, rel=1e-9)
+                assert float(item.RescaleIntercept) == 0.0
+                values += list((item.pixel_array.astype(np.float64) * float(item.RescaleSlope)).ravel())
+                # the time the values are corrected to is the start of the series
+                first = top if top is not None else item
+                assert (first.SeriesDate, first.SeriesTime) == ("20260310", "171323")
+                time = first.DecayCorrectionDateTime if "DecayCorrectionDateTime" in first else item.DecayCorrectionDateTime
+                assert time == "20260310171323+0000"
+            assert sorted(values) == pytest.approx(sorted(expected), abs=ROUNDING * expected.max())
+        for target in (name, name + ".dcm"):
+            again = pmedio.load(tmp_path / target)
+            assert again.attributes["DecayCorrection"] == "START"
+            assert again.attributes["DecayCorrectionDateTime"] == "2026-03-10T17:13:23Z"
+            assert sorted(again.data.ravel()) == pytest.approx(sorted(expected), abs=ROUNDING * expected.max())
+
+    # the image itself is not changed, and the other formats keep its values and their time
+    assert sorted(image.data.ravel()) == pytest.approx(sorted(np.arange(1, 25, dtype=np.float64)))
+    pmedio.save(tmp_path / "written.hv", image)
+    written = pmedio.load(tmp_path / "written.hv")
+    assert written.attributes["DecayCorrectionDateTime"] == "2026-03-10T%sZ" % reference
+    assert sorted(written.data.ravel()) == pytest.approx(sorted(np.arange(1, 25, dtype=np.float64)))

@@ -414,7 +414,9 @@ private.
   DICOM series of the same reconstructions say. Values that are decay corrected
   to another time than the start of the acquisition or of the administration
   have no `DecayCorrection`, as DICOM has no term for it; their time is
-  `DecayCorrectionDateTime`.
+  `DecayCorrectionDateTime`. A DICOM series written of such an image has its
+  values corrected to the start of the series (`START`), see
+  [DICOM](dicom.md#the-images).
 
   The section `"Interfile"` holds the keys as written that do not describe the
   layout, geometry, scaling or timing of the image data (repeated keys as

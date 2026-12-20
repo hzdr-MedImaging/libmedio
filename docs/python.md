@@ -175,6 +175,12 @@ with pmedio.create("study/copy", like=f, format=pmedio.Format.DICOM) as out:   #
   directories, files and links raise an `OSError`, as does a directory whose
   images cannot be removed or which cannot be read (see
   [dicom.md](dicom.md#the-directory)).
+- Values that are decay corrected to a time DICOM has no term for
+  (`attributes["DecayCorrectionDateTime"]` without `"DecayCorrection"`, e.g. of
+  a Siemens Interfile image with a reference time of its own) are written
+  corrected to the start of the series, multiplied by the factor of the decay
+  in between; set `attributes["DecayCorrection"] = "START"` to write them as
+  they are. See [dicom.md](dicom.md#the-images).
 - A name with the extension `.dcm` is one file with all slices and frames
   instead of a directory, a DICOM multi-frame image; the extension tells the
   format: `pmedio.save("pet.dcm", image)`, `pmedio.create("pet.dcm", like=f)`.
