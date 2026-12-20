@@ -473,10 +473,27 @@ void setLayout(CMedIOData* file, const py::object& layout)
                                                   : (name == "minc" ? CHDF5File::MINC2Image : CHDF5File::MedioImage));
 }
 
+// the compression of the pixel data of a new DICOM series or multi-frame image given as "rle"
+// or "none" (None: no compression)
+void setCompression(CMedIOData* file, const py::object& compression)
+{
+  if(compression.is_none())
+    return;
+  if(py::isinstance<py::str>(compression) == false)
+    raise(PyExc_TypeError, "the compression has to be a str (\"rle\" or \"none\")");
+  const QString name = py::cast<QString>(compression).toLower();
+  if(name != "rle" && name != "none")
+    raise(PyExc_ValueError, "unknown compression '" + py::cast<QString>(compression) + "' (\"rle\" or \"none\")");
+  if(file->dataFormat() != CMedIOData::DICOM)
+    raise(PyExc_ValueError, "only DICOM series and multi-frame images are written with a compression");
+  static_cast<CDicomFile*>(file)->setCompression(name == "rle" ? CDicomFile::RLELossless : CDicomFile::NoCompression);
+}
+
 std::unique_ptr<MedIOFile> createFile(const py::object& path, const py::object& likeObject, const py::object& format,
                                       Flag overwrite, const py::object& framesObject, const py::object& attributesObject,
                                       const py::object& layout, const py::object& oblique = py::none(),
-                                      const py::object& interpolation = py::none(), const py::object& tolerance = py::none())
+                                      const py::object& interpolation = py::none(), const py::object& tolerance = py::none(),
+                                      const py::object& compression = py::none())
 {
   const MedIOFile* like = nullptr;
   if(likeObject.is_none() == false) {
@@ -512,6 +529,7 @@ std::unique_ptr<MedIOFile> createFile(const py::object& path, const py::object& 
   if(file == nullptr)
     raise(PyExc_ValueError, QString("files of data format %1 cannot be written").arg(static_cast<int>(target)));
   setLayout(file.get(), layout);
+  setCompression(file.get(), compression);
   applyObliqueSettings(file.get(), oblique, interpolation, tolerance);
 
   // the new file replaces all of its files, e.g. also the image file of a NIfTI header/image pair
@@ -1008,7 +1026,7 @@ Image resampleImage(const Image& image, const QString& interpolation)
 // pmedio.save() and Image.save(): nothing is left behind if writing fails
 void saveImage(const py::object& path, const Image& image, const py::object& like, const py::object& format, Flag overwrite,
                const py::object& layout, const py::object& oblique, const py::object& interpolation,
-               const py::object& tolerance)
+               const py::object& tolerance, const py::object& compression)
 {
   const size_t frames = imageFrames(image);
   if(frames < 1 || frames > SHRT_MAX)
@@ -1023,7 +1041,7 @@ void saveImage(const py::object& path, const Image& image, const py::object& lik
 
   const py::object number = like.is_none() ? py::object(py::int_(static_cast<long>(frames))) : py::none();
   std::unique_ptr<MedIOFile> file = createFile(path, like, format, overwrite, number, image.attributes, layout,
-                                               oblique, interpolation, tolerance);
+                                               oblique, interpolation, tolerance, compression);
   try {
     for(size_t k=0; k < frames; k++)
       writeVolume(*file, volumes[k], static_cast<short>(k + 1));
@@ -1415,19 +1433,23 @@ HDF5 support: without it, open() and create() fail for them with an error saying
         py::arg("format").none() = py::none(), py::arg("overwrite").none() = Flag{false},
         py::arg("frames").none() = py::none(), py::arg("attributes").none() = py::none(),
         py::arg("layout").none() = py::none(), py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
-        py::arg("oblique_tolerance").none() = py::none(),
+        py::arg("oblique_tolerance").none() = py::none(), py::arg("compression").none() = py::none(),
         py::sig("def create(path: str | os.PathLike[str], like: File | None = None, format: str | None = None, "
                 "overwrite: bool | None = False, frames: int | None = None, "
                 "attributes: dict[str, typing.Any] | None = None, layout: str | None = None, oblique: str | None = None, "
-                "interpolation: str | None = None, oblique_tolerance: float | None = None) -> File"), R"doc(
+                "interpolation: str | None = None, oblique_tolerance: float | None = None, "
+                "compression: str | None = None) -> File"), R"doc(
 Create a file for writing. The format is taken from the file name (.v: ECAT7,
 .nii/.nii.gz/.hdr: NIfTI-1, .img/.syn: Philips image/Syntegra, .hv: Interfile as written by
 STIR, with the data file .v, .h5/.hdf5/.hdf: HDF5 and .mnc: a MINC 2 file if libmedio has HDF5 support) unless ``format`` (pmedio.Format) is given. An existing file is replaced only with ``overwrite=True``.
 
 ``format=pmedio.Format.DICOM`` creates a new DICOM series of PET images in the directory
 ``path`` (docs/dicom.md): one file per slice, with new UIDs of the series and its images.
-Images of another modality than PT (the attribute ``"Modality"`` of the section ``"DICOM"``,
-e.g. of a CT series given as ``like``) are not written yet (ValueError). The directory
+A CT or MR series (the attribute ``"Modality"`` of the section ``"DICOM"``, e.g. of a series
+given as ``like``) is written as CT or MR images; other modalities are not written
+(ValueError). ``compression="rle"`` compresses the pixel data of a series or of a
+multi-frame image (a file name that ends with .dcm) with RLE Lossless, which changes no
+value. The directory
 exists when the file is closed and all of its frames were written; with ``overwrite=True``
 an existing directory is replaced if it is empty or holds nothing but the images of one
 DICOM series.
@@ -1551,15 +1573,16 @@ An image without oblique axes is returned as a copy with float32/float64 data.
       "frame (0-based) as pmedio.Volume")
     .def("save", [](const Image& self, const py::object& path, const py::object& like, const py::object& format, Flag overwrite,
                     const py::object& layout, const py::object& oblique, const py::object& interpolation,
-                    const py::object& tolerance) {
-        saveImage(path, self, like, format, overwrite, layout, oblique, interpolation, tolerance);
+                    const py::object& tolerance, const py::object& compression) {
+        saveImage(path, self, like, format, overwrite, layout, oblique, interpolation, tolerance, compression);
       }, py::arg("path"), py::arg("like").none() = py::none(), py::arg("format").none() = py::none(),
       py::arg("overwrite").none() = Flag{false}, py::arg("layout").none() = py::none(),
         py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
-        py::arg("oblique_tolerance").none() = py::none(),
+        py::arg("oblique_tolerance").none() = py::none(), py::arg("compression").none() = py::none(),
       py::sig("def save(self, path: str | os.PathLike[str], like: File | None = None, format: str | None = None, "
               "overwrite: bool | None = False, layout: str | None = None, oblique: str | None = None, "
-              "interpolation: str | None = None, oblique_tolerance: float | None = None) -> None"), "write the image, see pmedio.save()")
+              "interpolation: str | None = None, oblique_tolerance: float | None = None, "
+              "compression: str | None = None) -> None"), "write the image, see pmedio.save()")
     .def("to_nibabel", &imageToNibabel,
       py::sig("def to_nibabel(self) -> nibabel.nifti1.Nifti1Image"), R"doc(
 The image as nibabel image (``nibabel.Nifti1Image``), e.g. to save it with nibabel or to
@@ -1610,19 +1633,21 @@ patient axes (see ``File.oblique``, ``File.interpolation``, ``File.oblique_toler
 
   m.def("save", [](const py::object& path, const py::object& image, const py::object& like,
                    const py::object& format, Flag overwrite, const py::object& layout, const py::object& oblique,
-                   const py::object& interpolation, const py::object& tolerance) {
+                   const py::object& interpolation, const py::object& tolerance, const py::object& compression) {
         if(py::isinstance<Image>(image))
-          saveImage(path, py::cast<const Image&>(image), like, format, overwrite, layout, oblique, interpolation, tolerance);
+          saveImage(path, py::cast<const Image&>(image), like, format, overwrite, layout, oblique, interpolation, tolerance,
+                    compression);
         else
           saveImage(path, makeImage(image, py::none(), py::none(), py::none(), py::none()), like, format, overwrite,
-                    layout, oblique, interpolation, tolerance);
+                    layout, oblique, interpolation, tolerance, compression);
       }, py::arg("path"), py::arg("image"), py::arg("like").none() = py::none(), py::arg("format").none() = py::none(),
       py::arg("overwrite").none() = Flag{false}, py::arg("layout").none() = py::none(),
         py::arg("oblique").none() = py::none(), py::arg("interpolation").none() = py::none(),
-        py::arg("oblique_tolerance").none() = py::none(),
+        py::arg("oblique_tolerance").none() = py::none(), py::arg("compression").none() = py::none(),
       py::sig("def save(path: str | os.PathLike[str], image: Image | numpy.typing.ArrayLike, like: File | None = None, "
               "format: str | None = None, overwrite: bool | None = False, layout: str | None = None, oblique: str | None = None, "
-              "interpolation: str | None = None, oblique_tolerance: float | None = None) -> None"), R"doc(
+              "interpolation: str | None = None, oblique_tolerance: float | None = None, "
+              "compression: str | None = None) -> None"), R"doc(
 Write an image (pmedio.Image, or an array with identity affine) into an ECAT7, NIfTI, Philips,
 Interfile or HDF5 file or, with ``format=pmedio.Format.DICOM``, as a new DICOM series of PET
 images into the directory ``path``; the format is taken from the file name unless ``format`` is given. The main header is
@@ -1631,7 +1656,8 @@ image are set in it. Integer data is stored as integers, float data as float (NI
 several frames: float32/float64). Nothing is written if the image is invalid, and no file is
 left behind if writing fails; an existing file is replaced only with ``overwrite=True``.
 ``layout="itk"`` writes an HDF5 file as image of ITK, ``layout="minc"`` or a file name that
-ends with .mnc as MINC 2 file (see pmedio.create()).
+ends with .mnc as MINC 2 file (see pmedio.create()). ``compression="rle"`` compresses the
+pixel data of a DICOM series or multi-frame image with RLE Lossless, which changes no value.
 An image with oblique voxel axes (an affine with a rotation) keeps its affine in NIfTI and
 HDF5 files and in DICOM series. ECAT7, Philips and Interfile files cannot store a rotation: the image is
 resampled onto axes parallel to the patient axes when it is saved into them, which changes

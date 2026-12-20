@@ -30,7 +30,8 @@
 \usage{
 writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
            layout = NULL, oblique = c("resample", "always", "closest", "error"),
-           interpolation = c("linear", "nearest"), tolerance = 0.1)
+           interpolation = c("linear", "nearest"), tolerance = 0.1,
+           compression = NULL)
 }
 \arguments{
   \item{image}{
@@ -93,6 +94,13 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
     as no rotation, in voxels at the corners of the image: such an image
     gets the closest patient axes without interpolation, its voxels move by
     at most this distance. \code{0} resamples every image with oblique axes.
+  }
+  \item{compression}{
+    compression of the pixel data of a DICOM series or multi-frame image:
+    \code{"rle"} for RLE Lossless, which changes no value, or \code{"none"}
+    (the default, also for \code{NULL}). The files are smaller then, and a
+    multi-frame image can hold more than the 4 GiB of pixel data a file has
+    room for without compression. An error for files of other formats.
   }
 }
 \details{

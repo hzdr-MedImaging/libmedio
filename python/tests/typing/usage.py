@@ -131,6 +131,10 @@ def load_save(source: str, target: pathlib.Path) -> float:
     pmedio.save(target, image, overwrite=True, oblique="error", interpolation="nearest", oblique_tolerance=0.5)
     image.save(target, overwrite=True, oblique="closest", interpolation="linear", oblique_tolerance=0.0)
     pmedio.load(source, oblique="always", interpolation="linear", oblique_tolerance=0.1)
+    pmedio.save(target, image, format=pmedio.Format.DICOM, overwrite=True, compression="rle")
+    image.save(target, format=pmedio.Format.DICOM, overwrite=True, compression=None)
+    with pmedio.create(target, format="dicom", overwrite=True, compression="none") as series:
+        series_format: str = series.format
     pmedio.save(target, np.zeros((4, 4, 2), dtype=np.int16), overwrite=True)
     with pmedio.open(source) as like:
         pmedio.save(target, pmedio.Image(data, affine=affine, frame_start=timing[:shape[3]]), like=like, overwrite=True)

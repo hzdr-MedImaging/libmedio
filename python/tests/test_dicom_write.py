@@ -1435,3 +1435,177 @@ def test_multi_frame_image_of_another_program(tmp_path, name):
             assert int(image.NumberOfFrames) == len(datasets)
             del image
             gc.collect()
+
+
+RLE_LOSSLESS = "1.2.840.10008.1.2.5"
+
+
+def rle_fragments(d):
+    """The fragments of the encapsulated pixel data of an image, which starts with a Basic
+    Offset Table with the offset of every fragment (PS3.5 annex A.4): one per frame."""
+    assert d.file_meta.TransferSyntaxUID == RLE_LOSSLESS
+    element = d["PixelData"]
+    assert element.VR == "OB" and element.is_undefined_length
+    frames = int(d.get("NumberOfFrames", 1))
+    fragments = list(pydicom.encaps.generate_fragments(element.value[8 + 4 * frames:]))
+    assert len(fragments) == frames
+    offsets = pydicom.encaps.parse_basic_offsets(element.value)
+    assert offsets == [int(v) for v in np.cumsum([0] + [8 + len(f) for f in fragments[:-1]])]
+    return fragments
+
+
+def rle_planes(fragment, rows, columns):
+    """The byte planes of an RLE frame (PS3.5 annex G): a header of 16 unsigned 32 bit values,
+    the number of segments and their offsets, and a segment per byte of the values, the most
+    significant one first. A segment has an even length and is a sequence of runs: a count n
+    followed by n + 1 literal bytes (0 to 127) or by one byte to repeat 1 - n times (-1 to
+    -127). Every row is encoded on its own: no run crosses the end of a row."""
+    header = np.frombuffer(fragment[:64], dtype="<u4")
+    count = int(header[0])
+    offsets = [int(v) for v in header[1:1 + count]] + [len(fragment)]
+    assert offsets[0] == 64 and not header[1 + count:].any() and len(fragment) % 2 == 0
+    planes = []
+    for start, end in zip(offsets[:-1], offsets[1:]):
+        assert (end - start) % 2 == 0
+        segment, plane, at = fragment[start:end], bytearray(), 0
+        while len(plane) < rows * columns:
+            n = segment[at] - 256 if segment[at] > 127 else segment[at]
+            assert n != -128
+            length = n + 1 if n >= 0 else 1 - n
+            assert len(plane) // columns == (len(plane) + length - 1) // columns
+            plane += segment[at + 1:at + 1 + length] if n >= 0 else segment[at + 1:at + 2] * length
+            at += 1 + (length if n >= 0 else 1)
+        # (a segment of an odd number of bytes is followed by one byte of padding)
+        assert len(plane) == rows * columns and len(segment) - at == at % 2
+        planes.append(np.frombuffer(bytes(plane), dtype=np.uint8).reshape((rows, columns)))
+    return planes
+
+
+def assert_rle(d, pixels):
+    """The pixel data of an image is the RLE Lossless compression of the frames `pixels`
+    (frames, rows, columns): as pydicom decodes it, and by the rules of the standard."""
+    fragments = rle_fragments(d)
+    pixels = np.asarray(pixels).reshape((len(fragments), d.Rows, d.Columns))
+    assert np.array_equal(d.pixel_array.reshape(pixels.shape), pixels)
+    assert d.pixel_array.dtype == pixels.dtype
+    for fragment, frame in zip(fragments, pixels):
+        high, low = rle_planes(fragment, d.Rows, d.Columns)
+        assert np.array_equal(high, (frame.astype(np.int64) >> 8) & 255)
+        assert np.array_equal(low, frame.astype(np.int64) & 255)
+
+
+def same_elements(a, b, but=()):
+    """The elements of two data sets but the pixel data and the unique identifiers, which
+    every written image has of its own, as JSON."""
+    def model(d):
+        skip = {"PixelData", "ContentDate", "ContentTime", "InstanceCreationDate", "InstanceCreationTime"} | set(but)
+        return {e.keyword or str(e.tag): (e.value if e.VR != "SQ" else [model(item) for item in e.value])
+                for e in d if e.VR != "UI" and e.keyword not in skip}
+    return model(a) == model(b)
+
+
+def test_compressed_images(tmp_path):
+    """compression="rle" writes the pixel data of the images of a series and of the frames of
+    a multi-frame image with RLE Lossless: everything else is the image without compression,
+    and the values are read again without a difference."""
+    rng = np.random.default_rng(5)
+    shape = (200, 7, 3, 2)
+    data = rng.integers(-32768, 32768, size=shape).astype(np.int16)
+    # (rows of one value, runs of more than 128 values, pairs, and values that only differ in one byte)
+    data[:, 0] = 0
+    data[20:170, 1] = -3
+    data[:, 2] = np.repeat(rng.integers(-300, 300, size=(100, 3, 2)), 2, axis=0)
+    data[:, 3] = 256 * 7 + rng.integers(0, 256, size=(200, 3, 2))
+    data[:, 4] = 256 * rng.integers(-128, 128, size=(200, 3, 2)) + 9
+    image = pmedio.Image(data, affine=ALIGNED, frame_start=[0.0, 60.0], frame_duration=[60.0, 60.0])
+    image.attributes = {"Units": "CNTS", "PatientID": "ID 21", "AcquisitionDateTime": "2026-11-13T16:50:04+01:00"}
+
+    pmedio.save(tmp_path / "plain", image, format="dicom")
+    pmedio.save(tmp_path / "none", image, format="dicom", compression="none")
+    image.save(tmp_path / "rle", format="dicom", compression="RLE")
+    plain, none, rle = (read_images(tmp_path / name) for name in ("plain", "none", "rle"))
+    assert len(plain) == len(none) == len(rle) == 6
+    for a, b, c in zip(plain, none, rle):
+        assert a.file_meta.TransferSyntaxUID == b.file_meta.TransferSyntaxUID == EXPLICIT_VR_LITTLE_ENDIAN
+        assert c.file_meta.MediaStorageSOPClassUID == PET_IMAGE_STORAGE == c.SOPClassUID
+        assert c.file_meta.MediaStorageSOPInstanceUID == c.SOPInstanceUID
+        assert_rle(c, a.pixel_array)
+        assert np.array_equal(a.pixel_array, b.pixel_array)
+        assert same_elements(a, c) and same_elements(a, b)
+        assert "LossyImageCompression" not in c or c.LossyImageCompression == "00"
+    assert_values(rle, data, ALIGNED, 2, exact=True)
+    size = lambda name: sum(p.stat().st_size for p in (tmp_path / name).iterdir())
+    assert size("rle") < size("plain")
+
+    pmedio.save(tmp_path / "plain.dcm", image)
+    with pmedio.create(tmp_path / "rle.dcm", frames=2, attributes=image.attributes, compression="rle") as out:
+        for n in range(2):
+            out.write_volume(pmedio.Volume(data[..., n], affine=ALIGNED, frame_start=60.0 * n, frame_duration=60.0), n + 1)
+    a, b = pydicom.dcmread(tmp_path / "plain.dcm"), pydicom.dcmread(tmp_path / "rle.dcm")
+    assert a.file_meta.TransferSyntaxUID == EXPLICIT_VR_LITTLE_ENDIAN
+    assert b.file_meta.MediaStorageSOPClassUID == LEGACY_CONVERTED_ENHANCED_PET
+    assert int(b.NumberOfFrames) == 6
+    assert_rle(b, a.pixel_array)
+    assert same_elements(a, b)
+    assert (tmp_path / "rle.dcm").stat().st_size < (tmp_path / "plain.dcm").stat().st_size
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["none", "plain", "plain.dcm", "rle", "rle.dcm"]
+
+    # read as the image without compression is
+    plain = pmedio.load(tmp_path / "plain")
+    assert np.abs(plain.data).max() == np.abs(data.astype(np.float64)).max()
+    for name in ("rle", "rle.dcm"):
+        again = pmedio.load(tmp_path / name)
+        assert np.array_equal(again.data, plain.data) and again.data.dtype == plain.data.dtype
+        assert np.array_equal(np.asarray(again.affine), np.asarray(plain.affine))
+        assert again.frame_start == pytest.approx([0.0, 60.0])
+
+
+@needs_fixtures
+@pytest.mark.parametrize("name", ["pet-oblique", "pet-bed-motion", "enhanced-pet", "ct-tilted", "mr-temporal", "mr-cine", "rle"])
+@pytest.mark.parametrize("multi_frame", [False, True])
+def test_compressed_series(tmp_path, name, multi_frame):
+    """The series of the fixtures written with RLE Lossless, as series and as multi-frame
+    images: the pixels and elements of the files written without compression, signed and
+    unsigned values alike."""
+    source = FIXTURE_DIR / "series" / name
+    suffix = ".dcm" if multi_frame else ""
+    for target, compression in (("plain" + suffix, None), ("rle" + suffix, "rle")):
+        with pmedio.open(source) as f, pmedio.create(tmp_path / target, like=f, format="dicom", compression=compression) as out:
+            for n in f.frame_numbers():
+                out.write_volume(f.read_volume(n), n)
+    if multi_frame:
+        plain, rle = [pydicom.dcmread(tmp_path / "plain.dcm")], [pydicom.dcmread(tmp_path / "rle.dcm")]
+    else:
+        plain, rle = read_images(tmp_path / "plain"), read_images(tmp_path / "rle")
+    assert len(plain) == len(rle) > 0
+    for a, b in zip(plain, rle):
+        assert a.file_meta.TransferSyntaxUID == EXPLICIT_VR_LITTLE_ENDIAN
+        assert b.file_meta.MediaStorageSOPClassUID == a.file_meta.MediaStorageSOPClassUID
+        assert_rle(b, a.pixel_array)
+        assert same_elements(a, b)
+    a, b = pmedio.load(tmp_path / ("plain" + suffix)), pmedio.load(tmp_path / ("rle" + suffix))
+    assert np.array_equal(a.data, b.data) and a.data.dtype == b.data.dtype
+    assert np.array_equal(np.asarray(a.affine), np.asarray(b.affine))
+    assert (a.frame_start, a.frame_duration) == (b.frame_start, b.frame_duration)
+
+
+def test_compression_of_other_files(tmp_path):
+    """The compression is one of DICOM files: "rle" or "none". Nothing is written for another
+    one, and files of the other formats are not written with one."""
+    image = pmedio.Image(np.zeros(SHAPE, dtype=np.int16), affine=ALIGNED)
+    for compression in ("jpeg", "", "rle lossless"):
+        with pytest.raises(ValueError, match=r'unknown compression .* \("rle" or "none"\)'):
+            pmedio.save(tmp_path / "series", image, format="dicom", compression=compression)
+        with pytest.raises(ValueError, match="unknown compression"):
+            pmedio.create(tmp_path / "image.dcm", compression=compression)
+    for compression in (1, True, b"rle"):
+        with pytest.raises(TypeError, match="the compression has to be a str"):
+            image.save(tmp_path / "series", format="dicom", compression=compression)
+    for name in ("image.nii", "image.nii.gz", "image.v", "image.hv"):
+        for compression in ("rle", "none"):
+            with pytest.raises(ValueError, match="only DICOM series and multi-frame images are written with a compression"):
+                pmedio.save(tmp_path / name, image, compression=compression)
+    assert list(tmp_path.iterdir()) == []
+    # (no compression is the default of every format)
+    pmedio.save(tmp_path / "image.nii", image, compression=None)
+    assert [p.name for p in tmp_path.iterdir()] == ["image.nii"]

@@ -401,7 +401,7 @@ QString reasonOf(const CDicomFile* series)
 
 RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStart, SEXP frameDuration,
                            SEXP attributes, SEXP like, SEXP format, SEXP overwrite, SEXP layout, SEXP oblique,
-                           SEXP interpolation, SEXP tolerance)
+                           SEXP interpolation, SEXP tolerance, SEXP compression)
 {
   BEGIN_RCPP
 
@@ -425,6 +425,16 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
       fail("only HDF5 files have a layout");
     static_cast<CHDF5File*>(newFile.get())->setNewFileLayout(
       layoutName == "itk" ? CHDF5File::ITKImage : (layoutName == "minc" ? CHDF5File::MINC2Image : CHDF5File::MedioImage));
+  }
+  // the compression of the pixel data of a DICOM series or multi-frame image: "rle" or "none"
+  if(Rf_isNull(compression) == false) {
+    const QString compressionName = stringOf(compression).toLower();
+    if(compressionName != "rle" && compressionName != "none")
+      fail("unknown compression '" + stringOf(compression) + "' (\"rle\" or \"none\")");
+    if(newFile->dataFormat() != CMedIOData::DICOM)
+      fail("only DICOM series and multi-frame images are written with a compression");
+    static_cast<CDicomFile*>(newFile.get())->setCompression(compressionName == "rle" ? CDicomFile::RLELossless
+                                                                                      : CDicomFile::NoCompression);
   }
   if(Rcpp::as<bool>(overwrite) == false && target == CMedIOData::DICOM) {
     if(QFileInfo::exists(name))

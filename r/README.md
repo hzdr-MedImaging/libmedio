@@ -17,6 +17,7 @@ writeMedio(image, "image.nii.gz")    # format from the file name (.v, .nii, .nii
 writeMedio(image, "image.v", like = "source.v", overwrite = TRUE)  # main header of a source file
 writeMedio(image, "series", format = "dicom")  # a DICOM series of PET images, one file per slice in the directory
 writeMedio(image, "image.dcm")                 # ... or all slices and frames in one file, a multi-frame image
+writeMedio(image, "packed.dcm", compression = "rle")  # ... with pixel data compressed without loss (RLE Lossless)
 ```
 
 - `readMedio(fname, frames = c(3, 1), orientation = ...)` selects frames by

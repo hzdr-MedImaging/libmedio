@@ -469,6 +469,46 @@ bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet
 
 bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet, QIODevice& pixels, qint64 pixelLength, QString& error)
 {
+  return writeFile(fileName, dataSet, CDicomTransferSyntax::ExplicitVRLittleEndian, pixels, pixelLength, NULL, error);
+}
+
+bool CDicomInstance::writeEncapsulated(const QString& fileName, const CDicomDataSet& dataSet, const QByteArray& transferSyntaxUID,
+                                       QIODevice& fragments, const QVector<qint64>& lengths, QString& error)
+{
+  return writeFile(fileName, dataSet, transferSyntaxUID, fragments, 0, &lengths, error);
+}
+
+// The Basic Offset Table of encapsulated pixel data (PS3.5 A.4): for the fragment of every
+// frame its offset from the first byte behind the table, i.e. the bytes of the fragments
+// before it and of their item headers (8 bytes each), as 32 bit values in little endian.
+bool CDicomInstance::basicOffsetTable(const QVector<qint64>& lengths, QByteArray& table)
+{
+  table.clear();
+  qint64 offset = 0;
+  bool fits = true;
+  for(int n=0; n < lengths.size(); n++) {
+    const qint64 size = lengths.at(n);
+    if(size <= 0 || size % 2 != 0 || size > MaxPixelLength) {
+      table.clear();
+      return false;
+    }
+    uchar value[4];
+    qToLittleEndian(static_cast<quint32>(offset & Q_INT64_C(0xFFFFFFFF)), value);
+    table.append(reinterpret_cast<const char*>(value), 4);
+    fits = fits && offset <= Q_INT64_C(0xFFFFFFFF);
+    offset += 8 + size;
+  }
+  if(fits == false)
+    table.clear();
+  return lengths.isEmpty() == false;
+}
+
+// writes a file with pixel data without compression (lengths is NULL: pixelLength bytes
+// of the device) or with encapsulated pixel data (the fragments of the frames, with
+// these lengths, one after the other in the device)
+bool CDicomInstance::writeFile(const QString& fileName, const CDicomDataSet& dataSet, const QByteArray& transferSyntaxUID,
+                               QIODevice& pixels, qint64 pixelLength, const QVector<qint64>* lengths, QString& error)
+{
   ENTER();
   bool result = false;
   error.clear();
@@ -479,7 +519,10 @@ bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet
 
   if(sopClass == NULL || sopClass->value.isEmpty() || sopInstance == NULL || sopInstance->value.isEmpty()) {
     error = "the data set has no SOP Class UID or SOP Instance UID";
-  } else if(pixelLength < 0 || pixelLength % 2 != 0 || pixelLength > MaxPixelLength || dataSet.contains(DicomTag::PixelData)) {
+  } else if(lengths == NULL &&
+            (pixelLength < 0 || pixelLength % 2 != 0 || pixelLength > MaxPixelLength || dataSet.contains(DicomTag::PixelData))) {
+    error = "invalid pixel data";
+  } else if(lengths != NULL && (lengths->isEmpty() || dataSet.contains(DicomTag::PixelData))) {
     error = "invalid pixel data";
   } else {
     // the file meta information: explicit VR little endian, with the length of its group
@@ -487,7 +530,7 @@ bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet
     meta.insert(CDicomDataSet::Element(DicomTag::FileMetaInformationVersion, "OB", QByteArray("\0\1", 2)));
     meta.insert(CDicomDataSet::Element(DicomTag::MediaStorageSOPClassUID, "UI", sopClass->value));
     meta.insert(CDicomDataSet::Element(DicomTag::MediaStorageSOPInstanceUID, "UI", sopInstance->value));
-    meta.insert(CDicomDataSet::Element(DicomTag::TransferSyntaxUID, "UI", CDicomTransferSyntax::ExplicitVRLittleEndian));
+    meta.insert(CDicomDataSet::Element(DicomTag::TransferSyntaxUID, "UI", transferSyntaxUID));
     meta.insert(CDicomDataSet::Element(DicomTag::ImplementationClassUID, "UI", implementationClassUID()));
     meta.insert(CDicomDataSet::Element(DicomTag::ImplementationVersionName, "SH", implementationVersionName()));
     const QByteArray group = meta.encode();
@@ -505,6 +548,21 @@ bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet
     QByteArray pixelHeader = CDicomDataSet::encodeElement(DicomTag::PixelData, "OW", QByteArray());
     qToLittleEndian(static_cast<quint32>(pixelLength), length);
     pixelHeader.replace(pixelHeader.size() - 4, 4, reinterpret_cast<const char*>(length), 4);
+    if(lengths != NULL) {
+      // Encapsulated pixel data (PS3.5 A.4): the VR OB with an undefined length, then the
+      // Basic Offset Table as first item, with the offset of the fragment of every frame
+      // from the first byte behind the table. It is left empty if an offset does not fit
+      // its 32 bits: the frames are told apart by their fragments, one per frame.
+      pixelHeader = CDicomDataSet::encodeElement(DicomTag::PixelData, "OB", QByteArray());
+      pixelHeader.replace(pixelHeader.size() - 4, 4, "\xFF\xFF\xFF\xFF", 4);
+      QByteArray table;
+      if(basicOffsetTable(*lengths, table) == false)
+        error = "invalid pixel data";
+      qToLittleEndian(static_cast<quint32>(table.size()), length);
+      pixelHeader.append("\xFE\xFF\x00\xE0", 4);
+      pixelHeader.append(reinterpret_cast<const char*>(length), 4);
+      pixelHeader.append(table);
+    }
 
     // The file is written under another name in its directory and gets its name when
     // it is complete: an existing file is kept until then, and nothing is left if
@@ -512,24 +570,37 @@ bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet
     // gives; one that replaces a file takes the rights of that file, whether it was
     // writable or not (QSaveFile refuses to replace a file that is not writable).
     QFile file(MedIOFileMode::unusedName(fileName, ".tmp"));
-    if(file.fileName().isEmpty() || file.open(QIODevice::WriteOnly) == false) {
+    if(error.isEmpty() == false) {
+      // (invalid fragments)
+    } else if(file.fileName().isEmpty() || file.open(QIODevice::WriteOnly) == false) {
       error = QString("the file cannot be created: %1").arg(file.errorString());
     } else {
       result = file.write(header) == header.size() && file.write(encoded) == encoded.size() &&
                file.write(pixelHeader) == pixelHeader.size();
-      // the pixel data in blocks
-      qint64 remaining = pixelLength;
+      // the pixel data in blocks: all of it, or fragment by fragment, each an item
+      const int parts = (lengths != NULL) ? lengths->size() : 1;
+      qint64 remaining = 0;
       QByteArray block;
-      while(result && remaining > 0) {
-        block = pixels.read(qMin(remaining, Q_INT64_C(1) << 22));
-        if(block.isEmpty()) {
-          error = QString("the pixel data cannot be read: %1").arg(pixels.errorString());
-          result = false;
-        } else {
-          result = file.write(block) == block.size();
-          remaining -= block.size();
+      for(int part=0; part < parts && result; part++) {
+        remaining = (lengths != NULL) ? lengths->at(part) : pixelLength;
+        if(lengths != NULL) {
+          qToLittleEndian(static_cast<quint32>(remaining), length);
+          result = file.write("\xFE\xFF\x00\xE0", 4) == 4 && file.write(reinterpret_cast<const char*>(length), 4) == 4;
+        }
+        while(result && remaining > 0) {
+          block = pixels.read(qMin(remaining, Q_INT64_C(1) << 22));
+          if(block.isEmpty()) {
+            error = QString("the pixel data cannot be read: %1").arg(pixels.errorString());
+            result = false;
+          } else {
+            result = file.write(block) == block.size();
+            remaining -= block.size();
+          }
         }
       }
+      // (the end of the fragments)
+      if(result && lengths != NULL)
+        result = file.write("\xFE\xFF\xDD\xE0\x00\x00\x00\x00", 8) == 8;
       result = result && file.flush();
       if(result == false && error.isEmpty())
         error = QString("the file cannot be written: %1").arg(file.errorString());

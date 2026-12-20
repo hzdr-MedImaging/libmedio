@@ -197,6 +197,7 @@ class TestMedioConvert : public QObject
     void dicomTarget_data();
     void dicomTarget();
     void dicomTargetDirectory();
+    void dicomCompression();
     void dicomTargetErrors();
 
   private:
@@ -1195,6 +1196,107 @@ void TestMedioConvert::dicomTarget()
   // (no other files next to it)
   QCOMPARE(QDir(m_tmp.path()).entryList(QStringList() << alias + ".dcm*", QDir::AllEntries | QDir::NoDotAndDotDot),
            QStringList() << alias + ".dcm");
+}
+
+// the transfer syntax of a DICOM file: the value of the element (0002,0010) of its meta
+// information, which is written with explicit value representations in little endian
+static QString transferSyntaxOf(const QString& fileName)
+{
+  QFile file(fileName);
+  if(file.open(QIODevice::ReadOnly) == false)
+    return QString();
+  const QByteArray head = file.read(2048);
+  const int at = head.indexOf(QByteArray("\x02\x00\x10\x00UI", 6), 132);
+  if(head.mid(128, 4) != "DICM" || at < 0 || at + 8 > head.size())
+    return QString();
+  const int length = quint8(head.at(at + 6)) + 256 * quint8(head.at(at + 7));
+  QByteArray uid = head.mid(at + 8, length);
+  while(uid.endsWith('\0'))
+    uid.chop(1);
+  return QString::fromLatin1(uid);
+}
+
+// The option --compress (or --compress=rle): the pixel data of the images of a series and
+// of a multi-frame image is written with RLE Lossless, which changes no value. It is an
+// option of DICOM files only.
+void TestMedioConvert::dicomCompression()
+{
+  if(m_data == false)
+    QSKIP("no test data");
+
+  const Result help = run(tool("medioConvert"), QStringList() << "--help");
+  QCOMPARE(help.exitCode, 0);
+  QVERIFY(help.output.contains("--compress"));
+  const Result aliasHelp = run(tool("ecat2dicom"), QStringList() << "--help");
+  QCOMPARE(aliasHelp.exitCode, 0);
+  QVERIFY2(aliasHelp.output.contains("[--compress]"), qPrintable(aliasHelp.output));
+  QVERIFY(run(tool("ecat2nifti"), QStringList() << "--help").output.contains("--compress") == false);
+
+  QVERIFY(QDir(m_tmp.path()).mkpath("dicom-compress"));
+  const QDir dir(m_tmp.filePath("dicom-compress"));
+  const QString input = sourceOf(Formats[0]);
+
+  // a series: the files of the series without compression, each in the other transfer syntax
+  Result result = run(tool("ecat2dicom"), QStringList() << input << dir.filePath("plain"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  result = run(tool("ecat2dicom"), QStringList() << "--compress" << input << dir.filePath("rle"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  const QStringList files = QDir(dir.filePath("plain")).entryList(QDir::Files, QDir::Name);
+  QVERIFY(files.size() > 1);
+  QCOMPARE(QDir(dir.filePath("rle")).entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name), files);
+  qint64 plainSize = 0, rleSize = 0;
+  foreach(const QString& name, files)
+  {
+    QCOMPARE(transferSyntaxOf(dir.filePath("plain/" + name)), QString("1.2.840.10008.1.2.1"));
+    QCOMPARE(transferSyntaxOf(dir.filePath("rle/" + name)), QString("1.2.840.10008.1.2.5"));
+    plainSize += QFileInfo(dir.filePath("plain/" + name)).size();
+    rleSize += QFileInfo(dir.filePath("rle/" + name)).size();
+  }
+  // (the images of the dataset have a background of equal values)
+  QVERIFY2(rleSize < plainSize, qPrintable(QString("%1 and %2 bytes").arg(rleSize).arg(plainSize)));
+  QCOMPARE(difference(input, dir.filePath("rle"), CMedIOData::DICOM), QString());
+  QCOMPARE(difference(dir.filePath("plain"), dir.filePath("rle"), CMedIOData::DICOM), QString());
+
+  // a multi-frame image, with the general name of the tool, the name of the compression
+  // and the option behind the files
+  result = run(tool("medioConvert"), QStringList() << input << dir.filePath("plain.dcm"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  result = run(tool("medioConvert"), QStringList() << input << dir.filePath("rle.dcm") << "--compress=RLE");
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(transferSyntaxOf(dir.filePath("plain.dcm")), QString("1.2.840.10008.1.2.1"));
+  QCOMPARE(transferSyntaxOf(dir.filePath("rle.dcm")), QString("1.2.840.10008.1.2.5"));
+  QVERIFY(QFileInfo(dir.filePath("rle.dcm")).size() < QFileInfo(dir.filePath("plain.dcm")).size());
+  QCOMPARE(difference(input, dir.filePath("rle.dcm"), CMedIOData::DICOM), QString());
+  QCOMPARE(difference(dir.filePath("rle"), dir.filePath("rle.dcm"), CMedIOData::DICOM), QString());
+
+  // a compressed series is read and written again, with and without compression
+  result = run(tool("medioConvert"), QStringList() << "-f" << "dicom" << "--compress" << dir.filePath("rle") << dir.filePath("again"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(transferSyntaxOf(dir.filePath("again/" + files.first())), QString("1.2.840.10008.1.2.5"));
+  QCOMPARE(difference(dir.filePath("rle"), dir.filePath("again"), CMedIOData::DICOM), QString());
+  result = run(tool("dicom2nifti"), QStringList() << dir.filePath("rle.dcm") << dir.filePath("back.nii"));
+  QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+  QCOMPARE(difference(dir.filePath("rle.dcm"), dir.filePath("back.nii"), CMedIOData::NIFTI), QString());
+  QCOMPARE(difference(dir.filePath("plain.dcm"), dir.filePath("back.nii"), CMedIOData::NIFTI), QString());
+
+  // errors: other compressions, and files that are no DICOM files; nothing is written
+  const QStringList before = dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name);
+  const struct { const char* name; QStringList arguments; const char* message; } cases[] = {
+    { "ecat2dicom", QStringList() << "--compress=jpeg" << input << dir.filePath("jpeg"), "'jpeg' is no compression of DICOM files (rle)" },
+    { "medioConvert", QStringList() << "--compress=" << input << dir.filePath("none.dcm"), "is no compression of DICOM files (rle)" },
+    { "ecat2interfile", QStringList() << "--compress" << input << dir.filePath("image.hv"), "the option --compress is for DICOM series and multi-frame images only" },
+    // (the conversions into NIfTI have the options of their own)
+    { "ecat2nifti", QStringList() << "--compress" << input << dir.filePath("image.nii"), "unknown option --compress" },
+    { "medioConvert", QStringList() << "--compress" << input << dir.filePath("image.v"), "the option --compress is for DICOM series and multi-frame images only" },
+    { "medioConvert", QStringList() << "-f" << "nifti" << "--compress=rle" << input << dir.filePath("image.dcm"), "the option --compress is for DICOM series and multi-frame images only" },
+  };
+  for(unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+  {
+    result = run(tool(cases[i].name), cases[i].arguments);
+    QVERIFY2(result.exitCode == 1, qPrintable(cases[i].arguments.join(" ")));
+    QVERIFY2(result.error.contains(cases[i].message), qPrintable(result.error));
+  }
+  QCOMPARE(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name), before);
 }
 
 // the directory of a new series: named after the input by default, and an existing one

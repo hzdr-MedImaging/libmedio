@@ -312,6 +312,39 @@ stopifnot(identical(again$format, "dicom"),
           identical(again$attributes$DICOM$SOPClassUID, "1.2.840.10008.5.1.4.1.1.128.1"))
 fails(writeMedio(image, multi), "exists already")
 writeMedio(image, multi, overwrite = TRUE)
+# compression = "rle" writes the pixel data of a series or of a multi-frame image with RLE
+# Lossless (transfer syntax 1.2.840.10008.1.2.5 in the meta information of the files), which
+# changes no value; files of other formats have no compression
+transfer_syntax <- function(file)
+{
+  bytes <- readBin(file, "raw", 1024L)
+  at <- which(vapply(seq_len(length(bytes) - 8L), function(i)
+    identical(bytes[i:(i + 5L)], as.raw(c(0x02, 0x00, 0x10, 0x00, 0x55, 0x49))), logical(1)))
+  stopifnot(length(at) == 1L, identical(rawToChar(bytes[129:132]), "DICM"))
+  value <- bytes[at + 7L + seq_len(as.integer(bytes[at + 6L]) + 256L * as.integer(bytes[at + 7L]))]
+  rawToChar(value[value != as.raw(0)])
+}
+packed <- file.path(dir, "packed")
+stopifnot(same_file(writeMedio(image, packed, format = "dicom", compression = "rle"), packed),
+          identical(list.files(packed), list.files(out)),
+          identical(transfer_syntax(file.path(out, "IM000001.dcm")), "1.2.840.10008.1.2.1"),
+          all(vapply(list.files(packed, full.names = TRUE), transfer_syntax, "") == "1.2.840.10008.1.2.5"),
+          identical(readMedio(packed)$data, readMedio(out)$data),
+          near(readMedio(packed)$affine, readMedio(out)$affine, 1e-12))
+packed_image <- file.path(dir, "packed.dcm")
+writeMedio(image, packed_image, compression = "RLE")
+stopifnot(identical(transfer_syntax(multi), "1.2.840.10008.1.2.1"),
+          identical(transfer_syntax(packed_image), "1.2.840.10008.1.2.5"),
+          identical(readMedio(packed_image)$data, readMedio(multi)$data))
+writeMedio(image, packed_image, compression = "none", overwrite = TRUE)
+stopifnot(identical(transfer_syntax(packed_image), "1.2.840.10008.1.2.1"))
+fails(writeMedio(image, packed_image, compression = "jpeg", overwrite = TRUE), "unknown compression 'jpeg'")
+fails(writeMedio(image, packed_image, compression = 1, overwrite = TRUE), "'compression' has to be")
+fails(writeMedio(image, file.path(dir, "image.nii"), compression = "rle"),
+      "only DICOM series and multi-frame images are written with a compression")
+stopifnot(identical(transfer_syntax(packed_image), "1.2.840.10008.1.2.1"),
+          identical(sort(list.files(dir)), c("image.dcm", "packed", "packed.dcm", "series")))
+unlink(c(packed, packed_image), recursive = TRUE)
 unlink(multi)
 integers <- array(seq_len(prod(shape)) - 7L, dim = shape)
 fails(writeMedio(integers, out, format = "dicom"), "exists already")

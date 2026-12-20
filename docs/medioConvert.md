@@ -4,7 +4,7 @@ format libmedio reads (ECAT7, NIfTI, Philips, Interfile, microPET, HDF5, DICOM
 series) into any format it writes (ECAT7, NIfTI, Philips, Interfile, HDF5, DICOM
 series of PET, CT and MR images):
 ```bash
-medioConvert [-f|--format ecat|nifti|philips|interfile|hdf5|dicom] [--layout medio|itk|minc]
+medioConvert [-f|--format ecat|nifti|philips|interfile|hdf5|dicom] [--layout medio|itk|minc] [--compress]
              [--resample[=linear|nearest] | --no-resample] [--oblique-tolerance=<voxels>]
              [-2] [--float] [--sidecar] [--no-extension] <input> <output>
 ```
@@ -37,6 +37,16 @@ instead, a DICOM multi-frame image (`medioConvert pet.v pet.dcm`, `ecat2dicom
 pet.v pet.dcm`; the extension tells the format), see
 [One file: a multi-frame image](dicom.md#one-file-a-multi-frame-image).
 
+`--compress` (or `--compress=rle`) writes the pixel data of the images of a
+series or of the frames of a multi-frame image with the lossless compression
+RLE Lossless: `ecat2dicom --compress pet.v study/pet-new/`, `medioConvert
+--compress pet.v pet.dcm`. The values stay the same and the files usually get
+smaller (the pixel data of the PET images of the test data to 21 % to 62 % of
+its size), and a multi-frame image can hold more than the 4 GiB of pixel data
+a file has room for without compression; see
+[Compression](dicom.md#compression). The option is one of DICOM files: the
+conversions into other formats refuse it.
+
 ## One program per conversion
 The same program is installed under a name per conversion,
 `<source>2<target>`, as symbolic link to `medioConvert` (as copy on Windows):
@@ -50,7 +60,8 @@ ecat2dicom pet.v               # writes the series into the directory pet.dicom
 nifti2dicom pet.nii.gz study/pet-new/
 ```
 - Called as `<source>2<target>` the program takes `<input> [output]` (and the
-  options for images with oblique voxel axes, see below). The
+  options for images with oblique voxel axes, see below; `<source>2hdf5` also
+  `--layout`, `<source>2dicom` also `--compress`). The
   input has to be a file of the source format, and the output is written in
   the target format whatever its name is; it defaults to the name of the input
   with the extension of the target (`.v`, `.nii`, `.img`, `.hv`, `.h5`; the

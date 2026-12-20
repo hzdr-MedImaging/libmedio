@@ -184,6 +184,35 @@ QString programName(const char* argv0)
 CHDF5File::Layout newFileLayout = CHDF5File::MedioImage;
 bool layoutGiven = false;
 
+// the pixel data of a new DICOM series or multi-frame image is compressed (--compress)
+bool compressGiven = false;
+
+// the option --compress or --compress=rle: 0 if the argument is another one, 1 if it was
+// taken, -1 after an error (RLE Lossless is the compression DICOM files are written with)
+int compressOption(const QString& arg)
+{
+  if(arg != "--compress" && arg.startsWith("--compress=") == false)
+    return 0;
+  if(arg != "--compress" && arg.mid(11).toLower() != "rle")
+  {
+    cerr << "Error: '" << local(arg.mid(11)).constData() << "' is no compression of DICOM files (rle)" << endl;
+    return -1;
+  }
+  compressGiven = true;
+  return 1;
+}
+
+// false and a message if --compress was given for a file that is no DICOM file
+bool compressFits(CMedIOData::Format target)
+{
+  if(compressGiven && target != CMedIOData::DICOM)
+  {
+    cerr << "Error: the option --compress is for DICOM series and multi-frame images only" << endl;
+    return false;
+  }
+  return true;
+}
+
 // the option --layout <medio|itk|minc> or --layout=<medio|itk|minc> at argv[i]: 0 if the argument
 // is another one, 1 if the layout was taken (i is at its last argument), -1 after an error
 int layoutOption(int argc, char* argv[], int& i)
@@ -241,6 +270,8 @@ void usage(const char* name)
        << "      --layout <layout>  layout of an HDF5 file: medio (MEDIO-IMAGE, the layout of" << endl
        << "                         libmedio, default), itk (an image as ITK reads and" << endl
        << "                         writes it) or minc (a MINC 2 file, default for .mnc)" << endl
+       << "      --compress         compress the pixel data of a DICOM series or multi-frame" << endl
+       << "                         image with RLE Lossless, which changes no value" << endl
        << "  -h, --help             show this help" << endl
        << endl
        << resampleHelp
@@ -266,7 +297,8 @@ void usageOfAlias(const char* name, const FormatName& source, const FormatName& 
 {
   const bool hdf5 = (target.format == CMedIOData::HDF5);
   const bool dicom = (target.format == CMedIOData::DICOM);
-  cout << "Usage: " << name << (hdf5 ? " [--layout medio|itk|minc]" : "") << " [options] <input> [output]" << endl
+  cout << "Usage: " << name << (hdf5 ? " [--layout medio|itk|minc]" : "") << (dicom ? " [--compress]" : "")
+       << " [options] <input> [output]" << endl
        << endl
        << "Converts an image file of the format " << source.name << " into the format " << target.name << "." << endl;
   if(dicom)
@@ -584,6 +616,8 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
   // (without --layout the file name decides: .mnc is a MINC 2 file)
   if(out->dataFormat() == CMedIOData::HDF5 && layoutGiven)
     static_cast<CHDF5File*>(out.data())->setNewFileLayout(newFileLayout);
+  if(out->dataFormat() == CMedIOData::DICOM && compressGiven)
+    static_cast<CDicomFile*>(out.data())->setCompression(CDicomFile::RLELossless);
 
   // the output must not be one of the files of the input (e.g. the data file .v of an
   // Interfile header .hv), and a new DICOM series, which replaces its directory, not be
@@ -727,7 +761,7 @@ int runAny(const QString& input, const QString& output, CMedIOData::Format forma
   const bool toNifti = (target == CMedIOData::NIFTI && (source == CMedIOData::ECAT || source == CMedIOData::Philips));
   const bool fromNifti = (source == CMedIOData::NIFTI && (target == CMedIOData::ECAT || target == CMedIOData::Philips));
 
-  if(layoutFits(target) == false)
+  if(layoutFits(target) == false || compressFits(target) == false)
     return 1;
   if(hasOptions && toNifti == false)
   {
@@ -784,6 +818,11 @@ int runAlias(int argc, char* argv[], const FormatName& source, const FormatName&
     if(layout < 0 || (layout > 0 && layoutFits(target.format) == false))
       return 1;
     if(layout > 0)
+      continue;
+    const int compress = compressOption(arg);
+    if(compress < 0 || (compress > 0 && compressFits(target.format) == false))
+      return 1;
+    if(compress > 0)
       continue;
     if(arg.startsWith("-"))
     {
@@ -898,6 +937,11 @@ int main(int argc, char* argv[])
     else if(arg == "--layout" || arg.startsWith("--layout="))
     {
       if(layoutOption(argc, argv, i) < 0)
+        return 1;
+    }
+    else if(arg == "--compress" || arg.startsWith("--compress="))
+    {
+      if(compressOption(arg) < 0)
         return 1;
     }
     else if(arg.startsWith("-"))

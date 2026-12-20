@@ -170,6 +170,13 @@ class CDicomSeriesWriter
     //! @param directory the directory of the series, or the file of a multi-frame image
     //!        (see isMultiFramePath())
     bool begin(const QString& directory, QString& error);
+    //! @brief Compresses the pixel data of the images with RLE Lossless (PS3.5 annex G),
+    //!        which changes no value: the files of a series, or the frames of a
+    //!        multi-frame image, which can then have more than the 4 GiB of pixel data a
+    //!        file holds without compression. The setting stays until it is changed.
+    void setCompressed(bool rle);
+    bool isCompressed() const;
+
     //! @brief true if the series is written as one multi-frame image
     bool isMultiFrame() const;
     //! @brief true between begin() and finish() or abort()
@@ -215,6 +222,7 @@ class CDicomSeriesWriter
     QString m_directory;       //!< the directory of the series, or the file of the multi-frame image
     QString m_temporary;       //!< the directory the files are written into
     bool m_bMultiFrame;        //!< the images are the frames of one file
+    bool m_bCompressed;        //!< the pixel data is written with RLE Lossless
     QVector<CDicomDataSet> m_images;   //!< multi-frame: the elements of every image, in the order of the frames
     QVector<double> m_smallest;        //!< ... and its smallest and largest stored value
     QVector<double> m_largest;
