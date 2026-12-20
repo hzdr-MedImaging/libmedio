@@ -13,6 +13,8 @@
   the PET proposal/STIR, Siemens, PMOD) and the phases of their support
 - [HDF5 support](hdf5.md): the specification of the layout for PET images in
   HDF5 files (version 1.0), its metadata and how libmedio reads and writes it
+- [DICOM](dicom.md): reading image series and writing PET, CT and MR series
+  and multi-frame images, the attributes of a series, limits and open points
 - [Python: pmedio](python.md): `load()`/`save()`, `open()`/`create()`, nibabel
   images, the legacy ECAT7 interface, installation
 - [R: Rmedio](../r/README.md)
