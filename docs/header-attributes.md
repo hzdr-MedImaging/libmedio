@@ -62,7 +62,10 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
   list of applied corrections and the reference time of the decay correction
   (see [Interfile](interfile.md)); a DICOM series is written with them, so that
   a program reading it knows that and to which time the values are decay
-  corrected (see [DICOM](dicom.md#writing-series)).
+  corrected (see [DICOM](dicom.md#writing-series)). DICOM has no term for
+  another time than these two: values of an activity that are corrected to
+  one (`DecayCorrectionDateTime` without `DecayCorrection`) are written into a
+  DICOM series corrected to the start of the series.
 - `RandomsCorrectionMethod`, `ConvolutionKernel`, `AxialAcceptance` and, for
   every frame, `ScatterFractionFactor` describe the reconstruction as the DICOM
   series of Siemens reconstructions do (`DLYD`, `GAUSSIAN 2 2`, the largest

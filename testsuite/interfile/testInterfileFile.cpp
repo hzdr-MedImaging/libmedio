@@ -31,6 +31,7 @@
 #include <QTemporaryDir>
 #include <QtEndian>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -1039,9 +1040,12 @@ void TestInterfileFile::siemensCorrections()
 
   // A DICOM series: an attenuation map is no PET image with a radiopharmaceutical, but
   // it is written as one. Decay Correction is an element every PET image has: without
-  // attribute it is START for decay corrected values (the values of "decay corrected to
-  // another time" are written this way, DecayCorrectionDateTime tells their time),
-  // otherwise NONE.
+  // attribute it is START for decay corrected values, otherwise NONE. DICOM has no term
+  // for values that are "decay corrected to another time": they are written corrected to
+  // the start of the series (the study time 17:13:23, 803 s after the reference time
+  // 17:00:00), which is the factor 2^(-803 / 14083.2) = 0.96124874 of the values and of
+  // their decay factor for the half life of 14083.2 s; DecayCorrectionDateTime is that
+  // start then.
   const QString seriesName = m_tmp.filePath("corrections-" + tag + "-dicom");
   QVERIFY(convertFile(source, seriesName, CMedIOData::DICOM));
   {
@@ -1063,11 +1067,36 @@ void TestInterfileFile::siemensCorrections()
     const QJsonObject frame = attributes.value("Frames").toArray().at(0).toObject();
     QCOMPARE(frame.value("ScatterFractionFactor").toDouble(), 26.9159);
     // the factor of the image info, the decay within the frame of 900 s
+    const bool otherTime = (QByteArray(QTest::currentDataTag()) == "decay corrected to another time");
+    const double scale = otherTime ? std::pow(2.0, -803.0 / 14083.2) : 1.0;
+    if(otherTime)
+      QVERIFY(std::fabs(scale - 0.96124874) < 1e-8);
     QCOMPARE(frame.contains("DecayFactor"), decayCorrected);
     if(decayCorrected)
-      QCOMPARE(frame.value("DecayFactor").toDouble(), 1.02231);
-    if(QByteArray(QTest::currentDataTag()) == "decay corrected to another time")
-      QCOMPARE(attributes.value("DecayCorrectionDateTime").toString(), QString("2026-03-10T17:00:00Z"));
+      QCOMPARE(frame.value("DecayFactor").toDouble(), 1.02231 * scale);
+    if(otherTime)
+      QCOMPARE(attributes.value("DecayCorrectionDateTime").toString(), QString("2026-03-10T17:13:23Z"));
+
+    // the values of the series: those of the image (times that factor), rounded to the
+    // 16 bit integers of the images of the series. The slices of a series are in another
+    // order than the planes of the image: the values are compared in ascending order.
+    QScopedPointer<CMedIOData> image(openFile(source));
+    QVERIFY(image.isNull() == false);
+    CMedIOVolume v, w;
+    QVERIFY(image->readVolume(v, 1) && series->readVolume(w, 1));
+    QCOMPARE(w.voxelCount(), v.voxelCount());
+    QVector<double> expected, actual;
+    for(qint64 i = 0; i < v.voxelCount(); i++)
+    {
+      expected << v.value(i) * scale;
+      actual << w.value(i);
+    }
+    std::sort(expected.begin(), expected.end());
+    std::sort(actual.begin(), actual.end());
+    QVERIFY(expected.last() > expected.first());
+    for(int i = 0; i < expected.size(); i++)
+      QVERIFY2(std::fabs(actual[i] - expected[i]) <= 1.6e-5 * expected.last(),
+               qPrintable(QString("value %1: %2 instead of %3").arg(i).arg(actual[i]).arg(expected[i])));
   }
 }
 

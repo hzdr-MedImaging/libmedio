@@ -99,6 +99,13 @@ is converted into the one of the target format:
   for them (`DecayFactor`: ECAT7, NIfTI, HDF5, DICOM series of decay corrected
   images; `DeadTimeFactor`: Philips, NIfTI, HDF5, DICOM), and Philips files
   store no unit;
+- values that are decay corrected to a reference time of their own (some
+  Siemens Interfile images) are written into a DICOM series corrected to the
+  start of the series, which is the factor 2<sup>-t/T</sup> of all values for
+  the time t between the two and the half life T: DICOM can only say that
+  values are corrected to the start of the series or of the administration
+  (see [DICOM](dicom.md#the-images)). The tool logs a warning with the
+  factor; the other formats keep the values as they are.
 - of files with several gates or bed positions, the frames of the first gate
   and bed are converted.
 - an image with oblique voxel axes (e.g. an HDF5 or NIfTI file with a rotated

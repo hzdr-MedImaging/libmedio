@@ -819,6 +819,34 @@ slice (with [compression](#compression): its pixel data as RLE Lossless):
   is. Decay Factor is written for
   decay corrected images: the one of the attributes, or the factor of the half
   life for a correction to the start of the series.
+- **Values decay corrected to another time**: DICOM has a term for values that
+  are decay corrected to the start of the series (`START`: Series Date and
+  Time, the reference of all times of a PET series) and to the start of the
+  administration (`ADMIN`) only. If the attributes give no `DecayCorrection`
+  and the values are corrected to another time (`DecayCorrectionDateTime`,
+  e.g. of a Siemens Interfile image reconstructed with a reference time of its
+  own), they are written **corrected to the start of the series**, so that
+  `START` says what they are and every program that reads the series takes
+  them for what they are:
+  - the values are multiplied by 2<sup>-t/T</sup> for the time t from the time
+    they are corrected to until the start of the series and the half life T (a
+    series that starts 10 minutes after that time, F-18: 0.9388; a program
+    reading `START` would take the values as they were for 6.5 % more);
+  - the factor is one of the Rescale Slope of every image, which is written
+    with the digits a decimal string has (at least 11): the stored values stay
+    as they are. It is also the factor of a Decay Factor of the source, of the
+    windows of its images and of their real world value mappings;
+  - Decay Correction DateTime (0018,9701) is the start of the series, and a
+    warning says that and by which factor the values were converted.
+
+  This holds for values of an activity or of counts (Units `BQML`, `CNTS`,
+  `CPS`, `PROPCNTS`, `PROPCPS`) of a radionuclide with a half life. Values of
+  other units, e.g. standardized uptake values, are the same at every time,
+  and without a half life there is no factor: they are written as they are,
+  with `START`, the time they are corrected to as Decay Correction DateTime,
+  and a warning. A `DecayCorrection` of the attributes is taken as it is:
+  set `START` to write the values of such an image as they are. The other
+  formats keep the values and their time.
 
 Limits of what is written, known from checking the series with `dciodvfy`
 (dicom3tools):
@@ -836,14 +864,11 @@ Limits of what is written, known from checking the series with `dciodvfy`
 - Images of ECAT7 files have no `DecayCorrection` attribute: they are written
   with Decay Correction `NONE` and without Decay Factor unless the attributes
   are set.
-- DICOM has a term for values that are decay corrected to the start of the
-  series (`START`) and to the start of the administration (`ADMIN`) only. If the
-  attributes give no `DecayCorrection` and the values are decay corrected to
-  another time (`DecayCorrectionDateTime`, e.g. of a Siemens Interfile image
-  reconstructed with a reference time of its own), `START` is written with the
-  Decay Factor of the source, that time is written as Decay Correction DateTime
-  (0018,9701), and a warning is logged: set `DecayCorrection` (and the values)
-  as the series is to say it.
+- Values that are decay corrected to another time than the start of the
+  series or of the administration are converted to the start of the series
+  only if they are an activity or counts and the half life is known (see
+  above); otherwise `START` is written with the values and the Decay Factor of
+  the source, and a warning is logged.
 
 ### CT and MR images
 

@@ -258,6 +258,7 @@ class TestDicomWriter : public QObject
     void attributes();
     void decayCorrection_data();
     void decayCorrection();
+    void decayCorrectionOfSlices();
     void timeZone_data();
     void timeZone();
     void radionuclideCode_data();
@@ -885,29 +886,65 @@ void TestDicomWriter::attributes()
 // and without one what the attributes say about the correction. Its terms (PS3.3
 // C.8.9.1): NONE, START (corrected to the start of the series) and ADMIN (to the start
 // of the administration).
+//
+// Values that are corrected to another time (DecayCorrectionDateTime) have no term. They
+// are written corrected to the start of the series, so that START says what they are:
+// multiplied by 2^(-t / T) for the time t from that time until the start of the series
+// and the half life T (6586.2 s here). The factor is one of the Rescale Slope of every
+// image, whose stored values stay as they are, and of a Decay Factor of the attributes,
+// and Decay Correction DateTime is the start of the series then. Values without a half
+// life or in a unit that does not decay are written as they are.
 
 void TestDicomWriter::decayCorrection_data()
 {
   QTest::addColumn<QString>("term");               // the attribute DecayCorrection
   QTest::addColumn<QStringList>("corrected");      // CorrectedImage
   QTest::addColumn<QString>("correctedTo");        // DecayCorrectionDateTime
+  QTest::addColumn<QString>("units");
+  QTest::addColumn<bool>("halfLife");              // the attributes give the half life
+  QTest::addColumn<double>("givenFactor");         // DecayFactor of the frames, 0: none
   QTest::addColumn<QString>("expected");
   QTest::addColumn<bool>("factor");                // a Decay Factor is written
+  QTest::addColumn<QString>("expectedTime");       // Decay Correction DateTime, empty: as given
+  QTest::addColumn<double>("scale");               // the factor of the values
 
   const QStringList decay = QStringList() << "NORM" << "DECY";
   // the series starts at 17:00:00+01:00, the administration at 15:30:00+01:00
-  QTest::newRow("not decay corrected") << "" << (QStringList() << "NORM" << "ATTN") << "" << "NONE" << false;
-  QTest::newRow("no corrections") << "" << QStringList() << "" << "NONE" << false;
-  QTest::newRow("decay corrected") << "" << decay << "" << "START" << true;
-  QTest::newRow("to the start of the series") << "" << decay << "2026-03-10T16:00:00Z" << "START" << true;
-  QTest::newRow("to the start of the administration") << "" << decay << "2026-03-10T14:30:00Z" << "ADMIN" << false;
-  QTest::newRow("to the administration, another zone") << "" << decay << "2026-03-10T09:30:00-05:00" << "ADMIN" << false;
-  // (no term of DICOM: START, with the time as Decay Correction DateTime)
-  QTest::newRow("to another time") << "" << decay << "2026-03-10T16:20:00Z" << "START" << true;
-  // the term of the attributes is taken as it is
-  QTest::newRow("term START") << "START" << decay << "2026-03-10T14:30:00Z" << "START" << true;
-  QTest::newRow("term ADMIN") << "ADMIN" << decay << "" << "ADMIN" << false;
-  QTest::newRow("term NONE") << "NONE" << QStringList() << "" << "NONE" << false;
+  QTest::newRow("not decay corrected") << "" << (QStringList() << "NORM" << "ATTN") << "" << "BQML" << true << 0.0
+                                       << "NONE" << false << "" << 1.0;
+  QTest::newRow("no corrections") << "" << QStringList() << "" << "BQML" << true << 0.0 << "NONE" << false << "" << 1.0;
+  QTest::newRow("decay corrected") << "" << decay << "" << "BQML" << true << 0.0 << "START" << true << "" << 1.0;
+  QTest::newRow("to the start of the series") << "" << decay << "2026-03-10T16:00:00Z" << "BQML" << true << 0.0
+                                              << "START" << true << "" << 1.0;
+  QTest::newRow("to the start of the administration") << "" << decay << "2026-03-10T14:30:00Z" << "BQML" << true << 0.0
+                                                      << "ADMIN" << false << "" << 1.0;
+  QTest::newRow("to the administration, another zone") << "" << decay << "2026-03-10T09:30:00-05:00" << "BQML" << true << 0.0
+                                                       << "ADMIN" << false << "" << 1.0;
+  // No term of DICOM: the values are written corrected to the start of the series. A time
+  // 20 minutes after the start: 2^(1200 / 6586.2) = 1.13461209; 10 minutes before it:
+  // 2^(-600 / 6586.2) = 0.93880695 (the activity at the start is the smaller one).
+  QTest::newRow("to another time") << "" << decay << "2026-03-10T16:20:00Z" << "BQML" << true << 0.0
+                                   << "START" << true << "2026-03-10T16:00:00Z" << 1.1346120912933357;
+  QTest::newRow("to a time before the start") << "" << decay << "2026-03-10T15:50:00Z" << "CNTS" << true << 0.0
+                                              << "START" << true << "2026-03-10T16:00:00Z" << 0.9388069505626716;
+  QTest::newRow("to a time before the start, another zone") << "" << decay << "2026-03-10T10:50:00-05:00" << "PROPCPS" << true
+                                                            << 0.0 << "START" << true << "2026-03-10T16:00:00Z"
+                                                            << 0.9388069505626716;
+  // (a Decay Factor of the attributes is the one of the correction to that time: 1.25 * 1.13461209)
+  QTest::newRow("to another time, with factors") << "" << decay << "2026-03-10T16:20:00Z" << "BQML" << true << 1.25
+                                                 << "START" << true << "2026-03-10T16:00:00Z" << 1.1346120912933357;
+  // not without a half life, and not for values that do not decay (standardized uptake
+  // values are the same at every time): START with the values as they are, and the time
+  QTest::newRow("to another time, no half life") << "" << decay << "2026-03-10T16:20:00Z" << "BQML" << false << 0.0
+                                                 << "START" << false << "" << 1.0;
+  QTest::newRow("to another time, uptake values") << "" << decay << "2026-03-10T16:20:00Z" << "GML" << true << 0.0
+                                                  << "START" << true << "" << 1.0;
+  // the term of the attributes is taken as it is, with the values as they are
+  QTest::newRow("term START") << "START" << decay << "2026-03-10T14:30:00Z" << "BQML" << true << 0.0 << "START" << true << "" << 1.0;
+  QTest::newRow("term START, another time") << "START" << decay << "2026-03-10T16:20:00Z" << "BQML" << true << 0.0
+                                            << "START" << true << "" << 1.0;
+  QTest::newRow("term ADMIN") << "ADMIN" << decay << "" << "BQML" << true << 0.0 << "ADMIN" << false << "" << 1.0;
+  QTest::newRow("term NONE") << "NONE" << QStringList() << "" << "BQML" << true << 0.0 << "NONE" << false << "" << 1.0;
 }
 
 void TestDicomWriter::decayCorrection()
@@ -915,46 +952,79 @@ void TestDicomWriter::decayCorrection()
   QFETCH(QString, term);
   QFETCH(QStringList, corrected);
   QFETCH(QString, correctedTo);
+  QFETCH(QString, units);
+  QFETCH(bool, halfLife);
+  QFETCH(double, givenFactor);
   QFETCH(QString, expected);
   QFETCH(bool, factor);
+  QFETCH(QString, expectedTime);
+  QFETCH(double, scale);
 
   QJsonObject main;
   main["AcquisitionDateTime"] = "2026-03-10T17:00:00+01:00";
   main["RadiopharmaceuticalStartDateTime"] = "2026-03-10T15:30:00+01:00";
   main["Radiopharmaceutical"] = "FDG";
-  main["RadionuclideHalfLife"] = 6586.2;
-  main["Units"] = "BQML";
+  if(halfLife)
+    main["RadionuclideHalfLife"] = 6586.2;
+  main["Units"] = units;
   if(term.isEmpty() == false)
     main["DecayCorrection"] = term;
   if(corrected.isEmpty() == false)
     main["CorrectedImage"] = QJsonArray::fromStringList(corrected);
+  // (the same series without the time its values are corrected to: its values are written as they are)
+  const QJsonObject plain = main;
   if(correctedTo.isEmpty() == false)
     main["DecayCorrectionDateTime"] = correctedTo;
+  QJsonObject frame;
+  if(givenFactor > 0.0)
+    frame["DecayFactor"] = givenFactor;
 
   const QString name = m_tmp.filePath(QString("decay-%1").arg(QTest::currentDataTag()).replace(' ', '_').replace(',', ""));
   QString error;
-  QVERIFY2(writeSeriesOf(name, main, QList<QJsonObject>() << QJsonObject() << QJsonObject(), &error), qPrintable(error));
+  QVERIFY2(writeSeriesOf(name, main, QList<QJsonObject>() << frame << frame, &error), qPrintable(error));
+  QVERIFY2(writeSeriesOf(name + "-plain", plain, QList<QJsonObject>() << frame << frame, &error), qPrintable(error));
 
-  QList<Image> images;
+  QList<Image> images, reference;
   QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QVERIFY2(readImages(name + "-plain", reference, &error), qPrintable(error));
   QCOMPARE(images.size(), 2 * Nz);
+  QCOMPARE(reference.size(), images.size());
   const double lambda = std::log(2.0) / 6586.2;
+  // (the factors written by hand above are those of the decay)
+  if(scale != 1.0)
+    QVERIFY(std::fabs(scale - std::pow(2.0, (scale > 1.0 ? 1200.0 : -600.0) / 6586.2)) < 1e-15);
   for(int n = 0; n < images.size(); n++)
   {
     const CDicomDataSet& d = images[n].d;
     QCOMPARE(d.text(Tag::DecayCorrection), expected);
     QCOMPARE(d.texts(Tag::CorrectedImage), corrected);
+    QCOMPARE(d.text(Tag::Units), units);
+    // the values: the stored ones of the series without that time, with its scale factor
+    // times the factor of the decay. A Rescale Slope is a decimal string of at most 16
+    // characters, which has at least 11 significant digits: the product is written with
+    // them (a slope that is not multiplied is one that such a string holds exactly).
+    QCOMPARE(images[n].pixels, reference[n].pixels);
+    const double slope = d.number(DicomTag::RescaleSlope), plainSlope = reference[n].d.number(DicomTag::RescaleSlope);
+    QVERIFY(plainSlope > 0.0);
+    if(scale == 1.0)
+      QCOMPARE(slope, plainSlope);
+    else
+      QVERIFY2(std::fabs(slope - plainSlope * scale) <= 5e-11 * plainSlope * scale,
+               qPrintable(QString("%1 and %2").arg(slope, 0, 'g', 17).arg(plainSlope * scale, 0, 'g', 17)));
     // the factor of a correction to the start of the series, which only that correction
-    // has without a factor of the attributes: the decay until and within the frame
+    // has without a factor of the attributes: the decay until and within the frame. A
+    // factor of the attributes is the one of the source.
     QCOMPARE(d.hasNumbers(Tag::DecayFactor), factor);
     if(factor)
     {
       const double x = lambda * 300.0;
-      const double value = std::exp(lambda * 300.0 * (n / Nz)) * x / (1.0 - std::exp(-x));
+      const double value = (givenFactor > 0.0) ? givenFactor * scale
+                                               : std::exp(lambda * 300.0 * (n / Nz)) * x / (1.0 - std::exp(-x));
       QVERIFY(std::fabs(d.number(Tag::DecayFactor) - value) < 1e-9 * value);
     }
     // the time the values are corrected to (Decay Correction DateTime), with its offset
-    // from UTC
+    // from UTC: the one of the attributes, or the start of the series the values were
+    // corrected to
     QCOMPARE(d.contains(0x00189701), correctedTo.isEmpty() == false);
     if(correctedTo.isEmpty() == false)
     {
@@ -963,9 +1033,104 @@ void TestDicomWriter::decayCorrection()
       QVERIFY2(match.hasMatch(), qPrintable(value));
       QDateTime time = QDateTime::fromString(match.captured(1), "yyyyMMddHHmmss");
       time.setOffsetFromUtc((match.captured(2) == "-" ? -1 : 1) * (match.captured(3).toInt() * 3600 + match.captured(4).toInt() * 60));
-      QCOMPARE(time.toMSecsSinceEpoch(), QDateTime::fromString(correctedTo, Qt::ISODate).toMSecsSinceEpoch());
+      QCOMPARE(time.toMSecsSinceEpoch(),
+               QDateTime::fromString(expectedTime.isEmpty() ? correctedTo : expectedTime, Qt::ISODate).toMSecsSinceEpoch());
     }
   }
+
+  // the series is read with its values at the start of the series: the volumes of the
+  // series without that time, times the factor
+  if(scale != 1.0)
+  {
+    QScopedPointer<CMedIOData> a(CMedIODataFactory::create(name + "-plain"));
+    QScopedPointer<CMedIOData> b(CMedIODataFactory::create(name));
+    QVERIFY(a.isNull() == false && a->open(QIODevice::ReadOnly) && b.isNull() == false && b->open(QIODevice::ReadOnly));
+    QJsonObject attributes;
+    QVERIFY(b->readAttributes(attributes));
+    QCOMPARE(attributes.value("DecayCorrection").toString(), QString("START"));
+    QCOMPARE(QDateTime::fromString(attributes.value("DecayCorrectionDateTime").toString(), Qt::ISODate).toMSecsSinceEpoch(),
+             QDateTime::fromString(expectedTime, Qt::ISODate).toMSecsSinceEpoch());
+    foreach(short number, a->frameNumbers())
+    {
+      CMedIOVolume v, w;
+      QVERIFY(a->readVolume(v, number) && b->readVolume(w, number));
+      double largest = 0.0;
+      for(qint64 i = 0; i < v.voxelCount(); i++)
+      {
+        largest = qMax(largest, std::fabs(v.value(i)));
+        QVERIFY(std::fabs(w.value(i) - v.value(i) * scale) <= 5e-11 * std::fabs(v.value(i) * scale));
+      }
+      QVERIFY(largest > 0.0);
+    }
+  }
+}
+
+// The slices of a frame that have a Decay Factor of their own (a scan with continuous bed
+// motion, "Slices" of the attributes of the frame): of values that are corrected to
+// another time than the start of the series, every one of them is the factor of the
+// correction to that time, and is written times the factor of the decay until the start
+// (10 minutes after that time: 2^(-600 / 6586.2) = 0.93880695), like the values.
+void TestDicomWriter::decayCorrectionOfSlices()
+{
+  QJsonObject main;
+  main["AcquisitionDateTime"] = "2026-03-10T17:00:00+01:00";
+  main["Radiopharmaceutical"] = "FDG";
+  main["RadionuclideHalfLife"] = 6586.2;
+  main["Units"] = "BQML";
+  main["CorrectedImage"] = QJsonArray() << "DECY";
+  main["DecayCorrectionDateTime"] = "2026-03-10T15:50:00Z";
+  const double scale = 0.9388069505626716;
+
+  CMedIOVolume v = testVolume(0, 0.0, 300.0);
+  double m[3][4];
+  v.affine(m);
+  QJsonArray slices;
+  for(int k = 0; k < Nz; k++)
+  {
+    QJsonObject slice;
+    slice["ImagePositionPatient"] = QJsonArray() << m[0][3] + k * m[0][2] << m[1][3] + k * m[1][2] << m[2][3] + k * m[2][2];
+    slice["DecayFactor"] = 1.5 + 0.25 * k;
+    slices << slice;
+  }
+  QJsonObject frame;
+  frame["Slices"] = slices;
+  v.setAttributes(frame);
+
+  const QString name = m_tmp.filePath("decay-slices");
+  {
+    CDicomMainHeader mainHeader;
+    mainHeader.setNumFrames(1);
+    CDicomFile file(name);
+    QVERIFY(mainHeader.updateAttributes(main) && file.open(QIODevice::WriteOnly) && file.writeMainHeader(mainHeader));
+    QVERIFY(file.writeVolume(v, 1));
+    QVERIFY2(file.finish(), qPrintable(file.openError()));
+  }
+
+  QList<Image> images;
+  QString error;
+  QVERIFY2(readImages(name, images, &error), qPrintable(error));
+  QCOMPARE(images.size(), Nz);
+  QSet<int> found;
+  foreach(const Image& image, images)
+  {
+    // the slice of the volume at the position of the image
+    int slice = -1;
+    for(int k = 0; k < Nz; k++)
+    {
+      double distance = 0.0;
+      for(int i = 0; i < 3; i++)
+        distance += std::fabs(image.d.number(DicomTag::ImagePositionPatient, 0.0, i) - (m[i][3] + k * m[i][2]));
+      if(distance < 1e-6)
+        slice = k;
+    }
+    QVERIFY(slice >= 0 && found.contains(slice) == false);
+    found.insert(slice);
+    QCOMPARE(image.d.text(Tag::DecayCorrection), QString("START"));
+    const double expected = (1.5 + 0.25 * slice) * scale;
+    QVERIFY2(std::fabs(image.d.number(Tag::DecayFactor) - expected) < 1e-12 * expected,
+             qPrintable(QString("slice %1: %2").arg(slice).arg(image.d.number(Tag::DecayFactor), 0, 'g', 17)));
+  }
+  QCOMPARE(found.size(), Nz);
 }
 
 //-----------------------------------------------------------------------------------------
