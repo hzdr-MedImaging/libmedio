@@ -110,7 +110,8 @@ written.
 Not read yet: pixel data compressed with other methods (the other JPEG
 processes, JPEG-LS, JPEG 2000, ...), colour images, and multi-frame images
 whose frames have no positions (planar NM images, ultrasound, secondary
-captures). `openError()` says why a series cannot be read.
+captures). `openError()` says why a series cannot be read. See
+[Limits and open points](#limits-and-open-points) for what is planned.
 
 ### Multi-frame images
 
@@ -227,7 +228,8 @@ Extended (lossy), JPEG-LS, JPEG 2000, High-Throughput JPEG 2000, JPEG XL, the
 video formats and Encapsulated Uncompressed Explicit VR Little Endian. They
 need codecs libmedio does not have; such series can be decompressed with other
 tools before they are read (e.g. `gdcmconv --raw` of GDCM, `dcmdjpeg` or
-`dcmdjpls` of DCMTK).
+`dcmdjpls` of DCMTK). Reading them is an open point, see
+[Limits and open points](#limits-and-open-points).
 
 Series are [written](#writing-series) without compression, also those that
 were read from compressed images, unless a compression is asked for: RLE
@@ -1051,6 +1053,55 @@ modalities:
   slices with their thickness and their stored values, instead of being
   written as transversal images cut through them.
 - Oblique slices count as those of the patient axis they are closest to.
+
+## Limits and open points
+
+What the DICOM support of libmedio does not do, and what is planned for it.
+The sections above describe the details.
+
+**Open points** (to do when they are needed):
+
+- **Further codecs for reading.** Compressed pixel data is read if it is RLE
+  Lossless or JPEG Lossless (Process 14); series of the other transfer syntaxes
+  are not opened (see [Compressed pixel data](#compressed-pixel-data)). The
+  images of PET scanners and of their reconstruction tools are not compressed,
+  so this concerns series that come from an archive (PACS) or a medium that
+  compresses what it stores. Of the codecs that are missing:
+  - *JPEG 2000 lossless* (`1.2.840.10008.1.2.4.90`) is the one worth adding
+    first, as some archives store everything with it. It needs a library
+    (OpenJPEG), which would be an optional dependency like HDF5, for the
+    build, the R package and the conda packages: to be added when such series
+    have to be read regularly.
+  - *JPEG-LS* is rare; it could be decoded without a library, like JPEG
+    Lossless.
+  - *JPEG Baseline and Extended* (lossy) hold 8 or 12 bits, not the 16 bits of
+    PET images, and lossy JPEG 2000 changes the values: of no use for
+    quantitative images.
+  - *High-Throughput JPEG 2000* and *JPEG XL* are new and hardly found.
+
+  Until then such series are decompressed with other tools before they are
+  read (`gdcmconv --raw` of GDCM, which also decodes JPEG 2000; `dcmdjpeg` and
+  `dcmdjpls` of DCMTK); `openError()` names the transfer syntax of a series
+  that is not opened.
+- **Enhanced PET images are not written.** A multi-frame image is the Legacy
+  Converted Enhanced PET, CT or MR Image, also of a source that is an Enhanced
+  image itself (see [One file: a multi-frame image](#one-file-a-multi-frame-image)).
+
+**Limits** (not planned):
+
+- Read are images whose frames are the slices of volumes: no colour images, no
+  planar NM images, projections, ultrasound or secondary captures (see
+  [What is read](#what-is-read)).
+- Written are PET, CT and MR images; other modalities are refused (see
+  [PET, CT and MR images](#pet-ct-and-mr-images)). RLE Lossless is the only
+  compression that is written (see [Compression](#compression)).
+- The elements of Enhanced images are attributes of libmedio only where the
+  sections above say so; of Enhanced MR and CT images the Acquisition Matrix
+  and some functional groups are not made elements of single images (see
+  [Images of Enhanced MR and CT images](#images-of-enhanced-mr-and-ct-images)).
+- Values that are decay corrected to a time DICOM has no term for are
+  converted to the start of the series only if they are an activity or counts
+  with a known half life (see [The images](#the-images)).
 
 ## Classes
 
