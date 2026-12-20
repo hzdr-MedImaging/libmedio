@@ -80,6 +80,30 @@ class CMedIOData : public QFile {
     //! @brief saves the data  
     //! @return true if saving is succesful otherwise false
     virtual void close(void) = 0;
+
+    //! @brief Abandons a file that is open: it is closed, and a new file that is being
+    //!        written is not completed.
+    //!
+    //! A new file (open(QIODevice::WriteOnly), CMedIODataFactory::createForWriting()) is
+    //! written under another name next to its own one and gets its name when it is
+    //! closed: close(), and the destructor of a file that is still open, complete it, and
+    //! it replaces an existing file of that name then. abort() removes what was written
+    //! instead, whatever was written and also if nothing is missing, and leaves an
+    //! existing file of that name as it is: for a program that knows that the file is not
+    //! what it was to become, e.g. because reading its source failed. Nothing is left
+    //! next to the file in either case. This holds for the files of all formats that are
+    //! written (ECAT, NIfTI with both files of a header/image pair, Philips, Interfile
+    //! with its data file, HDF5 and MINC) and for the directory or the multi-frame image
+    //! of a DICOM series.
+    //!
+    //! A file that was opened for reading is closed, and so is an existing ECAT, NIfTI or
+    //! Philips file that was opened to be changed (QIODevice::ReadWrite): what was written
+    //! into such a file stays.
+    virtual void abort();
+
+    //! @brief the name of the file as it was given to the constructor, also while a new
+    //!        file is written under another name (see abort()); overrides QFile::fileName()
+    QString fileName() const;
     
     //! @brief returns the data format of the mediodata
     virtual CMedIOData::Format dataFormat() const = 0;
@@ -378,6 +402,25 @@ class CMedIOData : public QFile {
     static int requiredFrames(const CMedIOHeader& mainHeader);
 
   protected :
+    //! @brief Starts a new file: the QFile of this object gets a name next to
+    //!        fileName() that is not used ("<name>.<random characters>.tmp"), under which
+    //!        the format opens and writes it. Nothing is created, and an existing file of
+    //!        the name is not touched.
+    //! @return false if the directory of the file gives no such name
+    bool beginNewFile();
+    //! @brief Gives the new file, which has to be closed, its name: it replaces an
+    //!        existing file of that name and gets the access rights of that file
+    //!        (MedIOFileMode::replace()). The file is removed if that fails.
+    //! @return false if the file cannot get its name
+    bool commitNewFile();
+    //! @brief removes the new file, which has to be closed, and leaves an existing file of
+    //!        its name as it is
+    void discardNewFile();
+    //! @brief true between beginNewFile() and commitNewFile() or discardNewFile()
+    bool isNewFile() const;
+    //! @brief the name the new file is written under (the name of the QFile)
+    QString newFileName() const;
+
     int            m_iErrStatus;  //!< error status variable
     ObliqueHandling m_obliqueHandling;                //!< see setObliqueHandling()
     CMedIOVolume::Interpolation m_resampleInterpolation;
@@ -385,6 +428,8 @@ class CMedIOData : public QFile {
     bool           m_bResampled;  //!< see wasResampled()
 
   private:
+    QString        m_targetFileName;  //!< fileName() of a new file while it is written under another name
+
     // The format classes open their files with open(QIODevice::OpenModeFlag),
     // which hides the open() overloads of QFile. They are declared here
     // (inaccessible) so that this is explicit and calls with other

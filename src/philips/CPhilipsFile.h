@@ -56,6 +56,8 @@ class CPhilipsFile : public CMedIOData
     // the file open/close methods
     bool open(QIODevice::OpenModeFlag mode);
     void close(void);
+    //! @brief closes the file without completing a new one: see CMedIOData::abort()
+    void abort();
 
     CPhilipsMainHeader::File_Type fileType();
     //! @brief file type passed to the constructor (Unknown if none): the type of a new

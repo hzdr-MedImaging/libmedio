@@ -28,6 +28,7 @@
 #include "MedIOFileMode.h"
 
 #include <QDataStream>
+#include <QFileInfo>
 #include <rtdebug.h>
 
 // we define the private inline class of that one so that we
@@ -245,6 +246,9 @@ CPhilipsFile::~CPhilipsFile()
 {
   ENTER();
 
+  // (a new file that is still open is completed and gets its name)
+  close();
+
   delete m_pData->directory;
   delete m_pData->cachedMainHeader;
   delete m_pData;
@@ -343,8 +347,6 @@ short CPhilipsFile::numTilts(void) const
 bool CPhilipsFile::open(QIODevice::OpenModeFlag mode)
 {
   ENTER();
-  // the access rights of a file that a new file replaces
-  MedIOFileMode::Rights replaced;
 
   bool result = false;
 
@@ -428,12 +430,12 @@ bool CPhilipsFile::open(QIODevice::OpenModeFlag mode)
     m_pData->directory = new CPhilipsDirectory(this);
     m_pData->cachedMainHeader = new CPhilipsMainHeader(this, m_pData->fileType);
 
-    // make sure the file is removed upon opening it
-    // we don't do a plain QFile::remove() here because otherwise
-    // QFile will close and free our data.
-    // (the new file gets the access rights of the one it replaces, see below)
-    MedIOFileMode::removeReplaced(fileName(), replaced);
-    result = true;
+    // The new file is written under another name next to its own one and gets its name
+    // when it is closed (see CMedIOData::abort()): an existing file of that name is
+    // replaced then, and stays as it is until then.
+    result = beginNewFile();
+    if(result == false)
+      E("cannot create a file next to %s", fileName().toLocal8Bit().constData());
   }
   
   // only if we succeeded with our mainheader/dirlisting loading
@@ -449,12 +451,13 @@ bool CPhilipsFile::open(QIODevice::OpenModeFlag mode)
     // because we need to read in data as we write as well 
     if((result = QFile::open(mode|QIODevice::ReadOnly)) == false)
       QFile::close();
-    else if(MedIOFileMode::restore(fileName(), replaced) == false)
-      W("cannot give %s the access rights of the file it replaces", fileName().toLocal8Bit().constData());
   }
 
   if(result == false)
   {
+    // (nothing is left of a new file that could not be opened)
+    discardNewFile();
+
     // otherwise we go and delete our main directory again
     if(m_pData->cachedMainHeader)
     {
@@ -470,12 +473,50 @@ bool CPhilipsFile::open(QIODevice::OpenModeFlag mode)
   return result;
 }
 
+void CPhilipsFile::abort()
+{
+  ENTER();
+
+  // a new file is removed, and an existing file of its name stays as it is; a file that
+  // was opened for reading or to be changed is closed
+  const bool created = isNewFile();
+  QFile::close();
+  if(created)
+    discardNewFile();
+  close();
+
+  LEAVE();
+}
+
 void CPhilipsFile::close()
 {
   ENTER();
 
+  // A new file gets its name now, replacing an existing file of that name. A file that
+  // nothing was written into is no Philips file: nothing is left of it.
+  const bool created = isNewFile();
+  const bool written = created && isOpen() && QFile::flush();
+
   // close the opened file and clean everything up
   QFile::close();
+
+  if(created)
+  {
+    if(written && QFileInfo(newFileName()).size() > 0)
+    {
+      if(commitNewFile() == false)
+        m_iErrStatus = MERR_Unspecified;
+    }
+    else
+    {
+      if(written == false)
+      {
+        E("unable to write %s", fileName().toLocal8Bit().constData());
+        m_iErrStatus = MERR_Unspecified;
+      }
+      discardNewFile();
+    }
+  }
 
   if(m_pData->directory)
   {

@@ -24,6 +24,7 @@
 #include "CMedIOHeader.h"
 #include "CMedIOMatrix.h"
 #include "CMedIOVolume.h"
+#include "MedIOFileMode.h"
 #include "MedIOLimits.h"
 #include "CECATFile.h"
 #include "CECATMainHeader.h"
@@ -91,6 +92,95 @@ CMedIOData::CMedIOData(const QString& fileName) : QFile(fileName) {
 CMedIOData::~CMedIOData()
 {
 
+}
+
+//-----------------------------------------------------------------------------------------
+// New files are written under another name next to their own one and get their name when
+// they are complete (see abort() in CMedIOData.h). The QFile of the object has the name
+// the file is written under; fileName() is the name of the file.
+
+QString CMedIOData::fileName() const
+{
+  return m_targetFileName.isEmpty() ? QFile::fileName() : m_targetFileName;
+}
+
+bool CMedIOData::isNewFile() const
+{
+  return m_targetFileName.isEmpty() == false;
+}
+
+QString CMedIOData::newFileName() const
+{
+  return isNewFile() ? QFile::fileName() : QString();
+}
+
+bool CMedIOData::beginNewFile()
+{
+  ENTER();
+  bool result = false;
+
+  if(isNewFile() == false && isOpen() == false)
+  {
+    const QString target = QFile::fileName();
+    const QString name = MedIOFileMode::unusedName(target, ".tmp");
+    if(target.isEmpty() == false && name.isEmpty() == false)
+    {
+      m_targetFileName = target;
+      QFile::setFileName(name);
+      result = true;
+    }
+  }
+
+  RETURN(result);
+  return result;
+}
+
+bool CMedIOData::commitNewFile()
+{
+  ENTER();
+  bool result = false;
+
+  if(isNewFile() && isOpen() == false)
+  {
+    const QString name = QFile::fileName();
+    result = MedIOFileMode::replace(m_targetFileName, name);
+    if(result == false)
+    {
+      E("cannot rename %s to %s", name.toLocal8Bit().constData(), m_targetFileName.toLocal8Bit().constData());
+      QFile::remove(name);
+    }
+    QFile::setFileName(m_targetFileName);
+    m_targetFileName.clear();
+  }
+
+  RETURN(result);
+  return result;
+}
+
+void CMedIOData::discardNewFile()
+{
+  ENTER();
+
+  if(isNewFile() && isOpen() == false)
+  {
+    const QString name = QFile::fileName();
+    if(QFile::exists(name) && QFile::remove(name) == false)
+      W("unable to remove %s", name.toLocal8Bit().constData());
+    QFile::setFileName(m_targetFileName);
+    m_targetFileName.clear();
+  }
+
+  LEAVE();
+}
+
+void CMedIOData::abort()
+{
+  ENTER();
+
+  // (the formats that write files have an abort() of their own)
+  close();
+
+  LEAVE();
 }
 
 //! @brief for querying error status information
