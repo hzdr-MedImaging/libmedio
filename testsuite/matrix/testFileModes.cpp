@@ -37,6 +37,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QMap>
 #include <QRegExp>
 #include <QScopedPointer>
 #include <QSet>
@@ -56,8 +57,6 @@
 #endif
 
 namespace {
-
-#ifdef Q_OS_UNIX
 
 struct Target
 {
@@ -84,6 +83,8 @@ const Target Targets[] = {
   { "Philips", "philips.img", NULL, CMedIOData::Philips, CHDF5File::NoLayout, false }
 };
 const int TargetCount = int(sizeof(Targets) / sizeof(Targets[0]));
+
+#ifdef Q_OS_UNIX
 
 // sets the umask of the process and restores it
 class Umask
@@ -142,6 +143,8 @@ class EffectiveUser
 
     bool m_set;
 };
+
+#endif // Q_OS_UNIX
 
 QStringList entriesOf(const QString& directory)
 {
@@ -205,7 +208,72 @@ bool writeImage(const QString& name, const Target& target, bool complete, QStrin
   return true;
 }
 
-#endif // Q_OS_UNIX
+// A new image of one frame that is still open: its main header and its volume are
+// written. NULL if it cannot be written (error).
+CMedIOData* beginImage(const QString& name, const Target& target, QString& error)
+{
+  const CMedIOVolume volume = smallVolume();
+  QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, target.format));
+  if(out.isNull())
+  {
+    error = "no file of this format can be written";
+    return NULL;
+  }
+  CHDF5File* hdf5 = dynamic_cast<CHDF5File*>(out.data());
+  if(hdf5 != NULL && target.layout != CHDF5File::MedioImage && target.layout != CHDF5File::MINC2Image &&
+     hdf5->setNewFileLayout(target.layout) == false)
+  {
+    error = "the layout cannot be set";
+    return NULL;
+  }
+  CMedIOHeader* header = NULL;
+  if(CMedIOData::mainHeaderFromVolume(volume, target.format, 1, header) == false || header == NULL)
+  {
+    error = "no main header";
+    return NULL;
+  }
+  QScopedPointer<CMedIOHeader> mainHeader(header);
+  if(out->open(QIODevice::WriteOnly) == false || out->writeMainHeader(*mainHeader) == false ||
+     out->writeVolume(volume, 1) == false)
+  {
+    error = QString("cannot write the image (status %1)").arg(int(out->errorStatus()));
+    return NULL;
+  }
+  return out.take();
+}
+
+// the bytes of the files in a directory, those of the files of a directory in it by
+// "<directory>/<file>"
+QMap<QString, QByteArray> contentOf(const QString& directory)
+{
+  QMap<QString, QByteArray> content;
+  foreach(const QString& entry, entriesOf(directory))
+  {
+    const QString path = QDir(directory).filePath(entry);
+    if(QFileInfo(path).isDir())
+    {
+      const QMap<QString, QByteArray> inner = contentOf(path);
+      for(QMap<QString, QByteArray>::const_iterator i = inner.constBegin(); i != inner.constEnd(); ++i)
+        content.insert(entry + "/" + i.key(), i.value());
+      continue;
+    }
+    QFile file(path);
+    if(file.open(QIODevice::ReadOnly))
+      content.insert(entry, file.readAll());
+  }
+  return content;
+}
+
+// the number of frames of an image; -1 if it cannot be opened
+int framesOf(const QString& name)
+{
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(name));
+  if(in.isNull() || in->open(QIODevice::ReadOnly) == false)
+    return -1;
+  const int frames = in->frameNumbers().size();
+  in->close();
+  return frames;
+}
 
 } // namespace
 
@@ -232,6 +300,8 @@ class TestFileModes : public QObject
     void replacedUnwritable();
     void notReplaced_data();
     void notReplaced();
+    void aborted_data();
+    void aborted();
 };
 
 void TestFileModes::initTestCase()
@@ -840,6 +910,93 @@ void TestFileModes::notReplaced()
 }
 
 #endif // Q_OS_UNIX
+
+//-----------------------------------------------------------------------------------------
+// A new file whose writing is aborted (CMedIOData::abort()): nothing of it is left,
+// whatever was written, and nothing else next to it or in the directory of temporary
+// files. The targets that are made under a temporary name leave an existing target as it
+// is, byte for byte; the formats that write into the file of their name removed it when
+// the new file was opened, so that there is no file of the name. close() and the
+// destructor of a file that is still open complete the file. On all systems.
+
+void TestFileModes::aborted_data()
+{
+  QTest::addColumn<int>("index");
+
+  for(int t = 0; t < TargetCount; t++)
+    QTest::newRow(Targets[t].name) << t;
+}
+
+void TestFileModes::aborted()
+{
+  QFETCH(int, index);
+  const Target& target = Targets[index];
+  if(target.format == CMedIOData::HDF5 && CHDF5File::hasSupport() == false)
+    QSKIP("no HDF5 support");
+
+  const QString base = m_tmp.filePath(QString("aborted-%1").arg(index));
+  QVERIFY(QDir().mkdir(base));
+  const QString name = QDir(base).filePath(QString::fromLatin1(target.file));
+  const QString temporary = m_tmp.filePath("tmp");
+  QString error;
+
+  // a new name: nothing is there after the image was written and aborted
+  {
+    QScopedPointer<CMedIOData> out(beginImage(name, target, error));
+    QVERIFY2(out.isNull() == false, qPrintable(error));
+    out->abort();
+    QVERIFY(out->isOpen() == false);
+    QVERIFY2(entriesOf(base).isEmpty(), qPrintable(entriesOf(base).join(", ")));
+    // (aborting or closing it again changes nothing)
+    out->abort();
+    out->close();
+    QVERIFY(entriesOf(base).isEmpty());
+  }
+  QVERIFY(entriesOf(base).isEmpty());
+  QVERIFY2(entriesOf(temporary).isEmpty(), qPrintable(entriesOf(temporary).join(", ")));
+
+  // the destructor of a file that is still open completes it, as close() does
+  {
+    QScopedPointer<CMedIOData> out(beginImage(name, target, error));
+    QVERIFY2(out.isNull() == false, qPrintable(error));
+  }
+  QCOMPARE(framesOf(name), 1);
+  const QStringList names = entriesOf(base);
+  QVERIFY(names.contains(QString::fromLatin1(target.file)));
+  QCOMPARE(names.size(), target.second != NULL ? 2 : 1);
+  const QMap<QString, QByteArray> existing = contentOf(base);
+  QVERIFY(existing.isEmpty() == false);
+
+  // an existing target: it stays as it is if the new one is made under a temporary name;
+  // the other formats have no file of the name any more
+  {
+    QScopedPointer<CMedIOData> out(beginImage(name, target, error));
+    QVERIFY2(out.isNull() == false, qPrintable(error));
+    out->abort();
+    QVERIFY(out->isOpen() == false);
+  }
+  if(target.temporary)
+  {
+    QVERIFY(contentOf(base) == existing);
+    QCOMPARE(framesOf(name), 1);
+  }
+  else
+    QVERIFY2(entriesOf(base).isEmpty(), qPrintable(entriesOf(base).join(", ")));
+  QVERIFY2(entriesOf(temporary).isEmpty(), qPrintable(entriesOf(temporary).join(", ")));
+
+  // a file that is open for reading is closed by abort(), and stays
+  QVERIFY2(writeImage(name, target, true, error), qPrintable(error));
+  const QMap<QString, QByteArray> written = contentOf(base);
+  {
+    QScopedPointer<CMedIOData> in(CMedIODataFactory::create(name));
+    QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+    in->abort();
+    QVERIFY(in->isOpen() == false);
+  }
+  QVERIFY(contentOf(base) == written);
+  QCOMPARE(framesOf(name), 1);
+  QVERIFY(entriesOf(temporary).isEmpty());
+}
 
 QTEST_GUILESS_MAIN(TestFileModes)
 

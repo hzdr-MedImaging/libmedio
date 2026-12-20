@@ -102,6 +102,23 @@ with pmedio.create("new.nii.gz", frames=2, attributes={"PatientWeight": 72.5}) a
   stores the physical values as float32. A file closed without a volume, and
   a NIfTI file without all of its frames (with `like`: the frames of the
   source), is removed.
+- **An exception in the `with` block aborts the file**: it is not completed,
+  whatever was written and also if all frames were written, and the exception
+  goes on. A file with a part of its frames would otherwise be a complete ECAT,
+  HDF5 or MINC file that nothing tells from the one it was to become.
+  `File.abort()` does the same without a block; call `close()` before the
+  exception to keep the file.
+  - A DICOM series or multi-frame image, an HDF5 and a MINC file are written
+    under another name until they are complete: nothing of the new file is
+    left, and an existing target (`overwrite=True`) stays as it is.
+  - ECAT, NIfTI, Philips and Interfile files are written under their own
+    name, and an existing target is removed when the new file is created:
+    there is no file of the name after the block.
+
+  A block that ends without an exception completes the file with the frames
+  that were written: ECAT, Philips, HDF5 and MINC files take any number of
+  them, NIfTI and Interfile files and DICOM series need all frames of their
+  main header (`ValueError`, and no new file).
 - `attributes={...}` sets header attributes (DICOM keywords such as
   `"PatientWeight"`, or native fields in the section of the format, as
   returned by `File.attributes()`); invalid values raise an error before the

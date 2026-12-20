@@ -110,6 +110,9 @@ class CInterfileFile : public CMedIOData
     //!        (QIODevice::WriteOnly: the header and the data file are created)
     bool open(QIODevice::OpenModeFlag mode);
     void close();
+    //! @brief closes the file; the header and the data file of a new file that is being
+    //!        written are removed (see CMedIOData::abort())
+    void abort();
 
     CMedIOData::Format dataFormat() const;
 

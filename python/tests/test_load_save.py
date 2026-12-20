@@ -998,3 +998,171 @@ def test_save_frame_attributes(tmp_path):
     part = pmedio.Image(image.data[..., :2], affine=image.affine, attributes=image.attributes)
     part.save(tmp_path / "part.v")      # "Frames" has another length: not used
     assert len(pmedio.load(tmp_path / "part.v")) == 2
+
+
+#=============================================================================================
+# A file whose writing is aborted: a "with" block that ends with an exception leaves nothing
+# of the new file, whatever was written of it. The formats that write under another name and
+# rename a complete file (DICOM series and multi-frame images, HDF5, MINC) leave an existing
+# target as it is; the formats that write into the file of their name (NIfTI, Interfile,
+# ECAT, Philips) remove an existing target when the new file is opened, so that there is no
+# file of that name then.
+
+# the target, the arguments of create() and save() for it, and whether an existing target
+# is kept
+ABORTED = [
+    ("series", {"format": "dicom"}, True),
+    ("image.dcm", {}, True),
+    ("image.h5", {}, True),
+    ("image.mnc", {}, True),
+    ("image.nii", {}, False),
+    ("image.nii.gz", {}, False),
+    ("pair.hdr", {}, False),
+    ("image.hv", {}, False),
+    ("image.v", {}, False),
+    ("image.img", {}, False),
+]
+# (the formats that take any number of frames: a file with a part of them is complete)
+ANY_NUMBER_OF_FRAMES = ("image.h5", "image.mnc", "image.v", "image.img")
+
+
+def _names_of(name):
+    """the files of a target next to each other: both files of a NIfTI pair, the header and
+    the data file of an Interfile file"""
+    if name.endswith(".hdr"):
+        return [name, name[:-4] + ".img"]
+    if name.endswith(".hv"):
+        return [name, name[:-3] + ".v"]
+    return [name]
+
+
+def _content(directory, name):
+    """the bytes of the files of a target (of a series: of the files of its directory)"""
+    content = {}
+    for entry in _names_of(name):
+        path = pathlib.Path(directory) / entry
+        if path.is_dir():
+            content.update({entry + "/" + p.name: p.read_bytes() for p in sorted(path.iterdir())})
+        elif path.exists():
+            content[entry] = path.read_bytes()
+    return content
+
+
+def _aborted_setup(tmp_path, monkeypatch, name, kwargs, existing):
+    """a directory with a source of two frames in the format of the target and, if asked for,
+    an existing target of one frame; temporary files go into a directory of their own"""
+    if name.endswith((".h5", ".mnc")) and pmedio.hdf5_version() is None:
+        pytest.skip("no HDF5 support")
+    temporary = tmp_path / "tmp"
+    temporary.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temporary))
+    work = tmp_path / "work"
+    work.mkdir()
+    source = "source-" + name
+    pmedio.save(work / source, synthetic(frames=2), **kwargs)
+    if existing:
+        pmedio.save(work / name, synthetic(frames=1), **kwargs)
+    return work, temporary, source
+
+
+@pytest.mark.parametrize(("name", "kwargs", "kept"), ABORTED, ids=[a[0] for a in ABORTED])
+@pytest.mark.parametrize("written", [1, 2], ids=["after one of two frames", "after all frames"])
+@pytest.mark.parametrize("existing", [True, False], ids=["existing target", "new name"])
+def test_exception_aborts_writing(tmp_path, monkeypatch, name, kwargs, kept, written, existing):
+    """An exception in the block of create(): the file is not completed, also if all of its
+    frames were written, and the exception goes on. An existing series, multi-frame image,
+    HDF5 or MINC file is byte for byte what it was; of the other formats there is no file of
+    the name. Nothing else is left, neither next to the target nor in the directory of
+    temporary files."""
+    work, temporary, source = _aborted_setup(tmp_path, monkeypatch, name, kwargs, existing)
+    before = _content(work, name)
+    assert bool(before) == existing
+    others = [n for n in files_in(work) if n not in _names_of(name)]
+
+    with pytest.raises(RuntimeError, match="stop"):
+        with pmedio.open(work / source) as src, pmedio.create(work / name, like=src, overwrite=True, **kwargs) as out:
+            numbers = src.frame_numbers()
+            for k in range(written):
+                out.write_volume(src.read_volume(numbers[k]), k + 1)
+            raise RuntimeError("stop")        # e.g. an error of the program that reads the frames
+    assert out.closed and src.closed
+
+    if kept and existing:
+        assert _content(work, name) == before
+        assert files_in(work) == sorted(others + _names_of(name))
+        # (and it is the image it was)
+        assert pmedio.load(work / name).shape[3] == 1
+    else:
+        assert _content(work, name) == {}
+        assert files_in(work) == others
+    assert files_in(temporary) == []
+
+
+@pytest.mark.parametrize(("name", "kwargs", "kept"), ABORTED, ids=[a[0] for a in ABORTED])
+def test_close_before_exception_keeps_file(tmp_path, monkeypatch, name, kwargs, kept):
+    """A file that is closed in the block is complete: an exception after that changes nothing."""
+    work, temporary, source = _aborted_setup(tmp_path, monkeypatch, name, kwargs, True)
+    with pytest.raises(RuntimeError, match="stop"):
+        with pmedio.open(work / source) as src, pmedio.create(work / name, like=src, overwrite=True, **kwargs) as out:
+            for k, number in enumerate(src.frame_numbers()):
+                out.write_volume(src.read_volume(number), k + 1)
+            out.close()
+            raise RuntimeError("stop")
+    again = pmedio.load(work / name)
+    assert again.shape[3] == 2
+    assert np.array_equal(again.data, pmedio.load(work / source).data)
+    assert files_in(temporary) == []
+
+
+@pytest.mark.parametrize(("name", "kwargs", "kept"), ABORTED, ids=[a[0] for a in ABORTED])
+def test_block_without_all_frames(tmp_path, monkeypatch, name, kwargs, kept):
+    """A block that ends without an exception and without all frames of the source: the
+    formats whose main header fixes the number of frames (NIfTI, Interfile, DICOM) raise a
+    ValueError and keep no new file; ECAT, Philips, HDF5 and MINC files take any number of
+    frames and are complete with those that were written."""
+    work, temporary, source = _aborted_setup(tmp_path, monkeypatch, name, kwargs, True)
+    before = _content(work, name)
+
+    def write_one():
+        with pmedio.open(work / source) as src, pmedio.create(work / name, like=src, overwrite=True, **kwargs) as out:
+            out.write_volume(src.read_volume(src.frame_numbers()[0]), 1)
+
+    if name in ANY_NUMBER_OF_FRAMES:
+        write_one()
+        with pmedio.open(work / name) as f, pmedio.open(work / source) as src:
+            assert len(f.frame_numbers()) == 1
+            assert np.array_equal(f.read_volume(f.frame_numbers()[0]).values(), src.read_volume(src.frame_numbers()[0]).values())
+    else:
+        with pytest.raises(ValueError, match="only 1 of the 2 frames"):
+            write_one()
+        # (an existing series or multi-frame image stays; the other formats removed the
+        # file of the name when the new one was opened)
+        assert _content(work, name) == (before if kept else {})
+    assert files_in(temporary) == []
+
+
+@pytest.mark.parametrize(("name", "kwargs", "kept"), ABORTED, ids=[a[0] for a in ABORTED])
+def test_abort(tmp_path, monkeypatch, name, kwargs, kept):
+    """File.abort() without a block: the file is closed and nothing of the new file is left,
+    also after all of its frames; an existing target as in a block that ends with an
+    exception. Closing or aborting it again changes nothing, and a file that is open for
+    reading is just closed."""
+    work, temporary, source = _aborted_setup(tmp_path, monkeypatch, name, kwargs, True)
+    before = _content(work, name)
+    src = pmedio.open(work / source)
+    out = pmedio.create(work / name, like=src, overwrite=True, **kwargs)
+    for k, number in enumerate(src.frame_numbers()):
+        out.write_volume(src.read_volume(number), k + 1)
+    out.abort()
+    assert out.closed
+    assert _content(work, name) == (before if kept else {})
+    out.abort()
+    out.close()
+    assert _content(work, name) == (before if kept else {})
+    with pytest.raises(ValueError, match="closed file"):
+        out.write_volume(src.read_volume(src.frame_numbers()[0]), 1)
+
+    content = _content(work, source)
+    src.abort()
+    assert src.closed and _content(work, source) == content
+    assert files_in(temporary) == []

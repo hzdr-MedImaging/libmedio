@@ -145,6 +145,10 @@ class CDicomFile : public CMedIOData
     bool open(QIODevice::OpenModeFlag mode);
     //! @brief close the series; a new series is completed as by finish()
     void close();
+    //! @brief close the series without completing a new one, also if all of its frames
+    //!        were written: nothing of it is left, and an existing series or multi-frame
+    //!        image of the name stays as it is (see CMedIOData::abort())
+    void abort();
     //! @brief close the series. A new series gets its directory now, if its main header
     //!        and all of its frames were written without an error.
     //! @return false if a new series could not be written (there is no new directory

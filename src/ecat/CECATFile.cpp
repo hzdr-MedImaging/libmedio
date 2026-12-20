@@ -43,10 +43,13 @@
 class CECATFilePrivate
 {
   public:
+    CECATFilePrivate() : created(false) { }
+
     CECATFile::ECATFormat  iECATformat;
     CECATDirectory*        directory;
     CECATMainHeader::Type  iMainHeaderType;
     CECATMainHeader*       cachedMainHeader; // for speed reasons we cache the loaded main header
+    bool                   created;          // the open file is a new one (see CECATFile::abort())
 
     // methods
     bool syncMainHeader(CECATFile* file) const;
@@ -88,9 +91,6 @@ CECATFile::CECATFile(CECATMainHeader::Type fileType)
 CECATFile::~CECATFile()
 {
   ENTER();
-
-  // (a new file that is still open is completed and gets its name)
-  close();
 
   delete m_pData->directory;
   delete m_pData->cachedMainHeader;
@@ -241,17 +241,17 @@ bool CECATFile::open(QIODevice::OpenModeFlag mode)
   ENTER();
 
   bool result = false;
-
-  // (a new file that is still open is completed first)
-  if(isOpen())
-    close();
-
+  // the access rights of a file that a new file replaces
+  MedIOFileMode::Rights replaced;
+  
   // first we check if we already have some valid MainHeader/MainDirectory
   // combination and if so we need to delete it first.
   delete m_pData->directory;
   m_pData->directory = NULL;
   delete m_pData->cachedMainHeader;
   m_pData->cachedMainHeader = NULL;
+  m_pData->created = false;
+  bool creating = false;
 
   // depending on the specified open mode we either read some META data from
   // an existing ECAT file or we create an empty one
@@ -373,13 +373,14 @@ bool CECATFile::open(QIODevice::OpenModeFlag mode)
     else
       E("ECATformat unknown");
 
-    // The new file is written under another name next to its own one and gets its name
-    // when it is closed (see CMedIOData::abort()): an existing file of that name is
-    // replaced then, and stays as it is until then.
-    if(result && beginNewFile() == false)
+    // make sure the file is removed upon opening it
+    // we don't do a plain QFile::remove() here because otherwise
+    // QFile will close and free our data.
+    // (the new file gets the access rights of the one it replaces, see below)
+    if(result)
     {
-      E("cannot create a file next to %s", fileName().toLocal8Bit().constData());
-      result = false;
+      MedIOFileMode::removeReplaced(fileName(), replaced);
+      creating = true;
     }
   }
 
@@ -396,13 +397,13 @@ bool CECATFile::open(QIODevice::OpenModeFlag mode)
     // because we need to read in data as we write as well 
     if((result = QFile::open(mode|QIODevice::ReadOnly)) == false)
       QFile::close();
+    else if(MedIOFileMode::restore(fileName(), replaced) == false)
+      W("cannot give %s the access rights of the file it replaces", fileName().toLocal8Bit().constData());
+    m_pData->created = result && creating;
   }
     
   if(result == false)
   {
-    // (nothing is left of a new file that could not be opened)
-    discardNewFile();
-
     // otherwise we go and delete our main directory again
     if(m_pData->directory)
     {
@@ -424,33 +425,20 @@ bool CECATFile::open(QIODevice::OpenModeFlag mode)
   return result;
 }
 
+void CECATFile::abort()
+{
+  // a new file is removed; a file that was opened for reading or to be changed is closed
+  const bool created = m_pData->created && isOpen();
+  close();
+  if(created && QFile::exists(fileName()) && QFile::remove(fileName()) == false)
+    W("unable to remove %s", fileName().toLocal8Bit().constData());
+}
+
 void CECATFile::close(void)
 {
-  // A new file gets its name now, replacing an existing file of that name. A file that
-  // nothing was written into is no ECAT file: nothing is left of it.
-  const bool created = isNewFile();
-  const bool written = created && isOpen() && QFile::flush();
-
   // close the opened file and clean everything up
   QFile::close();
-
-  if(created)
-  {
-    if(written && QFileInfo(newFileName()).size() > 0)
-    {
-      if(commitNewFile() == false)
-        m_iErrStatus = MERR_Unspecified;
-    }
-    else
-    {
-      if(written == false)
-      {
-        E("unable to write %s", fileName().toLocal8Bit().constData());
-        m_iErrStatus = MERR_Unspecified;
-      }
-      discardNewFile();
-    }
-  }
+  m_pData->created = false;
 
   if(m_pData->directory)
   {
@@ -463,17 +451,6 @@ void CECATFile::close(void)
     delete m_pData->cachedMainHeader;
     m_pData->cachedMainHeader = NULL;
   }      
-}
-
-void CECATFile::abort()
-{
-  // a new file is removed, and an existing file of its name stays as it is; a file that
-  // was opened for reading or to be changed is closed
-  const bool created = isNewFile();
-  QFile::close();
-  if(created)
-    discardNewFile();
-  close();
 }
 
 CECATMainHeader::Type CECATFile::fileType(void)

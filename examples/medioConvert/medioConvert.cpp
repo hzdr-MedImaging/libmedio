@@ -705,6 +705,12 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
     }
   }
 
+  // A conversion that failed leaves nothing of the new file, whatever was written of it
+  // (CMedIOData::abort()): an HDF5 file or a DICOM series with a part of the frames
+  // would be complete otherwise.
+  if(result == false)
+    out->abort();
+
   if(hdf5 != NULL)
   {
     // an HDF5 file gets its name when it is complete; otherwise there is no new file,
@@ -729,11 +735,7 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
     dicom->close();
   }
   else
-  {
     out->close();
-    if(result == false)
-      out->removeFiles();
-  }
 
   return result;
 }

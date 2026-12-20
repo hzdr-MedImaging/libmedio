@@ -58,7 +58,8 @@ class CECATFile : public CMedIOData
     // the file open/close methods
     bool open(QIODevice::OpenModeFlag mode);
     void close(void);
-    //! @brief closes the file without completing a new one: see CMedIOData::abort()
+    //! @brief closes the file; a new file that is being written is removed (see
+    //!        CMedIOData::abort())
     void abort();
 
     ECATFormat format(void) const;

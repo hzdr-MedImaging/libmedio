@@ -22,6 +22,7 @@
 // write are read with the library and compared with their sources.
 
 #include <QtTest/QtTest>
+#include <QMap>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
@@ -198,6 +199,7 @@ class TestMedioConvert : public QObject
     void dicomTarget();
     void dicomTargetDirectory();
     void dicomCompression();
+    void failedConversion();
     void dicomTargetErrors();
 
   private:
@@ -631,6 +633,100 @@ void TestMedioConvert::errors()
   QCOMPARE(run(tool("medioConvert"), QStringList() << ecat).exitCode, 1);
   QCOMPARE(run(tool("medioConvert"), QStringList() << ecat << dir.filePath("a.nii") << dir.filePath("b.nii")).exitCode, 1);
   QCOMPARE(dir.entryList(QDir::Files), QStringList() << "text.v");
+}
+
+// A conversion that fails after frames were written: the source is an ECAT7 file that is
+// cut off within its third frame, so that two frames are written before reading fails.
+// Nothing of the new file is left: no HDF5 or MINC file with these two frames, which
+// would be a complete file. An existing DICOM series, multi-frame image, HDF5 or MINC
+// file of the output name is what it was, byte for byte (these are written under another
+// name until they are complete), and so is a NIfTI file, as an ECAT7 file is read
+// completely before its NIfTI file is written. Interfile and ECAT7 files are written
+// under their own name while the source is read, so that there is no file of the name
+// then.
+void TestMedioConvert::failedConversion()
+{
+  if(m_data == false)
+    QSKIP("no test data");
+
+  QVERIFY(QDir(m_tmp.path()).mkpath("failed"));
+  const QDir dir(m_tmp.filePath("failed"));
+  const QString source = sourceOf(Formats[0]);
+  const QString full = dir.filePath("full.v");
+  const QString cut = dir.filePath("cut.v");
+  QVERIFY(QFile::copy(source, full));
+  const QByteArray bytes = content(source);
+  QVERIFY(bytes.size() > 1000);
+  QFile file(cut);
+  QVERIFY(file.open(QIODevice::WriteOnly) && file.write(bytes.left(bytes.size() / 10 * 7)) == bytes.size() / 10 * 7);
+  file.close();
+
+  // the files of a target with their bytes (of a series: the files of its directory)
+  struct Local {
+    static QMap<QString, QByteArray> contentOf(const QDir& dir, const QStringList& names)
+    {
+      QMap<QString, QByteArray> all;
+      foreach(const QString& name, names)
+      {
+        const QString path = dir.filePath(name);
+        if(QFileInfo(path).isDir())
+        {
+          foreach(const QString& entry, QDir(path).entryList(QDir::Files, QDir::Name))
+            all.insert(name + "/" + entry, content(QDir(path).filePath(entry)));
+        }
+        else if(QFileInfo::exists(path))
+          all.insert(name, content(path));
+      }
+      return all;
+    }
+  };
+
+  const struct { const char* name; const char* second; bool dicom; bool hdf5; bool kept; } targets[] = {
+    { "series", NULL, true, false, true },
+    { "image.dcm", NULL, false, false, true },
+    { "image.h5", NULL, false, true, true },
+    { "image.mnc", NULL, false, true, true },
+    { "image.nii", NULL, false, false, true },
+    { "image.nii.gz", NULL, false, false, true },
+    { "image.hv", "image.v", false, false, false },
+    { "image.v", NULL, false, false, false },
+  };
+  const QStringList sources = QStringList() << "cut.v" << "full.v";
+  for(unsigned i = 0; i < sizeof(targets) / sizeof(targets[0]); i++)
+  {
+    if(targets[i].hdf5 && CHDF5File::hasSupport() == false)
+      continue;
+    const QString output = dir.filePath(targets[i].name);
+    QStringList names = QStringList() << targets[i].name;
+    if(targets[i].second != NULL)
+      names << targets[i].second;
+    QStringList options;
+    if(targets[i].dicom)
+      options << "-f" << "dicom";
+
+    // a new name: nothing is left
+    Result result = run(tool("medioConvert"), QStringList(options) << cut << output);
+    QVERIFY2(result.exitCode == 1, targets[i].name);
+    QVERIFY2(result.error.contains("unable to read frame 3"), qPrintable(result.error));
+    QCOMPARE(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name), sources);
+
+    // an existing target of the whole image
+    result = run(tool("medioConvert"), QStringList(options) << full << output);
+    QVERIFY2(result.exitCode == 0, qPrintable(result.error));
+    const QMap<QString, QByteArray> existing = Local::contentOf(dir, names);
+    QVERIFY(existing.isEmpty() == false);
+    result = run(tool("medioConvert"), QStringList(options) << cut << output);
+    QVERIFY2(result.exitCode == 1, targets[i].name);
+    if(targets[i].kept)
+    {
+      QVERIFY2(Local::contentOf(dir, names) == existing, targets[i].name);
+      if(QFileInfo(output).isDir())
+        QVERIFY(QDir(output).removeRecursively());
+      else
+        QVERIFY(QFile::remove(output));
+    }
+    QVERIFY2(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name) == sources, targets[i].name);
+  }
 }
 
 // the output must not be a file of the input: the default output of an Interfile header

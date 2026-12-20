@@ -573,6 +573,7 @@ class CHDF5FilePrivate
       writing = false;
       headerWritten = false;
       failed = false;
+      aborted = false;
       temporaryName.clear();
       frameDefaults = QJsonArray();
       pending.clear();
@@ -628,6 +629,7 @@ class CHDF5FilePrivate
     bool writing;                        //!< opened for writing
     bool headerWritten;                  //!< the main header (mainAttributes) was given
     bool failed;                         //!< writing failed: the file is discarded
+    bool aborted;                        //!< ... because it was aborted (CHDF5File::abort()): no error is reported
     QString temporaryName;               //!< the name the file is written under
     QJsonArray frameDefaults;            //!< "Frames" of the main header written
     QByteArray pending;                  //!< ITK, MINC 2: the first volume, until a second one makes the image one of four dimensions
@@ -2422,6 +2424,26 @@ void CHDF5File::close()
   LEAVE();
 }
 
+void CHDF5File::abort()
+{
+  ENTER();
+
+  // A new file is not completed: the file it is written into is removed, and an existing
+  // file of its name stays as it is. That is what a file whose writing failed gets; it
+  // is no error here.
+  if(m_pData->writing)
+  {
+    m_pData->failed = true;
+    m_pData->aborted = true;
+    finish();
+    m_pData->error = QString("writing the file was aborted");
+  }
+  else
+    finish();
+
+  LEAVE();
+}
+
 bool CHDF5File::finish()
 {
   ENTER();
@@ -2476,6 +2498,7 @@ bool CHDF5File::finish()
 #endif
 
   const bool wasWriting = m_pData->writing;
+  const bool aborted = m_pData->aborted;
   m_pData->clear();
   m_pData->error = error;
 
@@ -2488,7 +2511,7 @@ bool CHDF5File::finish()
       QFile::close();
   }
 
-  if(result == false)
+  if(result == false && aborted == false)
   {
     m_iErrStatus = MERR_Unspecified;
     E("%s: %s", qPrintable(fileName()), qPrintable(error));

@@ -211,6 +211,24 @@ void CDicomFile::close()
   LEAVE();
 }
 
+void CDicomFile::abort()
+{
+  ENTER();
+
+  // A new series is not completed, also if all of its frames were written: nothing of it
+  // is left, and an existing series or multi-frame image of its name stays as it is.
+  // That is no error.
+  if(m_pData->writing) {
+    m_pData->writer.abort();
+    m_pData->writing = false;
+    m_pData->failed = false;
+    m_pData->error = QString("writing the series was aborted");
+  }
+  finish();
+
+  LEAVE();
+}
+
 bool CDicomFile::finish()
 {
   ENTER();

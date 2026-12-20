@@ -237,10 +237,7 @@ class MedIOFile
 {
   public:
     MedIOFile(CMedIOData* data, const QString& fileName, bool writable)
-      : m_pData(data), m_fileName(QFileInfo(fileName).absoluteFilePath()), m_writable(writable),
-        // (a new DICOM series has no files of its own before it is complete: its directory
-        // is made by the series itself, and one that is there is not to be removed)
-        m_fileNames(writable && data->dataFormat() != CMedIOData::DICOM ? absoluteFileNames(data) : QStringList()) { }
+      : m_pData(data), m_fileName(QFileInfo(fileName).absoluteFilePath()), m_writable(writable) { }
     ~MedIOFile() { close(); }
 
     // a file created for writing without a source file: its main header is made
@@ -275,25 +272,26 @@ class MedIOFile
         const bool incomplete = (m_frames > 0 && m_written.size() < m_frames);
         const bool series = (m_pData->dataFormat() == CMedIOData::DICOM);
 
-        // an HDF5 file is completed, and gets its name, when it is closed: that can fail
-        // (a file without main header and volume is handled below)
-        if(m_writable && m_pData->dataFormat() == CMedIOData::HDF5) {
-          CHDF5File* hdf5 = static_cast<CHDF5File*>(m_pData.get());
-          if(hdf5->finish() == false && m_pending == nullptr)
-            m_failure = QString("unable to complete '%1': %2").arg(m_fileName, hdf5->openError());
+        if(m_writable && (m_pending || incomplete)) {
+          // nothing of the new file is kept (CMedIOData::abort())
+          m_pData->abort();
+        } else {
+          // an HDF5 file is completed, and gets its name, when it is closed: that can fail
+          if(m_writable && m_pData->dataFormat() == CMedIOData::HDF5) {
+            CHDF5File* hdf5 = static_cast<CHDF5File*>(m_pData.get());
+            if(hdf5->finish() == false)
+              m_failure = QString("unable to complete '%1': %2").arg(m_fileName, hdf5->openError());
+          }
+          // so is a DICOM series, which gets its directory now
+          if(m_writable && series) {
+            CDicomFile* dicom = static_cast<CDicomFile*>(m_pData.get());
+            if(dicom->finish() == false)
+              m_failure = QString("unable to complete '%1': %2").arg(m_fileName, dicom->openError());
+          }
+          m_pData->close();
         }
-        // so is a DICOM series, which gets its directory now. One without its main header
-        // or without all of its frames is not completed by the series itself.
-        if(m_writable && series) {
-          CDicomFile* dicom = static_cast<CDicomFile*>(m_pData.get());
-          if(dicom->finish() == false && m_pending == nullptr && incomplete == false)
-            m_failure = QString("unable to complete '%1': %2").arg(m_fileName, dicom->openError());
-        }
-        m_pData->close();
         m_pData.reset();
 
-        if(m_pending || incomplete)
-          removeFiles();
         if(incomplete && m_pending == nullptr)
           m_incomplete = QString(series ? "only %1 of the %2 frames of '%3' were written, the series was not completed"
                                         : "only %1 of the %2 frames of '%3' were written, the file was removed")
@@ -324,33 +322,25 @@ class MedIOFile
     void setMainAttributes(const QJsonObject& attributes) { m_mainAttributes = attributes; m_pending.reset(); }
     const QJsonObject& mainAttributes() const { return m_mainAttributes; }
 
-    // closes and removes a file whose main header could not be written
+    // Closes a file without keeping a new one (CMedIOData::abort()): a file whose main
+    // header could not be written, whose writing failed or whose "with" block ended with
+    // an exception. What was written is removed, whatever it is; an existing HDF5 or MINC
+    // file and an existing DICOM series of the name stay as they are.
     void discard()
     {
       if(m_pData != nullptr) {
-        m_pData->close();
-        // (a DICOM series that was complete when it was closed has its files)
-        if(m_writable && m_pData->dataFormat() == CMedIOData::DICOM)
-          m_pData->removeFiles();
+        m_pData->abort();
         m_pData.reset();
       }
       m_pending.reset();
-      removeFiles();
+      m_incomplete.clear();
+      m_failure.clear();
     }
 
   private:
-    // removes all files of a file created for writing (both files of a NIfTI header/image
-    // pair; nothing of a DICOM series, which leaves no files behind if it is not completed)
-    void removeFiles()
-    {
-      for(const QString& name : m_fileNames)
-        QFile::remove(name);
-    }
-
     std::unique_ptr<CMedIOData> m_pData;
     QString m_fileName;
     bool m_writable;
-    QStringList m_fileNames;              // all files of a file created for writing
     std::unique_ptr<Pending> m_pending;   // main header not written yet
     int m_frames = 0;
     QSet<short> m_written;
@@ -1362,9 +1352,29 @@ multi-frame image, a name with the extension .dcm: its file) now, if all
 of its frames were written (otherwise ValueError, and nothing is written); an existing
 directory is replaced only if it is empty or holds nothing but the images of one DICOM
 series that can be removed (otherwise OSError).
+
+A ``with`` block closes the file when it ends. If it ends with an exception, the file is
+not completed but aborted, see ``abort()``.
+)doc")
+    .def("abort", [](MedIOFile& self) { self.discard(); }, R"doc(
+close the file without keeping a file created for writing: what was written is removed,
+whatever it is, also if all frames were written. This is what a ``with`` block does that
+ends with an exception; call ``close()`` before to keep the file.
+
+An existing DICOM series or multi-frame image, HDF5 or MINC file of the name stays as it
+is, as these are written under another name until they are complete. ECAT, NIfTI,
+Philips and Interfile files are written under their own name, which removes an existing
+file when the new one is created: there is no file of the name after ``abort()``. A file
+opened for reading is closed.
 )doc")
     .def("__enter__", [](py::object self) { return self; }, py::sig("def __enter__(self) -> File"))
     .def("__exit__", [](MedIOFile& self, const py::object& type, const py::object&, const py::object&) {
+      // An exception in the block means that the file is not what it was to become: it is
+      // not completed, whatever was written (also all of its frames). The exception goes on.
+      if(type.is_none() == false) {
+        self.discard();
+        return;
+      }
       self.close();
       // a file that is not complete is reported unless an exception is on its way anyway
       const QString failure = self.takeFailure();

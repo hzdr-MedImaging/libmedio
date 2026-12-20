@@ -121,6 +121,9 @@ class CHDF5File : public CMedIOData
     bool open(QIODevice::OpenModeFlag mode);
     //! @brief close the file; a new file is completed as by finish()
     void close();
+    //! @brief close the file without completing a new one: what was written is removed,
+    //!        and an existing file of the name stays as it is (see CMedIOData::abort())
+    void abort();
     //! @brief close the file. A new file gets its name now, if its main header and at
     //!        least one volume were written without an error.
     //! @return false if a new file could not be written (there is no new file then,

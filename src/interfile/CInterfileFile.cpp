@@ -667,6 +667,27 @@ void CInterfileFile::close()
   LEAVE();
 }
 
+void CInterfileFile::abort()
+{
+  ENTER();
+
+  // the header and the data file of a new file are removed; a file that was opened for
+  // reading is closed
+  const bool writing = m_pData->writing && isOpen();
+  const QString header = fileName();
+  const QString data = m_pData->data.fileName();
+  close();
+  if(writing)
+  {
+    if(QFile::exists(header) && QFile::remove(header) == false)
+      W("unable to remove '%s'", qPrintable(header));
+    if(data.isEmpty() == false && QFile::exists(data) && QFile::remove(data) == false)
+      W("unable to remove '%s'", qPrintable(data));
+  }
+
+  LEAVE();
+}
+
 CMedIOData::Format CInterfileFile::dataFormat() const
 {
   return CMedIOData::Interfile;

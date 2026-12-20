@@ -64,6 +64,8 @@ class CNIFTIFilePrivate {
     QString imageFileName;
     QFile* imageFile;
     QTemporaryFile* imageTemporaryFile;
+    // the open file is a new one (see CNIFTIFile::abort())
+    bool created;
 
     // the access rights of the files a new file replaces (header, image file of a pair)
     MedIOFileMode::Rights headerRights;
@@ -416,6 +418,7 @@ CNIFTIFile::CNIFTIFile(const QString& filename, CNIFTIMainHeader::Type fileType)
     m_pData->temporaryFile = NULL; // Initialize the temporary file pointer to NULL
     m_pData->imageFile = NULL;
     m_pData->imageTemporaryFile = NULL;
+    m_pData->created = false;
 
     // header/image file pair (.hdr/.img) or single file (.nii), both
     // optionally gzip compressed (.hdr.gz/.img.gz, .nii.gz)
@@ -510,6 +513,7 @@ bool CNIFTIFile::open(QIODevice::OpenModeFlag mode) {
   if(isOpen() || d->imageFile)
     close();
   d->release();
+  d->created = false;
   d->headerRights = MedIOFileMode::Rights();
   d->imageRights = MedIOFileMode::Rights();
 
@@ -652,9 +656,37 @@ bool CNIFTIFile::open(QIODevice::OpenModeFlag mode) {
         QFile::remove(d->imageFileName);
     }
   }
+  d->created = result && writing;
 
   RETURN(result);
   return result;
+}
+//------------------------------------------------------------------------------------------------
+// abort --> closes the file without keeping a new one (see CMedIOData::abort())
+
+void CNIFTIFile::abort(void) {
+
+  ENTER();
+  CNIFTIFilePrivate* d = m_pData;
+
+  // A new file is closed without compressing what was written, and its files are removed:
+  // both files of a header/image pair, and of a compressed file the files that were
+  // created when it was opened. Other files are closed.
+  if(d->created && (isOpen() || d->imageFile)) {
+    QFile::close();
+    d->release();
+    d->created = false;
+    QFile::setFileName(d->originalFileName);
+
+    if(QFile::exists(d->headerFileName) && QFile::remove(d->headerFileName) == false)
+      W("unable to remove %s", d->headerFileName.toLocal8Bit().constData());
+    if(d->pair && QFile::exists(d->imageFileName) && QFile::remove(d->imageFileName) == false)
+      W("unable to remove %s", d->imageFileName.toLocal8Bit().constData());
+  }
+  else
+    close();
+
+  LEAVE();
 }
 //------------------------------------------------------------------------------------------------
 // 2. close --> method to close the file
@@ -705,6 +737,7 @@ void CNIFTIFile::close(void) {
     m_iErrStatus = result ? MERR_Ok : MERR_Unspecified;
 
   d->release();
+  d->created = false;
 
   // restore the file name originally supplied to CNIFTIFile
   QFile::setFileName(d->originalFileName);
