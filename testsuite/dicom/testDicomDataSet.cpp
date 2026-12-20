@@ -29,6 +29,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 
+#include "CDicomClassic.h"
 #include "CDicomCodec.h"
 #include "CDicomDataSet.h"
 #include "CDicomDictionary.h"
@@ -64,6 +65,8 @@ class TestDicomDataSet : public QObject
     void jsonNumbers_data();
     void jsonNumbers();
     void jsonInvalid();
+    void classicElements_data();
+    void classicElements();
 
   private:
     QJsonObject m_expected;
@@ -1294,6 +1297,248 @@ void TestDicomDataSet::jsonInvalid()
   QVERIFY(other.fromJson(json) == false);
   QCOMPARE(other.size(), 3);
   QVERIFY(other.fromJson(QJsonObject()));
+}
+
+//---------------------------------------------------------------------------------------------
+// The elements of single CT and MR images for those of a frame of an Enhanced CT or MR image
+// (DicomClassic::fromEnhanced(), CDicomClassic.h). The elements are given as JSON (see
+// toJson()); the expected ones are written by hand after PS3.3: the MR Image and CT Image
+// Modules (C.8.3.1, C.8.2.1), the MR Pulse Sequence Module (C.8.13.4) and the functional
+// group macros of the Enhanced objects (C.8.13.5, C.8.15.3, C.7.6.16.2.7).
+
+void TestDicomDataSet::classicElements_data()
+{
+  QTest::addColumn<int>("modality");
+  QTest::addColumn<QString>("elements");
+  QTest::addColumn<QString>("expected");
+  QTest::addColumn<bool>("changed");
+
+  const int MR = DicomClassic::MR, CT = DicomClassic::CT;
+
+  // the functional groups are taken apart, and the elements single images have with
+  // another tag get it: the frame type is the image type; echo, inversion and repetition
+  // times, the frequency and the nucleus, the name of the sequence, the phase encoding
+  // (COL for COLUMN), the whole body SAR and a gradient output in T/s; the terms of the
+  // sequence: a gradient echo with inversion pulse, segmented and spoiled, partial
+  // Fourier in the frequency direction
+  QTest::newRow("MR, functional groups") << MR
+    << R"json({"ImageType":["ORIGINAL","PRIMARY","MIXED","NONE"],"PulseSequenceName":"fl2d","EchoPulseSequence":"GRADIENT",
+           "EchoPlanarPulseSequence":"NO","SteadyStatePulseSequence":"NONE","SegmentedKSpaceTraversal":"PARTIAL",
+           "OversamplingPhase":"NONE","ResonantNucleus":["1H"],"RepetitionTime":null,"EchoTime":null,"ScanOptions":null,
+           "MRImageFrameTypeSequence":[{"FrameType":["ORIGINAL","PRIMARY","T1","NONE"],"ComplexImageComponent":"MAGNITUDE"}],
+           "MRTimingAndRelatedParametersSequence":[{"RepetitionTime":35.5,"FlipAngle":40,"EchoTrainLength":1,
+             "GradientOutputType":"DB_DT","GradientOutput":21.5,"SpecificAbsorptionRateSequence":[
+               {"SpecificAbsorptionRateDefinition":"IEC_HEAD","SpecificAbsorptionRateValue":1.25},
+               {"SpecificAbsorptionRateDefinition":"IEC_WHOLE_BODY","SpecificAbsorptionRateValue":0.45}]}],
+           "MREchoSequence":[{"EffectiveEchoTime":1.6}],
+           "MRModifierSequence":[{"InversionRecovery":"YES","InversionTimes":[850.5],"Spoiling":"RF","PartialFourier":"YES",
+             "PartialFourierDirection":"FREQUENCY","SpatialPresaturation":"NONE","FlowCompensation":"NONE"}],
+           "MRImagingModifierSequence":[{"MagnetizationTransfer":"NONE","TransmitterFrequency":[123.25],"PixelBandwidth":130}],
+           "MRFOVGeometrySequence":[{"InPlanePhaseEncodingDirection":"COLUMN","MRAcquisitionFrequencyEncodingSteps":256,
+             "MRAcquisitionPhaseEncodingStepsInPlane":192,"PercentSampling":75}],
+           "MRAveragesSequence":[{"NumberOfAverages":2}],
+           "MRTransmitCoilSequence":[{"TransmitCoilName":"Body"}],
+           "MRReceiveCoilSequence":[{"ReceiveCoilName":"Head"}]})json"
+    << R"json({"ImageType":["ORIGINAL","PRIMARY","T1","NONE"],"ComplexImageComponent":"MAGNITUDE","SequenceName":"fl2d",
+           "EchoPulseSequence":"GRADIENT","EchoPlanarPulseSequence":"NO","SteadyStatePulseSequence":"NONE",
+           "SegmentedKSpaceTraversal":"PARTIAL","OversamplingPhase":"NONE","ImagedNucleus":"1H",
+           "RepetitionTime":35.5,"FlipAngle":40,"EchoTrainLength":1,"GradientOutputType":"DB_DT","GradientOutput":21.5,
+           "dBdt":21.5,"SAR":0.45,"SpecificAbsorptionRateSequence":[
+             {"SpecificAbsorptionRateDefinition":"IEC_HEAD","SpecificAbsorptionRateValue":1.25},
+             {"SpecificAbsorptionRateDefinition":"IEC_WHOLE_BODY","SpecificAbsorptionRateValue":0.45}],
+           "EchoTime":1.6,"InversionRecovery":"YES","InversionTime":850.5,"Spoiling":"RF","PartialFourier":"YES",
+           "PartialFourierDirection":"FREQUENCY","SpatialPresaturation":"NONE","FlowCompensation":"NONE",
+           "MagnetizationTransfer":"NONE","ImagingFrequency":123.25,"PixelBandwidth":130,
+           "InPlanePhaseEncodingDirection":"COL","MRAcquisitionFrequencyEncodingSteps":256,"NumberOfPhaseEncodingSteps":192,
+           "PercentSampling":75,"NumberOfAverages":2,"TransmitCoilName":"Body","ReceiveCoilName":"Head",
+           "ScanningSequence":["GR","IR"],"SequenceVariant":["SK","SP"],"ScanOptions":["PFF"]})json"
+    << true;
+
+  // an element of single images that has a value keeps it: the element of the Enhanced
+  // object stays beside it then
+  QTest::newRow("MR, values of the image are kept") << MR
+    << R"json({"EchoTime":12,"ScanningSequence":["SE"],"SequenceVariant":["NONE"],"ScanOptions":["FS"],"SequenceName":"se2d",
+           "InversionTime":100,"ImagingFrequency":63.9,"ImagedNucleus":"31P","TriggerTime":10,"NominalInterval":900,
+           "SAR":0.1,"dBdt":5,"NumberOfPhaseEncodingSteps":128,
+           "PulseSequenceName":"other","EchoPulseSequence":"GRADIENT","Spoiling":"RF","ResonantNucleus":["1H"],
+           "MREchoSequence":[{"EffectiveEchoTime":4.5}],
+           "MRModifierSequence":[{"InversionRecovery":"YES","InversionTimes":[850.5],"FlowCompensation":"VELOCITY"}],
+           "MRImagingModifierSequence":[{"TransmitterFrequency":[123.25]}],
+           "MRFOVGeometrySequence":[{"MRAcquisitionPhaseEncodingStepsInPlane":192,"InPlanePhaseEncodingDirection":"ROW"}],
+           "CardiacSynchronizationSequence":[{"NominalCardiacTriggerDelayTime":50,"RRIntervalTimeNominal":857.4}],
+           "MRTimingAndRelatedParametersSequence":[{"GradientOutputType":"DB_DT","GradientOutput":21.5,
+             "SpecificAbsorptionRateSequence":[
+               {"SpecificAbsorptionRateDefinition":"IEC_WHOLE_BODY","SpecificAbsorptionRateValue":0.45}]}]})json"
+    << R"json({"EchoTime":12,"ScanningSequence":["SE"],"SequenceVariant":["NONE"],"ScanOptions":["FS"],"SequenceName":"se2d",
+           "InversionTime":100,"ImagingFrequency":63.9,"ImagedNucleus":"31P","TriggerTime":10,"NominalInterval":900,
+           "SAR":0.1,"dBdt":5,"NumberOfPhaseEncodingSteps":128,
+           "PulseSequenceName":"other","EchoPulseSequence":"GRADIENT","Spoiling":"RF","ResonantNucleus":["1H"],
+           "EffectiveEchoTime":4.5,"InversionRecovery":"YES","InversionTimes":[850.5],"FlowCompensation":"VELOCITY",
+           "TransmitterFrequency":[123.25],"MRAcquisitionPhaseEncodingStepsInPlane":192,"InPlanePhaseEncodingDirection":"ROW",
+           "NominalCardiacTriggerDelayTime":50,"RRIntervalTimeNominal":857.4,"GradientOutputType":"DB_DT","GradientOutput":21.5,
+           "SpecificAbsorptionRateSequence":[
+             {"SpecificAbsorptionRateDefinition":"IEC_WHOLE_BODY","SpecificAbsorptionRateValue":0.45}]})json"
+    << true;
+
+  // Elements with several values have no element in single images, which holds one; a
+  // group with several items stays a sequence. The phase encoding direction OTHER is no
+  // term of single images, and SE with GR no valid Scanning Sequence: IR is what is left
+  // of a sequence with spin and gradient echoes and an inversion pulse.
+  QTest::newRow("MR, several values and items") << MR
+    << R"json({"ResonantNucleus":["1H","31P"],"EchoPulseSequence":"BOTH",
+           "MRModifierSequence":[{"InversionRecovery":"YES","InversionTimes":[100.5,900]}],
+           "MRImagingModifierSequence":[{"TransmitterFrequency":[123.25,49.9]}],
+           "MRReceiveCoilSequence":[{"ReceiveCoilName":"A"},{"ReceiveCoilName":"B"}],
+           "MRFOVGeometrySequence":[{"InPlanePhaseEncodingDirection":"OTHER"}]})json"
+    << R"json({"ResonantNucleus":["1H","31P"],"EchoPulseSequence":"BOTH","InversionRecovery":"YES","InversionTimes":[100.5,900],
+           "TransmitterFrequency":[123.25,49.9],"MRReceiveCoilSequence":[{"ReceiveCoilName":"A"},{"ReceiveCoilName":"B"}],
+           "ScanningSequence":["IR"]})json"
+    << true;
+
+  // the other terms: a spin echo with echo planar readout; a magnetization transfer, a
+  // time reversed steady state and an oversampled phase (FULL is no segmented traversal,
+  // and nothing is spoiled); respiratory and peripheral pulse gating, flow compensation,
+  // partial Fourier in the phase direction, a saturation slab and fat suppression (a
+  // LINEAR order of the phase encoding is no reordering)
+  QTest::newRow("MR, terms of the sequence") << MR
+    << R"json({"EchoPulseSequence":"SPIN","EchoPlanarPulseSequence":"YES","SteadyStatePulseSequence":"TIME_REVERSED",
+           "MagnetizationTransfer":"ON_RESONANCE","SegmentedKSpaceTraversal":"FULL","OversamplingPhase":"3D","Spoiling":"NONE",
+           "RectilinearPhaseEncodeReordering":"LINEAR","RespiratoryMotionCompensationTechnique":"RETROSPECTIVE",
+           "CardiacSynchronizationTechnique":"RETROSPECTIVE","CardiacSignalSource":"PP","FlowCompensation":"ACCELERATION",
+           "PartialFourier":"YES","PartialFourierDirection":"PHASE","SpatialPresaturation":"SLAB",
+           "SpectrallySelectedSuppression":"FAT_AND_WATER"})json"
+    << R"json({"EchoPulseSequence":"SPIN","EchoPlanarPulseSequence":"YES","SteadyStatePulseSequence":"TIME_REVERSED",
+           "MagnetizationTransfer":"ON_RESONANCE","SegmentedKSpaceTraversal":"FULL","OversamplingPhase":"3D","Spoiling":"NONE",
+           "RectilinearPhaseEncodeReordering":"LINEAR","RespiratoryMotionCompensationTechnique":"RETROSPECTIVE",
+           "CardiacSynchronizationTechnique":"RETROSPECTIVE","CardiacSignalSource":"PP","FlowCompensation":"ACCELERATION",
+           "PartialFourier":"YES","PartialFourierDirection":"PHASE","SpatialPresaturation":"SLAB",
+           "SpectrallySelectedSuppression":"FAT_AND_WATER",
+           "ScanningSequence":["SE","EP"],"SequenceVariant":["MTC","TRSS","OSP"],"ScanOptions":["RG","PPG","FC","PFP","SP","FS"]})json"
+    << true;
+  // (a steady state; no term for a partial Fourier in several directions, for an
+  // acquisition without gating, a held breath and water suppression: no Scan Options)
+  QTest::newRow("MR, a steady state without options") << MR
+    << R"json({"EchoPulseSequence":"GRADIENT","SteadyStatePulseSequence":"FREE_PRECESSION","PartialFourier":"YES",
+           "PartialFourierDirection":"COMBINATION","CardiacSynchronizationTechnique":"REALTIME",
+           "RespiratoryMotionCompensationTechnique":"BREATH_HOLD","SpectrallySelectedSuppression":"WATER",
+           "RectilinearPhaseEncodeReordering":"CENTRIC","ScanOptions":null})json"
+    << R"json({"EchoPulseSequence":"GRADIENT","SteadyStatePulseSequence":"FREE_PRECESSION","PartialFourier":"YES",
+           "PartialFourierDirection":"COMBINATION","CardiacSynchronizationTechnique":"REALTIME",
+           "RespiratoryMotionCompensationTechnique":"BREATH_HOLD","SpectrallySelectedSuppression":"WATER",
+           "RectilinearPhaseEncodeReordering":"CENTRIC","ScanningSequence":["GR"],"SequenceVariant":["SS"],"ScanOptions":["PER"]})json"
+    << true;
+  // (the image says that nothing of a variant was used: NONE. Without the elements of an
+  // echo there is no Scanning Sequence, and a direction alone is no partial Fourier.)
+  QTest::newRow("MR, no variant") << MR
+    << R"json({"Spoiling":"NONE","PartialFourier":"NO","PartialFourierDirection":"PHASE"})json"
+    << R"json({"Spoiling":"NONE","PartialFourier":"NO","PartialFourierDirection":"PHASE","SequenceVariant":["NONE"]})json"
+    << true;
+
+  // private elements stay in their item, with their private creator: of a group with
+  // other elements, and of a group with nothing else
+  QTest::newRow("MR, private elements") << MR
+    << R"json({"MRTimingAndRelatedParametersSequence":[{"RepetitionTime":35.5,
+             "(0019,0010)":{"vr":"LO","Value":"LIBMEDIO TEST"},"(0019,1001)":{"vr":"DS","Value":7.5}}],
+           "MREchoSequence":[{"(0019,0010)":{"vr":"LO","Value":"LIBMEDIO TEST"},"(0019,1002)":{"vr":"LO","Value":"x"}}]})json"
+    << R"json({"RepetitionTime":35.5,
+           "MRTimingAndRelatedParametersSequence":[{
+             "(0019,0010)":{"vr":"LO","Value":"LIBMEDIO TEST"},"(0019,1001)":{"vr":"DS","Value":7.5}}],
+           "MREchoSequence":[{"(0019,0010)":{"vr":"LO","Value":"LIBMEDIO TEST"},"(0019,1002)":{"vr":"LO","Value":"x"}}]})json"
+    << true;
+
+  // the diffusion of a frame with the direction of its gradient, and its place in the
+  // cardiac cycle: the trigger delay is the Trigger Time, the nominal R-R interval as a
+  // whole number the Nominal Interval (857.4 ms stays where it is)
+  QTest::newRow("MR, diffusion and cardiac synchronization") << MR
+    << R"json({"MRDiffusionSequence":[{"DiffusionBValue":1000,"DiffusionDirectionality":"DIRECTIONAL",
+             "DiffusionGradientDirectionSequence":[{"DiffusionGradientOrientation":[0.6,0,0.8]}]}],
+           "CardiacSynchronizationSequence":[{"NominalCardiacTriggerDelayTime":350.25,"RRIntervalTimeNominal":857.4,
+             "LowRRValue":700,"IntervalsAcquired":12}]})json"
+    << R"json({"DiffusionBValue":1000,"DiffusionDirectionality":"DIRECTIONAL","DiffusionGradientOrientation":[0.6,0,0.8],
+           "TriggerTime":350.25,"NominalInterval":857,"RRIntervalTimeNominal":857.4,"LowRRValue":700,"IntervalsAcquired":12})json"
+    << true;
+  QTest::newRow("MR, the groups of CT images stay") << MR
+    << R"json({"CTExposureSequence":[{"ExposureInmAs":10}],"MREchoSequence":[{"EffectiveEchoTime":4.5}]})json"
+    << R"json({"CTExposureSequence":[{"ExposureInmAs":10}],"EchoTime":4.5})json"
+    << true;
+
+  // CT: the elements of the groups, most of which single images have as well; the
+  // exposure as whole numbers (833.4 ms, 250.5 mA, 208.767 mAs: 833, 251, 209, and
+  // 208767 uAs), beside the values of the Enhanced image
+  QTest::newRow("CT, functional groups") << CT
+    << R"json({"ImageType":["ORIGINAL","PRIMARY","VOLUME","NONE"],"KVP":null,
+           "CTImageFrameTypeSequence":[{"FrameType":["DERIVED","PRIMARY","LOCALIZER","NONE"],"PixelPresentation":"MONOCHROME"}],
+           "CTXRayDetailsSequence":[{"KVP":120,"FocalSpots":[1.2],"FilterType":"FLAT"}],
+           "CTExposureSequence":[{"ExposureTimeInms":833.4,"XRayTubeCurrentInmA":250.5,"ExposureInmAs":208.767,"CTDIvol":12.3}],
+           "CTGeometrySequence":[{"DistanceSourceToDetector":1085.6,"DistanceSourceToDataCollectionCenter":595}],
+           "CTReconstructionSequence":[{"ConvolutionKernel":["Br40"],"ReconstructionDiameter":350}],
+           "CTAcquisitionDetailsSequence":[{"GantryDetectorTilt":-12.5,"TableHeight":155.5,"RevolutionTime":0.5}],
+           "CTTableDynamicsSequence":[{"SpiralPitchFactor":0.6}],
+           "CTPositionSequence":[{"TablePosition":120}],
+           "CTAcquisitionTypeSequence":[{"AcquisitionType":"SPIRAL"}],
+           "MREchoSequence":[{"EffectiveEchoTime":4.5}]})json"
+    << R"json({"ImageType":["DERIVED","PRIMARY","LOCALIZER","NONE"],"PixelPresentation":"MONOCHROME",
+           "KVP":120,"FocalSpots":[1.2],"FilterType":"FLAT",
+           "ExposureTimeInms":833.4,"ExposureTime":833,"XRayTubeCurrentInmA":250.5,"XRayTubeCurrent":251,
+           "ExposureInmAs":208.767,"Exposure":209,"ExposureInuAs":208767,"CTDIvol":12.3,
+           "DistanceSourceToDetector":1085.6,"DistanceSourceToPatient":595,"ConvolutionKernel":["Br40"],
+           "ReconstructionDiameter":350,"GantryDetectorTilt":-12.5,"TableHeight":155.5,"RevolutionTime":0.5,
+           "SpiralPitchFactor":0.6,"TablePosition":120,"AcquisitionType":"SPIRAL",
+           "MREchoSequence":[{"EffectiveEchoTime":4.5}]})json"
+    << true;
+  // (the groups of a multi-energy image have an item per source or path)
+  QTest::newRow("CT, several sources") << CT
+    << R"json({"CTXRayDetailsSequence":[{"KVP":80},{"KVP":140}],"CTExposureSequence":[{"ExposureInmAs":100},{"ExposureInmAs":50}],
+           "Exposure":150,"ExposureTime":500})json"
+    << R"json({"CTXRayDetailsSequence":[{"KVP":80},{"KVP":140}],"CTExposureSequence":[{"ExposureInmAs":100},{"ExposureInmAs":50}],
+           "Exposure":150,"ExposureTime":500})json"
+    << false;
+  // (values of the image are kept; an exposure that is no 32 bit number of uAs has none)
+  QTest::newRow("CT, values of the image are kept") << CT
+    << R"json({"Exposure":200,"XRayTubeCurrent":300,"ExposureTime":500,"DistanceSourceToPatient":600,
+           "CTExposureSequence":[{"ExposureTimeInms":833,"XRayTubeCurrentInmA":250,"ExposureInmAs":3000000.5}],
+           "CTGeometrySequence":[{"DistanceSourceToDataCollectionCenter":595}]})json"
+    << R"json({"Exposure":200,"XRayTubeCurrent":300,"ExposureTime":500,"DistanceSourceToPatient":600,
+           "ExposureTimeInms":833,"XRayTubeCurrentInmA":250,"ExposureInmAs":3000000.5,
+           "DistanceSourceToDataCollectionCenter":595})json"
+    << true;
+
+  // the elements of single images stay as they are
+  const char* const single = R"json({"ImageType":["ORIGINAL","PRIMARY","AXIAL"],"KVP":120,"Exposure":200,"EchoTime":4.5,
+                                 "RepetitionTime":2500,"ScanningSequence":["SE"],"SequenceVariant":["NONE"],"ScanOptions":null,
+                                 "ConvolutionKernel":["B30f"],"TriggerTime":0})json";
+  QTest::newRow("MR, a single image") << MR << single << single << false;
+  QTest::newRow("CT, a single image") << CT << single << single << false;
+}
+
+void TestDicomDataSet::classicElements()
+{
+  QFETCH(int, modality);
+  QFETCH(QString, elements);
+  QFETCH(QString, expected);
+  QFETCH(bool, changed);
+
+  CDicomDataSet image;
+  QStringList invalid;
+  QVERIFY2(image.fromJson(jsonOf(elements.toUtf8().constData()), &invalid), qPrintable(invalid.join(", ")));
+  CDicomDataSet wanted;
+  QVERIFY2(wanted.fromJson(jsonOf(expected.toUtf8().constData()), &invalid), qPrintable(invalid.join(", ")));
+  QVERIFY(wanted.isEmpty() == false);
+
+  QCOMPARE(DicomClassic::fromEnhanced(image, static_cast<DicomClassic::Modality>(modality)), changed);
+  QCOMPARE(jsonDifference(image.toJson(), wanted.toJson(), "image"), QString());
+  // (the value representations are those of the elements: text and whole numbers, not
+  // the binary numbers of the elements they are made of)
+  foreach(const CDicomDataSet::Element& e, image.elements()) {
+    const CDicomDataSet::Element* other = wanted.find(e.tag);
+    QVERIFY(other != NULL);
+    QVERIFY2(e.vr == other->vr, qPrintable(CDicomDataSet::jsonKey(e.tag)));
+  }
+
+  // what was made of an image is not changed again
+  CDicomDataSet again = image;
+  QVERIFY(DicomClassic::fromEnhanced(again, static_cast<DicomClassic::Modality>(modality)) == false);
+  QCOMPARE(jsonDifference(again.toJson(), image.toJson(), "image"), QString());
 }
 
 QTEST_GUILESS_MAIN(TestDicomDataSet)

@@ -29,6 +29,7 @@
 
 #include <QtTest/QtTest>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopedPointer>
 #include <QMap>
@@ -280,6 +281,8 @@ class TestDicomWriter : public QObject
     void ctAndMrSeries_data();
     void ctAndMrSeries();
     void ctAndMrImages();
+    void enhancedCtAndMrImages_data();
+    void enhancedCtAndMrImages();
     void slices_data();
     void slices();
     void ctAndMrMultiFrameImage_data();
@@ -3252,6 +3255,213 @@ void TestDicomWriter::multiFrameImageOfMixedValues()
     }
   }
   QVERIFY(entries(m_tmp.path()).filter("mixed.").isEmpty());
+}
+
+//-----------------------------------------------------------------------------------------
+// Series read from Enhanced MR and Enhanced CT images, written as single images and as
+// legacy converted multi-frame images: the images have the elements single MR and CT
+// images tell their acquisition with, made of the functional groups and elements of the
+// Enhanced objects (CDicomClassic.h). The expected elements are written by hand, of the
+// values data/generate_fixtures.py gives the series enhanced-mr-cine and enhanced-ct; the
+// rules themselves are tested with testDicomDataSet (classicElements).
+
+static QJsonObject elementsOf(const char* text)
+{
+  QJsonParseError error;
+  const QJsonDocument doc = QJsonDocument::fromJson(QByteArray(text), &error);
+  if(error.error != QJsonParseError::NoError)
+    qWarning("%s: %s", text, qPrintable(error.errorString()));
+  return doc.object();
+}
+
+// The elements of the images a legacy converted multi-frame image was made of, for every
+// frame: its unassigned converted attributes, those all frames share, its position and
+// its scaling; the Frame Type of its MR or CT Image Frame Type group is the Image Type of
+// the image
+static QList<CDicomDataSet> convertedImages(const CDicomDataSet& d)
+{
+  const quint32 Shared = 0x52009229, PerFrame = 0x52009230, UnassignedShared = 0x00209170, UnassignedPerFrame = 0x00209171;
+  const quint32 PlanePosition = 0x00209113, PixelValueTransformation = 0x00289145;
+  QList<CDicomDataSet> images;
+  const CDicomDataSet::Element* shared = d.find(Shared);
+  const CDicomDataSet::Element* perFrame = d.find(PerFrame);
+  if(shared == NULL || perFrame == NULL || shared->items.size() != 1)
+    return images;
+  foreach(const CDicomDataSet& frame, perFrame->items)
+  {
+    CDicomDataSet image;
+    const CDicomDataSet* groups[] = { &shared->items.first(), &frame };
+    const quint32 taken[] = { UnassignedShared, UnassignedPerFrame, PlanePosition, PixelValueTransformation };
+    for(int g = 0; g < 2; g++)
+    {
+      for(unsigned i = 0; i < sizeof(taken) / sizeof(taken[0]); i++)
+      {
+        const CDicomDataSet::Element* group = groups[g]->find(taken[i]);
+        if(group != NULL && group->items.size() == 1)
+        {
+          foreach(const CDicomDataSet::Element& e, group->items.first().elements())
+            image.insert(e);
+        }
+      }
+      const quint32 frameTypes[] = { 0x00189226, 0x00189329 };
+      for(int i = 0; i < 2; i++)
+      {
+        const CDicomDataSet::Element* group = groups[g]->find(frameTypes[i]);
+        if(group != NULL && group->items.size() == 1 && group->items.first().contains(0x00089007))
+          image.insert(CDicomDataSet::Element(Tag::ImageType, "CS", group->items.first().find(0x00089007)->value));
+      }
+    }
+    images << image;
+  }
+  return images;
+}
+
+void TestDicomWriter::enhancedCtAndMrImages_data()
+{
+  QTest::addColumn<QString>("series");
+  QTest::addColumn<bool>("multiFrame");
+
+  QTest::newRow("enhanced-mr-cine, series") << "enhanced-mr-cine" << false;
+  QTest::newRow("enhanced-mr-cine, multi-frame image") << "enhanced-mr-cine" << true;
+  QTest::newRow("enhanced-ct, series") << "enhanced-ct" << false;
+  QTest::newRow("enhanced-ct, multi-frame image") << "enhanced-ct" << true;
+}
+
+void TestDicomWriter::enhancedCtAndMrImages()
+{
+  QFETCH(QString, series);
+  QFETCH(bool, multiFrame);
+  const bool mr = (series == "enhanced-mr-cine");
+
+  const QString source = fixture("series/" + series);
+  const QString target = m_tmp.filePath("classic-" + series + (multiFrame ? ".dcm" : ""));
+  QVERIFY(copySeries(source, target));
+
+  // the images, or the images the frames of the multi-frame image are made of
+  QList<CDicomDataSet> images;
+  if(multiFrame)
+  {
+    CDicomInstance instance;
+    QVERIFY2(instance.read(target), qPrintable(instance.error()));
+    QCOMPARE(instance.dataSet().text(DicomTag::SOPClassUID),
+             QString(mr ? "1.2.840.10008.5.1.4.1.1.4.4" : "1.2.840.10008.5.1.4.1.1.2.2"));
+    images = convertedImages(instance.dataSet());
+  }
+  else
+  {
+    QList<Image> files;
+    QString error;
+    QVERIFY2(readImages(target, files, &error), qPrintable(error));
+    foreach(const Image& file, files)
+    {
+      QCOMPARE(file.d.text(DicomTag::SOPClassUID), QString(mr ? "1.2.840.10008.5.1.4.1.1.4" : "1.2.840.10008.5.1.4.1.1.2"));
+      images << file.d;
+    }
+  }
+  QCOMPARE(images.size(), mr ? 4 : 3);
+
+  // what all images of the series have ...
+  const QJsonObject common = mr
+    ? elementsOf(R"json({"ImageType":["ORIGINAL","PRIMARY","CARDIAC","NONE"],
+        "ScanningSequence":["GR","IR"],"SequenceVariant":["SK","SP","OSP"],"ScanOptions":["PER","CG","FC","PFP","SP","FS"],
+        "MRAcquisitionType":"2D","SequenceName":"cine_fl2d","RepetitionTime":35.5,"EchoTime":1.6,"InversionTime":850.5,
+        "NumberOfAverages":2,"ImagingFrequency":123.25,"ImagedNucleus":"1H","MagneticFieldStrength":3,
+        "NumberOfPhaseEncodingSteps":192,"EchoTrainLength":1,"PercentSampling":75,"PercentPhaseFieldOfView":100,
+        "PixelBandwidth":130,"NominalInterval":857,"LowRRValue":700,"HighRRValue":1000,"IntervalsAcquired":12,
+        "IntervalsRejected":1,"HeartRate":70,"ReceiveCoilName":"Head_32","TransmitCoilName":"Body",
+        "InPlanePhaseEncodingDirection":"COL","FlipAngle":40,"SAR":0.45,"dBdt":21.5,
+        "RRIntervalTimeNominal":857.4,"MRAcquisitionFrequencyEncodingSteps":256,"GradientOutputType":"DB_DT",
+        "GradientOutput":21.5,"EchoPulseSequence":"GRADIENT","InversionRecovery":"YES","Spoiling":"RF",
+        "MRTimingAndRelatedParametersSequence":[{"(0019,0010)":{"vr":"LO","Value":"LIBMEDIO TEST"},
+                                                 "(0019,1001)":{"vr":"DS","Value":7.5}}]})json")
+    : elementsOf(R"json({"ImageType":["ORIGINAL","PRIMARY","VOLUME","NONE"],"KVP":120,"DataCollectionDiameter":500,
+        "ReconstructionDiameter":350,"DistanceSourceToDetector":1085.6,"DistanceSourceToPatient":595,
+        "GantryDetectorTilt":0,"TableHeight":155.5,"RotationDirection":"CW","FilterType":"FLAT","FocalSpots":[1.2],
+        "ConvolutionKernel":["Br40"],"FilterMaterial":["ALUMINUM"],"AcquisitionType":"SPIRAL","RevolutionTime":0.5,
+        "SingleCollimationWidth":0.6,"TotalCollimationWidth":38.4,"TableSpeed":46.08,"TableFeedPerRotation":23.04,
+        "SpiralPitchFactor":0.6,"ReconstructionAlgorithm":"ITERATIVE","ConvolutionKernelGroup":"SOFT_TISSUE",
+        "ExposureModulationType":["ANGULAR"],"AcquisitionNumber":2,"ExposureTime":833,
+        "RescaleIntercept":-1024,"RescaleSlope":1,"RescaleType":"HU"})json");
+  QVERIFY(common.isEmpty() == false);
+  // ... and what none has: the functional groups that were taken apart, and the elements
+  // whose values are those of other elements now
+  const quint32 mrGone[] = { 0x00189006, 0x00189042, 0x00189049, 0x00189114, 0x00189115, 0x00189117, 0x00189119, 0x00189125,
+                             0x00189118, 0x00089007, 0x00189082, 0x00189079, 0x00189098, 0x00189100, 0x00189005, 0x00209153,
+                             0x00189231 };
+  const quint32 ctGone[] = { 0x00189301, 0x00189304, 0x00189308, 0x00189312, 0x00189314, 0x00189321, 0x00189325, 0x00189326,
+                             0x00189118, 0x00089007, 0x00189335 };
+  const quint32* gone = mr ? mrGone : ctGone;
+  const unsigned goneCount = mr ? sizeof(mrGone) / sizeof(mrGone[0]) : sizeof(ctGone) / sizeof(ctGone[0]);
+
+  const quint32 TriggerTime = 0x00181060;
+  QSet<QString> found;
+  foreach(const CDicomDataSet& image, images)
+  {
+    const QJsonObject elements = image.toJson();
+    QJsonObject expected = common;
+    const double z = image.number(DicomTag::ImagePositionPatient, 0.0, 2);
+    QString key;
+    if(mr)
+    {
+      // the slices at z = -12 and -4, each in the phases 50 and 350.25 ms after the R wave
+      const int phase = (image.number(TriggerTime) < 100.0) ? 0 : 1;
+      expected["TriggerTime"] = (phase == 0) ? 50.0 : 350.25;
+      QVERIFY(z == -12.0 || z == -4.0);
+      key = QString("%1 %2").arg(phase).arg(z);
+    }
+    else
+    {
+      // the slices at z = -45, -43.5 and -42 with their table position and exposure: the
+      // whole numbers of single images beside the values of the Enhanced image
+      const int k = qRound((z + 45.0) / 1.5);
+      QVERIFY(k >= 0 && k < 3 && z == -45.0 + 1.5 * k);
+      const double time[] = { 833.4, 833.0, 833.4 }, current[] = { 250.5, 260.0, 271.25 }, exposure[] = { 208.767, 217.0, 226.06 };
+      const int wholeCurrent[] = { 251, 260, 271 }, wholeExposure[] = { 209, 217, 226 }, micro[] = { 208767, 217000, 226060 };
+      expected["TablePosition"] = 120.0 + 1.5 * k;
+      expected["ExposureTimeInms"] = time[k];
+      expected["XRayTubeCurrentInmA"] = current[k];
+      expected["XRayTubeCurrent"] = wholeCurrent[k];
+      expected["ExposureInmAs"] = exposure[k];
+      expected["Exposure"] = wholeExposure[k];
+      expected["ExposureInuAs"] = micro[k];
+      expected["CTDIvol"] = 12.3 + 0.25 * k;
+      key = QString::number(z);
+    }
+    QVERIFY2(found.contains(key) == false, qPrintable(key));
+    found.insert(key);
+    foreach(const QString& name, expected.keys())
+    {
+      QVERIFY2(elements.contains(name), qPrintable(name));
+      QVERIFY2(elements.value(name) == expected.value(name),
+               qPrintable(QString("%1: %2").arg(name, QString::fromUtf8(QJsonDocument(QJsonArray() << elements.value(name)
+                                                                                      << expected.value(name)).toJson()))));
+    }
+    for(unsigned i = 0; i < goneCount; i++)
+      QVERIFY2(image.contains(gone[i]) == false, qPrintable(QString::number(gone[i], 16)));
+    // (the kind of the frames is the Image Type of single images; a multi-frame image
+    // has the group of its object)
+    if(multiFrame == false)
+      QVERIFY(image.contains(mr ? 0x00189226 : 0x00189329) == false);
+  }
+  QCOMPARE(found.size(), images.size());
+
+  // the volumes are those of the source, in its order: the cardiac phases are told apart
+  // by their Trigger Time now
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(source));
+  QScopedPointer<CMedIOData> out(CMedIODataFactory::create(target));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly) && out.isNull() == false && out->open(QIODevice::ReadOnly));
+  QCOMPARE(out->frameNumbers(), in->frameNumbers());
+  QCOMPARE(in->frameNumbers().size(), mr ? 2 : 1);
+  foreach(short frame, in->frameNumbers())
+  {
+    CMedIOVolume v, w;
+    QVERIFY(in->readVolume(v, frame) && out->readVolume(w, frame));
+    QVERIFY(w.hasSameGeometry(v));
+    QCOMPARE(w.dataType(), v.dataType());
+    QCOMPARE(w.intercept(), v.intercept());
+    for(qint64 i = 0; i < v.voxelCount(); i++)
+      QCOMPARE(w.storedValue(i), v.storedValue(i));
+  }
 }
 
 //-----------------------------------------------------------------------------------------
