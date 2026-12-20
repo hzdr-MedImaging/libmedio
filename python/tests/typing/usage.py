@@ -135,6 +135,9 @@ def load_save(source: str, target: pathlib.Path) -> float:
     image.save(target, format=pmedio.Format.DICOM, overwrite=True, compression=None)
     with pmedio.create(target, format="dicom", overwrite=True, compression="none") as series:
         series_format: str = series.format
+    aborted: pmedio.File = pmedio.create(target, overwrite=True)
+    aborted.abort()
+    was_closed: bool = aborted.closed
     pmedio.save(target, np.zeros((4, 4, 2), dtype=np.int16), overwrite=True)
     with pmedio.open(source) as like:
         pmedio.save(target, pmedio.Image(data, affine=affine, frame_start=timing[:shape[3]]), like=like, overwrite=True)

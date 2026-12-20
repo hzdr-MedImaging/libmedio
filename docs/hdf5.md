@@ -385,8 +385,11 @@ and writes it like this:
   [`/image/data`](#imagedata-the-voxels); other terms are only in `/header`.
 - The file is written under a temporary name in its directory and gets its
   name when it is closed with its main header and at least one volume. Until
-  then, and if writing fails, there is no file of that name, and an existing
-  one is left as it is. A new file has the access rights the umask of the
+  then, and if writing fails or is aborted (`CHDF5File::abort()`, an exception
+  in a `with` block of `pmedio.create()`, a conversion of `medioConvert` that
+  fails), there is no file of that name, and an existing one is left as it is.
+  A file that is closed is complete with the volumes that were written, as an
+  HDF5 file takes any number of them. A new file has the access rights the umask of the
   process gives (`0666 & ~umask`, like the files of the other formats; the HDF5
   library creates it under the temporary name), a file that replaces one the
   rights of that file, whether it was writable or not (the rights of its
@@ -634,7 +637,9 @@ HDF5 files they are written with the HDF5 library alone.
   public API.
 - Writing goes into a temporary file in the directory of the target, which is
   renamed after the file was closed successfully. A failed or interrupted
-  write leaves no partial file.
+  write leaves no partial file, and so does one that is aborted
+  (`CMedIOData::abort()`): the temporary file is removed without being
+  completed.
 - All calls into the HDF5 library are serialised by one mutex, and its error
   messages are passed to librtdebug.
 - R package: the sources compile without HDF5 (R compiles all vendored

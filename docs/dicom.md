@@ -668,7 +668,10 @@ formats have no such compression, and asking for it is an error there.
   which gets its name when the series is closed (`finish()`, `close()`) and
   its main header and all frames of the main header were written without an
   error. Until then, and if writing fails or frames are missing, there is no
-  new directory.
+  new directory. A series that is aborted (`CDicomFile::abort()`, an exception
+  in a `with` block of `pmedio.create()`) is not completed either, also if all
+  of its frames were written: nothing of it is left, and an existing series
+  stays as it is.
 - An existing directory is replaced if it is empty or holds nothing but the
   images of one DICOM series, and only when the new series is complete. A
   series is not written into a directory with other files or sub directories,

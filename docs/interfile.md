@@ -513,6 +513,11 @@ with their positions:
   frames at their offsets; a file without all frames cannot be read (the data
   file is too short). The callers remove incomplete files
   (`CMedIOData::removeFiles()`: header and data file).
+- The header and the data file are written under their own names: existing
+  files of these names are written anew when the new file is opened, not when
+  it is complete. A file whose writing is aborted (`CMedIOData::abort()`, an
+  exception in a `with` block of `pmedio.create()`) is removed, header and data
+  file, so that there is no file of the name then.
 
 Position of the voxels in the files of STIR: `first pixel offset (mm) [i]` is
 the position of the first voxel in the coordinates of STIR, whose axes are the

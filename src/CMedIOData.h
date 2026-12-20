@@ -80,6 +80,30 @@ class CMedIOData : public QFile {
     //! @brief saves the data  
     //! @return true if saving is succesful otherwise false
     virtual void close(void) = 0;
+
+    //! @brief Abandons a file that is open: it is closed, and a new file that is being
+    //!        written is not kept.
+    //!
+    //! close(), and the destructor of a file that is still open, complete a new file
+    //! (open(QIODevice::WriteOnly), CMedIODataFactory::createForWriting()) with what was
+    //! written, also if frames are missing that the file was to get. abort() is for a
+    //! program that knows that the file is not what it was to become, e.g. because reading
+    //! its source failed: nothing of the new file is left, whatever was written and also
+    //! if nothing is missing.
+    //!
+    //! - An HDF5 or MINC file and the directory or the multi-frame image of a DICOM series
+    //!   are written under another name and get their name when they are complete: abort()
+    //!   removes what was written, and an existing file or series of that name stays as it
+    //!   is.
+    //! - ECAT, NIfTI, Philips and Interfile files are written under their own name, which
+    //!   removes an existing file of that name when the new file is opened: abort()
+    //!   removes the new file (both files of a NIfTI header/image pair, the header and the
+    //!   data file of an Interfile file), and there is no file of that name then.
+    //!
+    //! A file that was opened for reading is closed, and so is an existing ECAT, NIfTI or
+    //! Philips file that was opened to be changed (QIODevice::ReadWrite): what was written
+    //! into such a file stays.
+    virtual void abort();
     
     //! @brief returns the data format of the mediodata
     virtual CMedIOData::Format dataFormat() const = 0;

@@ -43,10 +43,13 @@
 class CECATFilePrivate
 {
   public:
+    CECATFilePrivate() : created(false) { }
+
     CECATFile::ECATFormat  iECATformat;
     CECATDirectory*        directory;
     CECATMainHeader::Type  iMainHeaderType;
     CECATMainHeader*       cachedMainHeader; // for speed reasons we cache the loaded main header
+    bool                   created;          // the open file is a new one (see CECATFile::abort())
 
     // methods
     bool syncMainHeader(CECATFile* file) const;
@@ -247,6 +250,8 @@ bool CECATFile::open(QIODevice::OpenModeFlag mode)
   m_pData->directory = NULL;
   delete m_pData->cachedMainHeader;
   m_pData->cachedMainHeader = NULL;
+  m_pData->created = false;
+  bool creating = false;
 
   // depending on the specified open mode we either read some META data from
   // an existing ECAT file or we create an empty one
@@ -373,7 +378,10 @@ bool CECATFile::open(QIODevice::OpenModeFlag mode)
     // QFile will close and free our data.
     // (the new file gets the access rights of the one it replaces, see below)
     if(result)
+    {
       MedIOFileMode::removeReplaced(fileName(), replaced);
+      creating = true;
+    }
   }
 
   // only if we succeeded with our mainheader/dirlisting loading
@@ -391,6 +399,7 @@ bool CECATFile::open(QIODevice::OpenModeFlag mode)
       QFile::close();
     else if(MedIOFileMode::restore(fileName(), replaced) == false)
       W("cannot give %s the access rights of the file it replaces", fileName().toLocal8Bit().constData());
+    m_pData->created = result && creating;
   }
     
   if(result == false)
@@ -416,10 +425,20 @@ bool CECATFile::open(QIODevice::OpenModeFlag mode)
   return result;
 }
 
+void CECATFile::abort()
+{
+  // a new file is removed; a file that was opened for reading or to be changed is closed
+  const bool created = m_pData->created && isOpen();
+  close();
+  if(created && QFile::exists(fileName()) && QFile::remove(fileName()) == false)
+    W("unable to remove %s", fileName().toLocal8Bit().constData());
+}
+
 void CECATFile::close(void)
 {
   // close the opened file and clean everything up
   QFile::close();
+  m_pData->created = false;
 
   if(m_pData->directory)
   {

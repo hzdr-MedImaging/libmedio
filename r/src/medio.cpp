@@ -565,9 +565,10 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
     }
     file.data.reset();
   } catch(...) {
+    // nothing of the new file is left (an HDF5 file or a DICOM series with a part of the
+    // frames would be complete otherwise)
     if(file.data) {
-      file.data->close();
-      file.data->removeFiles();
+      file.data->abort();
       file.data.reset();
     }
     throw;

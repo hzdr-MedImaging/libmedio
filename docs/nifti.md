@@ -112,12 +112,14 @@ rights, whether that file was writable or not (the rights of its directory
 decide whether a file can be replaced): the `.nii` file, both files of a
 header/image pair, their compressed forms and the sidecar file `<output>.json`.
 The existing files are replaced when the new file is opened for writing, not
-when it is complete: if writing fails they are gone, as the incomplete new
-files are removed. (The directory of a DICOM series, the file of a multi-frame
+when it is complete: if writing fails or is aborted (`CMedIOData::abort()`, an
+exception in a `with` block of `pmedio.create()`) they are gone, as the new
+files are removed then, both files of a header/image pair. (The directory of a
+DICOM series, the file of a multi-frame
 DICOM image and HDF5 files are written under a temporary name and keep an
 existing target until they are complete.) The data of a compressed file is
 written without compression into a temporary file of `QDir::tempPath()`
-(`TMPDIR`) first.
+(`TMPDIR`) first, which is removed in either case.
 
 An output name ending with `.hdr`/`.img` writes a header/image pair. The
 details are documented in `src/nifti/CNIFTIConverter.h`. Analyze 7.5 files

@@ -93,6 +93,16 @@ CMedIOData::~CMedIOData()
 
 }
 
+void CMedIOData::abort()
+{
+  ENTER();
+
+  // (the formats that write files have an abort() of their own, see CMedIOData.h)
+  close();
+
+  LEAVE();
+}
+
 //! @brief for querying error status information
 //! @return integer value for the specific error reason
 int CMedIOData::errorStatus(void) const

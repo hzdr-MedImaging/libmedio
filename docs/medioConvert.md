@@ -145,4 +145,10 @@ pet.nii.gz -> pet.hv
 An existing output file is replaced. The output must not be one of the files
 of the input (e.g. the data file `.v` of an Interfile header `.hv`). If the
 conversion fails, the program prints a message, returns the exit status 1 and
-leaves no output file behind.
+leaves no output file behind, also no HDF5 or MINC file with a part of the
+frames. An existing DICOM series, multi-frame image, HDF5 or MINC file of the
+output name stays as it is then, as these are written under another name until
+they are complete. The files of the other formats are written under their own
+name, so that an existing one can be gone (an ECAT7 or Philips file that is
+converted into NIfTI is read completely first: its NIfTI file is not touched
+if reading fails).

@@ -66,6 +66,9 @@ class CNIFTIFile : public CMedIOData { // CNIFTIFile class inherits from CMedIOD
     // the file (PET scan files) open/close methods
         bool open(QIODevice::OpenModeFlag mode);
         void close(void);
+        //! @brief closes the file; a new file that is being written is removed, both files
+        //!        of a header/image pair (see CMedIOData::abort())
+        void abort();
     // Getter for the format of the file
         CNIFTIFile::NIFTIFormat format(void) const;
     // Getter for the type of the file

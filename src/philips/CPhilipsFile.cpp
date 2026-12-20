@@ -36,6 +36,8 @@
 class CPhilipsFilePrivate
 {
   public:
+    CPhilipsFilePrivate() : created(false) { }
+
     bool isPhilipsFile(CMedIOData* file) const;
     bool isPhilipsListModeFile(CPhilipsFile *file) const;
     bool syncMainHeader(CPhilipsFile *file) const;
@@ -45,6 +47,7 @@ class CPhilipsFilePrivate
     CPhilipsMainHeader::File_Type fileType;
     CPhilipsDirectory* directory;
     CPhilipsMainHeader* cachedMainHeader; // for speed reasons we cache the loaded main header
+    bool created;                         // the open file is a new one (see CPhilipsFile::abort())
 };
 
 bool CPhilipsFilePrivate::isPhilipsFile(CMedIOData* file) const
@@ -360,6 +363,8 @@ bool CPhilipsFile::open(QIODevice::OpenModeFlag mode)
   m_pData->directory = NULL;
   delete m_pData->cachedMainHeader;
   m_pData->cachedMainHeader = NULL;
+  m_pData->created = false;
+  bool creating = false;
 
   // depending on the specified open mode we either read some META data from
   // an existing Philips file or we create an empty one
@@ -434,6 +439,7 @@ bool CPhilipsFile::open(QIODevice::OpenModeFlag mode)
     // (the new file gets the access rights of the one it replaces, see below)
     MedIOFileMode::removeReplaced(fileName(), replaced);
     result = true;
+    creating = true;
   }
   
   // only if we succeeded with our mainheader/dirlisting loading
@@ -451,6 +457,7 @@ bool CPhilipsFile::open(QIODevice::OpenModeFlag mode)
       QFile::close();
     else if(MedIOFileMode::restore(fileName(), replaced) == false)
       W("cannot give %s the access rights of the file it replaces", fileName().toLocal8Bit().constData());
+    m_pData->created = result && creating;
   }
 
   if(result == false)
@@ -470,12 +477,26 @@ bool CPhilipsFile::open(QIODevice::OpenModeFlag mode)
   return result;
 }
 
+void CPhilipsFile::abort()
+{
+  ENTER();
+
+  // a new file is removed; a file that was opened for reading or to be changed is closed
+  const bool created = m_pData->created && isOpen();
+  close();
+  if(created && QFile::exists(fileName()) && QFile::remove(fileName()) == false)
+    W("unable to remove %s", fileName().toLocal8Bit().constData());
+
+  LEAVE();
+}
+
 void CPhilipsFile::close()
 {
   ENTER();
 
   // close the opened file and clean everything up
   QFile::close();
+  m_pData->created = false;
 
   if(m_pData->directory)
   {

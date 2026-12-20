@@ -147,7 +147,18 @@ for(int k=0; k < frames.size(); k++) {
   them and create new ones), so that these are gone if writing fails; the
   directory of a DICOM series, the file of a multi-frame DICOM image and HDF5
   files are written under a temporary name next to their target and keep an
-  existing one until they are complete. `requiredFrames()` gives
+  existing one until they are complete.
+- `close()`, and the destructor of a file that is still open, complete a new
+  file with what was written: an ECAT7, Philips or HDF5 file takes any number
+  of frames, so that a file with a part of them is a complete file. A program
+  that knows that the file is not what it was to become (reading its source
+  failed, the user cancelled) calls **`abort()`** instead: the file is closed
+  and nothing of the new file is left, whatever was written. An existing DICOM
+  series or multi-frame image, HDF5 or MINC file of the name stays as it is
+  then; of the formats that are written under their own name (ECAT7, Philips,
+  NIfTI, Interfile) there is no file of the name. A file that was opened for
+  reading, or an existing ECAT7, Philips or NIfTI file opened to be changed
+  (`QIODevice::ReadWrite`), is closed by `abort()`. `requiredFrames()` gives
   the number of frames a NIfTI main header needs; `readAttributes()` returns
   the header attributes of a file incl. those of every frame (see
   [Format independent header attributes](header-attributes.md)).
