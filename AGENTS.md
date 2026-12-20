@@ -41,7 +41,8 @@ src/                       # the library
                            # Part 10 files, the codecs of compressed pixel data (CDicomCodec: reading RLE and JPEG
                            # lossless, writing RLE), the series reader (CDicomSeries, also of the files of a DICOMDIR)
                            # and writer (CDicomSeriesWriter, PET, CT and MR images: a file per slice or one multi-frame
-                           # image, also with RLE Lossless); also used by the DICOM extension of NIfTI
+                           # image, also with RLE Lossless; CDicomClassic: the elements of single CT and MR images
+                           # for those of the Enhanced objects); also used by the DICOM extension of NIfTI
   philips/                 # Philips PET formats
   micropet/                # Siemens Concorde microPET
   helpers/                 # shared utilities

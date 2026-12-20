@@ -21,6 +21,7 @@
 //! @brief private helper: writes volumes as the images of a DICOM series
 
 #include "CDicomSeriesWriter.h"
+#include "CDicomClassic.h"
 #include "CDicomCodec.h"
 #include "CDicomInstance.h"
 #include "CDicomSeries.h"
@@ -1244,6 +1245,9 @@ bool CDicomSeriesWriter::writeVolume(int frame, const CMedIOVolume& volume, cons
         // (the type of a scaling the images do not have)
         image.remove(Tag::RescaleType);
       }
+      // (a frame of an Enhanced CT or MR image: its functional groups and elements as
+      // those of a single image)
+      DicomClassic::fromEnhanced(image, m_modality == CT ? DicomClassic::CT : DicomClassic::MR);
       completeImage(image);
     }
 

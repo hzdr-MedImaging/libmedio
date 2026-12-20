@@ -1609,3 +1609,181 @@ def test_compression_of_other_files(tmp_path):
     # (no compression is the default of every format)
     pmedio.save(tmp_path / "image.nii", image, compression=None)
     assert [p.name for p in tmp_path.iterdir()] == ["image.nii"]
+
+
+# The elements single MR and CT images tell their acquisition with, and where an Enhanced MR
+# or CT image has their values (PS3.3 C.8.3.1 and C.8.13.5, C.8.2.1 and C.8.15.3): the
+# functional group of the frame and its element, or an element of the image (no group).
+ENHANCED_MR_ELEMENTS = [
+    ("RepetitionTime", "MRTimingAndRelatedParametersSequence", "RepetitionTime"),
+    ("FlipAngle", "MRTimingAndRelatedParametersSequence", "FlipAngle"),
+    ("EchoTrainLength", "MRTimingAndRelatedParametersSequence", "EchoTrainLength"),
+    ("EchoTime", "MREchoSequence", "EffectiveEchoTime"),
+    ("InversionTime", "MRModifierSequence", "InversionTimes"),
+    ("ImagingFrequency", "MRImagingModifierSequence", "TransmitterFrequency"),
+    ("PixelBandwidth", "MRImagingModifierSequence", "PixelBandwidth"),
+    ("NumberOfAverages", "MRAveragesSequence", "NumberOfAverages"),
+    ("NumberOfPhaseEncodingSteps", "MRFOVGeometrySequence", "MRAcquisitionPhaseEncodingStepsInPlane"),
+    ("PercentSampling", "MRFOVGeometrySequence", "PercentSampling"),
+    ("PercentPhaseFieldOfView", "MRFOVGeometrySequence", "PercentPhaseFieldOfView"),
+    ("ReceiveCoilName", "MRReceiveCoilSequence", "ReceiveCoilName"),
+    ("TransmitCoilName", "MRTransmitCoilSequence", "TransmitCoilName"),
+    ("TriggerTime", "CardiacSynchronizationSequence", "NominalCardiacTriggerDelayTime"),
+    ("HeartRate", "CardiacSynchronizationSequence", "HeartRate"),
+    ("LowRRValue", "CardiacSynchronizationSequence", "LowRRValue"),
+    ("HighRRValue", "CardiacSynchronizationSequence", "HighRRValue"),
+    ("IntervalsAcquired", "CardiacSynchronizationSequence", "IntervalsAcquired"),
+    ("IntervalsRejected", "CardiacSynchronizationSequence", "IntervalsRejected"),
+    ("SequenceName", None, "PulseSequenceName"),
+    ("ImagedNucleus", None, "ResonantNucleus"),
+    ("MRAcquisitionType", None, "MRAcquisitionType"),
+    ("MagneticFieldStrength", None, "MagneticFieldStrength"),
+]
+ENHANCED_CT_ELEMENTS = [
+    ("KVP", "CTXRayDetailsSequence", "KVP"),
+    ("FocalSpots", "CTXRayDetailsSequence", "FocalSpots"),
+    ("FilterType", "CTXRayDetailsSequence", "FilterType"),
+    ("ConvolutionKernel", "CTReconstructionSequence", "ConvolutionKernel"),
+    ("ReconstructionDiameter", "CTReconstructionSequence", "ReconstructionDiameter"),
+    ("DataCollectionDiameter", "CTAcquisitionDetailsSequence", "DataCollectionDiameter"),
+    ("GantryDetectorTilt", "CTAcquisitionDetailsSequence", "GantryDetectorTilt"),
+    ("TableHeight", "CTAcquisitionDetailsSequence", "TableHeight"),
+    ("RotationDirection", "CTAcquisitionDetailsSequence", "RotationDirection"),
+    ("RevolutionTime", "CTAcquisitionDetailsSequence", "RevolutionTime"),
+    ("SingleCollimationWidth", "CTAcquisitionDetailsSequence", "SingleCollimationWidth"),
+    ("TotalCollimationWidth", "CTAcquisitionDetailsSequence", "TotalCollimationWidth"),
+    ("TableSpeed", "CTTableDynamicsSequence", "TableSpeed"),
+    ("TableFeedPerRotation", "CTTableDynamicsSequence", "TableFeedPerRotation"),
+    ("SpiralPitchFactor", "CTTableDynamicsSequence", "SpiralPitchFactor"),
+    ("DistanceSourceToDetector", "CTGeometrySequence", "DistanceSourceToDetector"),
+    ("DistanceSourceToPatient", "CTGeometrySequence", "DistanceSourceToDataCollectionCenter"),
+    ("DataCollectionCenterPatient", "CTPositionSequence", "DataCollectionCenterPatient"),
+    ("ReconstructionTargetCenterPatient", "CTPositionSequence", "ReconstructionTargetCenterPatient"),
+    ("ExposureModulationType", "CTExposureSequence", "ExposureModulationType"),
+    ("CTDIvol", "CTExposureSequence", "CTDIvol"),
+]
+# (whole numbers in single images: the element and what its value is multiplied with)
+ENHANCED_CT_WHOLE_NUMBERS = [
+    ("ExposureTime", "ExposureTimeInms", 1), ("XRayTubeCurrent", "XRayTubeCurrentInmA", 1),
+    ("Exposure", "ExposureInmAs", 1), ("ExposureInuAs", "ExposureInmAs", 1000),
+]
+# the functional groups of the acquisition of the Enhanced objects, which single images do not have
+ENHANCED_GROUPS = ["MREchoSequence", "MRModifierSequence", "MRImagingModifierSequence", "MRAveragesSequence",
+                   "MRFOVGeometrySequence", "MRReceiveCoilSequence", "MRTransmitCoilSequence", "MRDiffusionSequence",
+                   "CardiacSynchronizationSequence", "CTAcquisitionTypeSequence", "CTAcquisitionDetailsSequence",
+                   "CTTableDynamicsSequence", "CTPositionSequence", "CTGeometrySequence", "CTReconstructionSequence",
+                   "CTExposureSequence", "CTXRayDetailsSequence"]
+
+
+def same_value(a, b):
+    """The value of an element of a single image is the one of the Enhanced image: numbers
+    within the 16 characters of a decimal string, text as it is; one value or several."""
+    a = list(a) if isinstance(a, (list, pydicom.multival.MultiValue)) else [a]
+    b = list(b) if isinstance(b, (list, pydicom.multival.MultiValue)) else [b]
+    if len(a) != len(b):
+        return False
+    for x, y in zip(a, b):
+        try:
+            if float(x) != pytest.approx(float(y), rel=1e-12, abs=1e-12):
+                return False
+        except (TypeError, ValueError):
+            if str(x) != str(y):
+                return False
+    return True
+
+
+@needs_fixtures
+@pytest.mark.parametrize("name", ["enhanced-mr-cine", "enhanced-ct", "enhanced-mr", "enhanced-mr-echoes"])
+@pytest.mark.parametrize("multi_frame", [False, True])
+def test_enhanced_ct_and_mr_as_single_images(tmp_path, name, multi_frame):
+    """Series read from Enhanced MR and Enhanced CT images are written as single images (and
+    as legacy converted images, whose frames have the elements of single images) with the
+    elements such images tell their acquisition with: every image has the values pydicom
+    reads from the functional groups of its frame of the source."""
+    source = FIXTURE_DIR / "series" / name
+    target = tmp_path / ("image.dcm" if multi_frame else "series")
+    with pmedio.open(source) as f, pmedio.create(target, like=f, format="dicom") as out:
+        for n in f.frame_numbers():
+            out.write_volume(f.read_volume(n), n)
+
+    # the frames of the source: the elements of the image, and the items of the functional
+    # groups all frames share or the frame has
+    frames = []
+    for path in sorted(source.iterdir()):
+        d = pydicom.dcmread(path)
+        pixels = d.pixel_array.reshape((int(d.NumberOfFrames), d.Rows, d.Columns))
+        for n in range(int(d.NumberOfFrames)):
+            groups = {}
+            for group in (d.SharedFunctionalGroupsSequence[0], d.PerFrameFunctionalGroupsSequence[n]):
+                groups.update({e.keyword: e.value[0] for e in group if e.VR == "SQ" and len(e.value) == 1})
+            frames.append((d, groups, pixels[n]))
+    mr = frames[0][0].Modality == "MR"
+
+    # the images: of the files, or of the frames of the legacy converted image
+    if multi_frame:
+        d, converted = read_multi_frame(target, LEGACY_CONVERTED_ENHANCED_MR if mr else LEGACY_CONVERTED_ENHANCED_CT,
+                                        "MR" if mr else "CT")
+        images = [dict(image.elements, ImageType=image.elements["FrameType"], pixel_array=image.pixel_array)
+                  for image in converted]
+    else:
+        files = read_images(target)
+        assert all(d.SOPClassUID == (MR_IMAGE_STORAGE if mr else CT_IMAGE_STORAGE) for d in files)
+        images = [dict({e.keyword or str(e.tag): e.value for e in d}, pixel_array=d.pixel_array) for d in files]
+    assert len(images) == len(frames)
+
+    matched = []
+    for image in images:
+        same = [n for n, (_, _, pixels) in enumerate(frames) if np.array_equal(pixels, image["pixel_array"])]
+        assert len(same) == 1
+        matched += same
+        d, groups, _ = frames[same[0]]
+
+        def of_source(group, keyword):
+            item = d if group is None else groups.get(group)
+            return item[keyword].value if item is not None and keyword in item else None
+
+        for keyword, group, enhanced in (ENHANCED_MR_ELEMENTS if mr else ENHANCED_CT_ELEMENTS):
+            value = of_source(group, enhanced)
+            if value is None:
+                # (an element single images need is there without a value)
+                assert image.get(keyword) in (None, ""), keyword
+            else:
+                assert same_value(image[keyword], value), keyword
+        if not mr:
+            for keyword, enhanced, factor in ENHANCED_CT_WHOLE_NUMBERS:
+                value = of_source("CTExposureSequence", enhanced)
+                assert int(image[keyword]) == int(np.floor(float(value) * factor + 0.5)), keyword
+                assert float(image[enhanced]) == float(value)
+        for keyword in ENHANCED_GROUPS:
+            assert keyword not in image, keyword
+        for keyword in ("EffectiveEchoTime", "InversionTimes", "TransmitterFrequency", "ResonantNucleus", "PulseSequenceName",
+                        "NominalCardiacTriggerDelayTime", "DistanceSourceToDataCollectionCenter"):
+            assert keyword not in image, keyword
+        # the kind of the frame is the kind of the image
+        kind = of_source("MRImageFrameTypeSequence" if mr else "CTImageFrameTypeSequence", "FrameType")
+        assert list(image["ImageType"]) == list(kind if kind is not None else d.ImageType)
+        if not multi_frame:
+            assert "FrameType" not in image and "MRImageFrameTypeSequence" not in image and "CTImageFrameTypeSequence" not in image
+    assert sorted(matched) == list(range(len(frames)))
+
+    # the terms of the sequence of the cardiac series, as the elements of its Enhanced image
+    # say them: a segmented, spoiled gradient echo with inversion pulse and oversampled
+    # phase; reordered phase encoding, cardiac gating, flow compensation, partial Fourier
+    # in the phase direction, a saturation slab and fat suppression. The whole body SAR of
+    # its two rates, and a gradient output in T/s.
+    if name == "enhanced-mr-cine":
+        for image in images:
+            assert list(image["ScanningSequence"]) == ["GR", "IR"]
+            assert list(image["SequenceVariant"]) == ["SK", "SP", "OSP"]
+            assert list(image["ScanOptions"]) == ["PER", "CG", "FC", "PFP", "SP", "FS"]
+            assert image["InPlanePhaseEncodingDirection"] == "COL"
+            assert (float(image["SAR"]), float(image["dBdt"]), int(image["NominalInterval"])) == (0.45, 21.5, 857)
+        assert sorted(float(image["TriggerTime"]) for image in images) == [50.0, 50.0, 350.25, 350.25]
+    # (images that say nothing about their sequence get the values that say the least)
+    if name in ("enhanced-mr", "enhanced-mr-echoes"):
+        assert all((image["ScanningSequence"], image["SequenceVariant"]) == ("RM", "NONE") for image in images)
+
+    # the volumes are those of the source
+    a, b = pmedio.load(source), pmedio.load(target)
+    assert np.array_equal(a.data, b.data) and a.data.dtype == b.data.dtype
+    assert np.array_equal(np.asarray(a.affine), np.asarray(b.affine))

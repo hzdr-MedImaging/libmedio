@@ -42,7 +42,9 @@
 //! their section DICOM): then they are CT or MR images (CT Image Storage, MR Image
 //! Storage) with the elements of these objects and the stored values, sign and intercept
 //! of the volumes. Attributes of another modality are refused: its images need the
-//! modules of their own information objects (see docs/dicom.md).
+//! modules of their own information objects (see docs/dicom.md). The images of a series
+//! that was read from an Enhanced CT or MR image get the elements of single images for
+//! the functional groups and elements of that object (see CDicomClassic.h).
 //!
 //! The series is written into a directory of its own: begin() creates a temporary
 //! directory next to it, the files of the frames are written there, and finish() gives

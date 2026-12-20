@@ -87,6 +87,18 @@ Multi-frame images, whose frames are the slices of the volumes:
                           Enhanced MR in deflated explicit VR little endian, two echoes of two
                           slices that only their Dimension Index Values tell apart; the frames
                           are not stored in this order
+  series/enhanced-mr-cine/
+                          Enhanced MR, two cardiac phases of two slices: the acquisition in
+                          the functional groups of an Enhanced MR image (MR Timing and Related
+                          Parameters, MR FOV/Geometry, MR Echo, MR Modifier, MR Imaging
+                          Modifier, the coils, MR Averages, MR Image Frame Type, Cardiac
+                          Synchronization) and in the elements of its MR Pulse Sequence
+                          Module, which single MR images tell with other elements
+  series/enhanced-ct/     Enhanced CT, three slices of unsigned 12 bit values in Hounsfield
+                          units: the acquisition in the functional groups of an Enhanced CT
+                          image (CT Acquisition Type and Details, CT Table Dynamics, CT
+                          Position, CT Geometry, CT Reconstruction, CT Exposure, CT X-Ray
+                          Details, CT Image Frame Type)
   series/rt-dose/         RT Dose, unsigned 32 bit values with Dose Grid Scaling, the planes
                           at the offsets of the Grid Frame Offset Vector
   series/rt-dose-z/       RT Dose whose Grid Frame Offset Vector holds the z coordinates of
@@ -879,6 +891,149 @@ def make_multiframe_series(out, made):
     save_series_image(ds, directory('enhanced-mr-echoes'), 'deflated.dcm', DeflatedExplicitVRLittleEndian)
     made['enhanced-mr-echoes'] = {'frame_start_s': [0, 0], 'frame_duration_s': [0, 0],
                                   'attributes': {'AcquisitionDateTime': '2026-06-03T17:20:00'}, 'frame_attributes': [{}, {}]}
+
+    # Enhanced MR with what an Enhanced MR image tells about its acquisition: two cardiac
+    # phases x two slices, told apart by the trigger delay of the Cardiac Synchronization
+    # group (the first dimension). The values are those of a segmented, spoiled gradient
+    # echo sequence with an inversion pulse; a functional group has a private element.
+    order = [(0, 0), (1, 0), (0, 1), (1, 1)]             # (phase, slice) of the frames
+    delays = [50.0, 350.25]                              # trigger delay of the phases (ms)
+    pixels = np.stack([series_values(320 + c * 2 + k, 0, 4095) for c, k in order]).astype('<u2')
+    ds = series_dataset(26, 1, '1.2.840.10008.5.1.4.1.1.4.1', 'MR', 'Enhanced MR, cardiac phases',
+                        ('ORIGINAL', 'PRIMARY', 'CARDIAC', 'NONE'))
+    ds.AcquisitionDateTime = '20260603173000'
+    ds.ContentQualification = 'RESEARCH'
+    ds.PixelPresentation = 'MONOCHROME'
+    ds.VolumetricProperties = 'VOLUME'
+    ds.VolumeBasedCalculationTechnique = 'NONE'
+    ds.ComplexImageComponent = 'MAGNITUDE'
+    ds.AcquisitionContrast = 'T1'
+    ds.MagneticFieldStrength = '3'
+    ds.ResonantNucleus = '1H'
+    # (MR Pulse Sequence Module)
+    ds.PulseSequenceName = 'cine_fl2d'
+    ds.MRAcquisitionType = '2D'
+    ds.EchoPulseSequence = 'GRADIENT'
+    ds.MultiPlanarExcitation = 'NO'
+    ds.PhaseContrast = 'NO'
+    ds.TimeOfFlightContrast = 'NO'
+    ds.SteadyStatePulseSequence = 'NONE'
+    ds.EchoPlanarPulseSequence = 'NO'
+    ds.SaturationRecovery = 'NO'
+    ds.SpectrallySelectedSuppression = 'FAT'
+    ds.OversamplingPhase = '2D'
+    ds.GeometryOfKSpaceTraversal = 'RECTILINEAR'
+    ds.RectilinearPhaseEncodeReordering = 'CENTRIC'
+    ds.SegmentedKSpaceTraversal = 'PARTIAL'
+    ds.NumberOfKSpaceTrajectories = 1
+    # (Cardiac and Respiratory Synchronization Modules)
+    ds.CardiacSynchronizationTechnique = 'PROSPECTIVE'
+    ds.CardiacSignalSource = 'ECG'
+    ds.CardiacRRIntervalSpecified = 857.4
+    ds.RespiratoryMotionCompensationTechnique = 'BREATH_HOLD'
+    ds.DimensionOrganizationSequence = one_item(DimensionOrganizationUID=STUDY_UID + '.26.100')
+    ds.DimensionIndexSequence = Sequence([
+        one_item(DimensionOrganizationUID=STUDY_UID + '.26.100', DimensionIndexPointer=0x00209153,
+                 FunctionalGroupPointer=0x00189118)[0],          # Nominal Cardiac Trigger Delay Time
+        one_item(DimensionOrganizationUID=STUDY_UID + '.26.100', DimensionIndexPointer=0x00209057,
+                 FunctionalGroupPointer=0x00209111)[0]])         # In-Stack Position Number
+    set_pixels(ds, pixels, bits_stored=12)
+    shared = Dataset()
+    shared.PlaneOrientationSequence = one_item(ImageOrientationPatient=['1', '0', '0', '0', '1', '0'])
+    shared.PixelMeasuresSequence = one_item(PixelSpacing=['1.25', '1.25'], SliceThickness='6', SpacingBetweenSlices='8')
+    shared.MRImageFrameTypeSequence = one_item(
+        FrameType=['ORIGINAL', 'PRIMARY', 'CARDIAC', 'NONE'], PixelPresentation='MONOCHROME', VolumetricProperties='VOLUME',
+        VolumeBasedCalculationTechnique='NONE', ComplexImageComponent='MAGNITUDE', AcquisitionContrast='T1')
+    timing = one_item(RepetitionTime='35.5', FlipAngle='40', EchoTrainLength='1', RFEchoTrainLength=0,
+                      GradientEchoTrainLength=1, GradientOutputType='DB_DT', GradientOutput=21.5)
+    timing[0].SpecificAbsorptionRateSequence = Sequence([
+        one_item(SpecificAbsorptionRateDefinition='IEC_HEAD', SpecificAbsorptionRateValue=1.25)[0],
+        one_item(SpecificAbsorptionRateDefinition='IEC_WHOLE_BODY', SpecificAbsorptionRateValue=0.45)[0]])
+    timing[0].add_new(0x00190010, 'LO', 'LIBMEDIO TEST')
+    timing[0].add_new(0x00191001, 'DS', '7.5')
+    shared.MRTimingAndRelatedParametersSequence = timing
+    shared.MRFOVGeometrySequence = one_item(
+        InPlanePhaseEncodingDirection='COLUMN', MRAcquisitionFrequencyEncodingSteps=256,
+        MRAcquisitionPhaseEncodingStepsInPlane=192, PercentSampling='75', PercentPhaseFieldOfView='100')
+    shared.MRModifierSequence = one_item(
+        InversionRecovery='YES', InversionTimes=[850.5], FlowCompensation='VELOCITY', FlowCompensationDirection='PHASE',
+        Spoiling='RF', T2Preparation='NO', SpectrallySelectedExcitation='NONE', SpatialPresaturation='SLAB',
+        PartialFourier='YES', PartialFourierDirection='PHASE', ParallelAcquisition='NO')
+    shared.MRImagingModifierSequence = one_item(
+        MagnetizationTransfer='NONE', BloodSignalNulling='NO', Tagging='NONE', TransmitterFrequency=[123.25],
+        PixelBandwidth='130')
+    shared.MRReceiveCoilSequence = one_item(ReceiveCoilName='Head_32', ReceiveCoilManufacturerName='',
+                                            ReceiveCoilType='MULTICOIL', QuadratureReceiveCoil='NO')
+    shared.MRTransmitCoilSequence = one_item(TransmitCoilName='Body', TransmitCoilManufacturerName='',
+                                             TransmitCoilType='BODY')
+    shared.MRAveragesSequence = one_item(NumberOfAverages='2')
+    shared.MREchoSequence = one_item(EffectiveEchoTime=1.6)
+    ds.SharedFunctionalGroupsSequence = Sequence([shared])
+    frames = []
+    for c, k in order:
+        frame = Dataset()
+        frame.PlanePositionSequence = one_item(ImagePositionPatient=['-20', '-15', ds_number(-12.0 + 8.0 * k)])
+        frame.FrameContentSequence = one_item(StackID='1', InStackPositionNumber=k + 1, DimensionIndexValues=[c + 1, k + 1])
+        frame.CardiacSynchronizationSequence = one_item(
+            NominalPercentageOfCardiacPhase=round(100.0 * delays[c] / 857.4, 2), NominalCardiacTriggerDelayTime=delays[c],
+            IntervalsAcquired='12', IntervalsRejected='1', HeartRate='70', RRIntervalTimeNominal=857.4,
+            LowRRValue='700', HighRRValue='1000')
+        frames.append(frame)
+    ds.PerFrameFunctionalGroupsSequence = Sequence(frames)
+    save_series_image(ds, directory('enhanced-mr-cine'), 'cine.dcm')
+    made['enhanced-mr-cine'] = {'frame_start_s': [0, 0], 'frame_duration_s': [0, 0],
+                                'attributes': {'AcquisitionDateTime': '2026-06-03T17:30:00'}, 'frame_attributes': [{}, {}]}
+
+    # Enhanced CT: three axial slices of unsigned 12 bit values, in Hounsfield units by the
+    # Pixel Value Transformation all frames share. What a CT image tells about its
+    # acquisition is in the functional groups of the Enhanced CT image: the same of all
+    # frames, but the table position and the exposure of every frame.
+    pixels = np.stack([series_values(330 + k, 0, 4095) for k in range(3)]).astype('<u2')
+    ds = series_dataset(27, 1, '1.2.840.10008.5.1.4.1.1.2.1', 'CT', 'Enhanced CT', ('ORIGINAL', 'PRIMARY', 'VOLUME', 'NONE'))
+    ds.AcquisitionDateTime = '20260603174000'
+    ds.ContentQualification = 'RESEARCH'
+    ds.PixelPresentation = 'MONOCHROME'
+    ds.VolumetricProperties = 'VOLUME'
+    ds.VolumeBasedCalculationTechnique = 'NONE'
+    ds.AcquisitionNumber = '2'
+    set_pixels(ds, pixels, bits_stored=12)
+    shared = Dataset()
+    shared.PlaneOrientationSequence = one_item(ImageOrientationPatient=['1', '0', '0', '0', '1', '0'])
+    shared.PixelMeasuresSequence = one_item(PixelSpacing=['0.75', '0.75'], SliceThickness='1.5', SpacingBetweenSlices='1.5')
+    shared.PixelValueTransformationSequence = one_item(RescaleIntercept='-1024', RescaleSlope='1', RescaleType='HU')
+    shared.CTImageFrameTypeSequence = one_item(
+        FrameType=['ORIGINAL', 'PRIMARY', 'VOLUME', 'NONE'], PixelPresentation='MONOCHROME', VolumetricProperties='VOLUME',
+        VolumeBasedCalculationTechnique='NONE')
+    shared.CTAcquisitionTypeSequence = one_item(AcquisitionType='SPIRAL', ConstantVolumeFlag='NO', FluoroscopyFlag='NO')
+    shared.CTAcquisitionDetailsSequence = one_item(
+        RotationDirection='CW', RevolutionTime=0.5, SingleCollimationWidth=0.6, TotalCollimationWidth=38.4,
+        TableHeight='155.5', GantryDetectorTilt='0', DataCollectionDiameter='500')
+    shared.CTTableDynamicsSequence = one_item(TableSpeed=46.08, TableFeedPerRotation=23.04, SpiralPitchFactor=0.6)
+    shared.CTGeometrySequence = one_item(DistanceSourceToDetector='1085.6', DistanceSourceToDataCollectionCenter=595.0)
+    shared.CTReconstructionSequence = one_item(
+        ReconstructionAlgorithm='ITERATIVE', ConvolutionKernel='Br40', ConvolutionKernelGroup='SOFT_TISSUE',
+        ReconstructionDiameter='350', ReconstructionFieldOfView=[350.0, 350.0], ReconstructionPixelSpacing=[0.75, 0.75],
+        ReconstructionAngle=360.0, ImageFilter='NONE')
+    shared.CTXRayDetailsSequence = one_item(KVP='120', FocalSpots='1.2', FilterType='FLAT', FilterMaterial='ALUMINUM')
+    ds.SharedFunctionalGroupsSequence = Sequence([shared])
+    frames = []
+    for k in range(3):
+        z = -45.0 + 1.5 * k
+        frame = Dataset()
+        frame.PlanePositionSequence = one_item(ImagePositionPatient=['-2.25', '-1.5', ds_number(z)])
+        frame.FrameContentSequence = one_item(StackID='1', InStackPositionNumber=k + 1, DimensionIndexValues=[1, k + 1])
+        frame.CTPositionSequence = one_item(TablePosition=120.0 + 1.5 * k, DataCollectionCenterPatient=[0.0, 0.0, z],
+                                            ReconstructionTargetCenterPatient=[0.0, 0.375, z])
+        # (the exposure of the slices 0 and 2 has no whole numbers, the one of slice 1 has)
+        current = [250.5, 260.0, 271.25][k]
+        frame.CTExposureSequence = one_item(
+            ExposureTimeInms=[833.4, 833.0, 833.4][k], XRayTubeCurrentInmA=current,
+            ExposureInmAs=[208.767, 217.0, 226.06][k], ExposureModulationType='ANGULAR', CTDIvol=12.3 + 0.25 * k)
+        frames.append(frame)
+    ds.PerFrameFunctionalGroupsSequence = Sequence(frames)
+    save_series_image(ds, directory('enhanced-ct'), 'ct.dcm')
+    made['enhanced-ct'] = {'frame_start_s': [0], 'frame_duration_s': [0],
+                           'attributes': {'AcquisitionDateTime': '2026-06-03T17:40:00'}, 'frame_attributes': [{}]}
 
     # Multi-frame images that are no volumes, each a series of its own in one directory;
     # they cannot be read and are not described in series.json.

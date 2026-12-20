@@ -179,7 +179,9 @@ files once. Only the frames that are needed are read from a file.
     section `DICOM`, also those of the corrections; they are not translated
     into the elements and attributes of the single images (e.g. the
     Reconstruction Algorithm of the PET Reconstruction Sequence is not the
-    attribute `ReconstructionMethod`).
+    attribute `ReconstructionMethod`). A series of single CT or MR images that
+    is written of an Enhanced CT or MR image gets the elements of single images
+    then, see [Images of Enhanced MR and CT images](#images-of-enhanced-mr-and-ct-images).
 - **NM images**: reconstructed tomographic images (Image Type `RECON TOMO` and
   `RECON GATED TOMO`). The first slice has the Image Position and Orientation
   (Patient) of the Detector Information Sequence, the slice of every frame is
@@ -892,12 +894,6 @@ libmedio hold PET images and have no modality.
 
 Limits:
 
-- A series read from an Enhanced MR or Enhanced CT image is written as single
-  MR or CT images with the functional groups that are no part of the layout as
-  they are (e.g. the MR Echo Sequence): they are not translated into the
-  elements of single images (Echo Time, Repetition Time, ...), which are
-  written without a value then. `dcm2niix` reads such a sequence in a single
-  image and takes its values as echoes.
 - **As multi-frame image** (`.dcm`) a CT or MR series is the legacy converted
   image of its modality, built like the one of a PET series:
   - the kind of the frames is the CT Image Frame Type or MR Image Frame Type
@@ -921,6 +917,98 @@ Limits:
   are no part of the objects) and `dcm2niix`, which reads the written series
   with the values and, for the same order of the Instance Numbers, the affine
   of their sources.
+
+#### Images of Enhanced MR and CT images
+
+An Enhanced MR or Enhanced CT image tells the acquisition of its frames with
+functional groups (MR Echo, CT Exposure, ...) and with elements of its own,
+where single images have elements of the image. A series that was read from
+such an image is written with the elements single images have (PS3.3 C.8.3.1
+and C.8.2.1), so that programs that read single images find the echo time or
+the tube voltage where they look for them:
+
+- **The functional groups of the acquisition are taken apart** into the
+  elements of their item, many of which single images have as well (Repetition
+  Time, Flip Angle, Echo Train Length, Number of Averages, Pixel Bandwidth, the
+  names of the coils; KVP, Convolution Kernel, Gantry/Detector Tilt, Table
+  Height, Reconstruction Diameter, Spiral Pitch Factor, ...). Of MR images: MR
+  Timing and Related Parameters, MR FOV/Geometry, MR Echo, MR Modifier, MR
+  Imaging Modifier, MR Receive Coil, MR Transmit Coil, MR Diffusion (with the
+  orientation of its gradient), MR Averages and MR Image Frame Type; of CT
+  images: CT Acquisition Type, CT Acquisition Details, CT Table Dynamics, CT
+  Position, CT Geometry, CT Reconstruction, CT Exposure, CT X-Ray Details and
+  CT Image Frame Type; of both: Cardiac Synchronization. The elements that only
+  the Enhanced objects have stay elements of the image (RF Echo Train Length,
+  Reconstruction Algorithm, CTDIvol, ...): nothing the source says is lost.
+- **Elements with another tag** get the one of single images, if the image has
+  no value of that element yet:
+
+  | Enhanced image | Single image |
+  | --- | --- |
+  | Frame Type (0008,9007) | Image Type (0008,0008) |
+  | Effective Echo Time (0018,9082) | Echo Time (0018,0081) |
+  | Inversion Times (0018,9079), one value | Inversion Time (0018,0082) |
+  | Transmitter Frequency (0018,9098), one value | Imaging Frequency (0018,0084) |
+  | Resonant Nucleus (0018,9100), one value | Imaged Nucleus (0018,0085) |
+  | Pulse Sequence Name (0018,9005) | Sequence Name (0018,0024) |
+  | MR Acquisition Phase Encoding Steps in-plane (0018,9231) | Number of Phase Encoding Steps (0018,0089) |
+  | Nominal Cardiac Trigger Delay Time (0020,9153) | Trigger Time (0018,1060) |
+  | Distance Source to Data Collection Center (0018,9335) | Distance Source to Patient (0018,1111) |
+
+  In-plane Phase Encoding Direction has the term `COL` for `COLUMN`; `OTHER`,
+  which single images have no term for, is left out.
+- **Values that are rounded or chosen** are written beside the elements they
+  are made of, which stay: the whole numbers of Exposure Time in ms, X-Ray Tube
+  Current in mA and Exposure in mAs as Exposure Time, X-Ray Tube Current and
+  Exposure (and Exposure in µAs), of R-R Interval Time Nominal as Nominal
+  Interval; the whole body value of the Specific Absorption Rate Sequence as
+  SAR, a Gradient Output in T/s as dB/dt.
+- **Scanning Sequence, Sequence Variant and Scan Options** of MR images are the
+  terms for what the MR Pulse Sequence Module and the functional groups of the
+  Enhanced image say, if the image has no value of them:
+
+  | Element | Term | of the Enhanced image |
+  | --- | --- | --- |
+  | Scanning Sequence | `SE`, `GR` | Echo Pulse Sequence `SPIN`, `GRADIENT` (none for `BOTH`: the two terms are no valid combination) |
+  | | `IR` | Inversion Recovery `YES` |
+  | | `EP` | Echo Planar Pulse Sequence `YES` |
+  | Sequence Variant | `SK` | Segmented k-Space Traversal `PARTIAL` |
+  | | `MTC` | Magnetization Transfer other than `NONE` |
+  | | `SS`, `TRSS` | Steady State Pulse Sequence other than `NONE`; `TIME_REVERSED` |
+  | | `SP` | Spoiling other than `NONE` |
+  | | `OSP` | Oversampling Phase other than `NONE` |
+  | | `NONE` | the image has one of these elements, and none of the terms applies |
+  | Scan Options | `PER` | Rectilinear Phase Encode Reordering other than `LINEAR` |
+  | | `RG` | Respiratory Motion Compensation Technique `GATING` or `RETROSPECTIVE` |
+  | | `CG`, `PPG` | Cardiac Synchronization Technique `PROSPECTIVE`, `RETROSPECTIVE` or `PACED`; with the Cardiac Signal Source `PP` |
+  | | `FC` | Flow Compensation other than `NONE` |
+  | | `PFF`, `PFP` | Partial Fourier `YES` in the direction `FREQUENCY`, `PHASE` |
+  | | `SP` | Spatial Pre-saturation `SLAB` |
+  | | `FS` | Spectrally Selected Suppression `FAT` or `FAT_AND_WATER` |
+
+  An image that says nothing of its echoes gets Scanning Sequence `RM`, one
+  that says nothing of a variant Sequence Variant `NONE`, as images of other
+  sources do (see above).
+- The frames of a **multi-frame image** (`.dcm`) written of such a series have
+  these elements as their unassigned converted attributes, as the legacy
+  converted images hold the elements of single images.
+
+Not made of an Enhanced image:
+
+- the Acquisition Matrix (the standard does not say which of its four values
+  the steps of a phase encoding direction are) and the term `MP` of Sequence
+  Variant;
+- the elements of the other functional groups, which stay the sequences they
+  are: Frame Anatomy, Contrast/Bolus Usage, Respiratory Synchronization, MR
+  Spatial Saturation, MR Metabolite Map, MR Velocity Encoding, MR Arterial
+  Spin Labeling and the groups of multi-energy CT images;
+- a group with several items (the coils of an MR image, the sources and paths
+  of a multi-energy CT image), which has no elements of one image, and the
+  private elements of a group, which stay in their item with their private
+  creator.
+
+Only what is written changes: a series is read with the elements of the
+Enhanced image, as before (section `DICOM` of the attributes).
 
 ### The slices of a volume
 
@@ -991,6 +1079,16 @@ sagittal series and those read from Enhanced MR images
 holds for their multi-frame images, frame by frame (`ctAndMrMultiFrameImage`,
 `multiFrameImageOfSeries`); and Legacy Converted Enhanced CT and MR images
 that highdicom makes of a CT and an MR series are read as the series are.
+
+The elements of single images that are written for those of Enhanced MR and CT
+images are tested with elements written by hand after the modules and macros
+of PS3.3 (`testDicomDataSet.cpp`: `classicElements`), and with two synthetic
+series that have the functional groups of these objects (`enhanced-mr-cine`,
+`enhanced-ct`): the images written of them have the values pydicom reads from
+the functional groups of their frames (`python/tests/test_dicom_write.py`) and
+the elements expected by hand (`testDicomWriter.cpp`: `enhancedCtAndMrImages`).
+`dcm2niix` reads the same acquisition parameters from the written images as
+from the Enhanced images.
 
 Multi-frame images written by libmedio are read element by element
 (`testDicomWriter.cpp`: the functional groups, the dimensions, the pixels of
