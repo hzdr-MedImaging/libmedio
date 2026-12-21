@@ -30,6 +30,7 @@
 
 #include <QtTest/QtTest>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopedPointer>
 #include <QTemporaryDir>
@@ -312,6 +313,10 @@ class TestConversions : public QObject
     void obliqueMatrices();
     void obliqueDefaults();
     void obliqueNiftiHeader();
+    void mainHeaderFromMatrix_data();
+    void mainHeaderFromMatrix();
+    void mainHeaderFromMatrixErrors();
+    void mainHeaderFromMatrixOblique();
 };
 
 void TestConversions::initTestCase()
@@ -1320,6 +1325,513 @@ void TestConversions::obliqueNiftiHeader()
   QCOMPARE(double(nifti->srow_X(1)), 0.0);
   QCOMPARE(double(nifti->srow_Y(0)), 0.0);
   QCOMPARE(double(nifti->srow_Y(1)), -2.5);
+}
+
+//---------------------------------------------------------------------------------------------
+// CMedIOData::mainHeaderFromMatrix(): an image a program holds in memory as matrices with
+// their headers (no source file) is written into a file of every writable format
+
+namespace {
+
+// an image in memory: the main header and, per frame, the matrix and its header in the
+// representation of a format
+struct MemoryImage
+{
+  MemoryImage() : mainHeader(NULL) { }
+  ~MemoryImage()
+  {
+    delete mainHeader;
+    qDeleteAll(matrices);
+    qDeleteAll(subHeaders);
+  }
+
+  CMedIOHeader* mainHeader;
+  QList<QByteArray*> matrices;
+  QList<CMedIOHeader*> subHeaders;
+
+  private:
+    Q_DISABLE_COPY(MemoryImage)
+};
+
+// read all frames of a file in the representation of a format; the file is closed afterwards
+bool readIntoMemory(const QString& source, CMedIOData::Format representation, MemoryImage& image)
+{
+  QScopedPointer<CMedIOData> in(openFile(source));
+  if(in.isNull() || in->readMainHeader(image.mainHeader, representation) == false || image.mainHeader == NULL)
+    return false;
+
+  foreach(short number, in->frameNumbers())
+  {
+    QByteArray* data = NULL;
+    CMedIOHeader* subHeader = NULL;
+    const bool read = in->readMatrix(data, subHeader, representation, number) && data != NULL && subHeader != NULL;
+    image.matrices << data;
+    image.subHeaders << subHeader;
+    if(read == false)
+      return false;
+  }
+  in->close();
+
+  return image.matrices.isEmpty() == false;
+}
+
+// the main header passed with the matrices: the NIfTI representation of a frame is a
+// main header itself and takes none
+const CMedIOHeader* matrixMainHeader(const MemoryImage& image, CMedIOData::Format representation)
+{
+  return representation == CMedIOData::NIFTI ? NULL : image.mainHeader;
+}
+
+// the attributes of a frame: those of its sub header, for the NIfTI representation the
+// entry of "Frames"
+QJsonObject frameAttributes(const CMedIOHeader& subHeader, CMedIOData::Format representation)
+{
+  if(representation != CMedIOData::NIFTI)
+    return subHeader.attributes();
+  const QJsonArray frames = subHeader.attributes().value("Frames").toArray();
+  return frames.isEmpty() ? QJsonObject() : frames.first().toObject();
+}
+
+// write the image into a new file: the main header made from the first matrix and its
+// headers, then every matrix
+bool writeFromMemory(const MemoryImage& image, CMedIOData::Format representation, const QString& target,
+                     CMedIOData::Format format, QString* error)
+{
+  const CMedIOHeader* const matrixHeader = matrixMainHeader(image, representation);
+  const int frames = image.matrices.size();
+
+  CMedIOHeader* header = NULL;
+  if(CMedIOData::mainHeaderFromMatrix(*image.matrices.first(), *image.subHeaders.first(), matrixHeader,
+                                      format, frames, header) == false || header == NULL)
+  {
+    *error = "cannot make the main header";
+    return false;
+  }
+  QScopedPointer<CMedIOHeader> mainHeader(header);
+  if(mainHeader->medIOData() != NULL)
+  {
+    *error = "the main header is linked to a file";
+    return false;
+  }
+
+  // a NIfTI file stores the frame attributes of all frames with its main header: the
+  // header has those of the first frame, the others are given here
+  if(format == CMedIOData::NIFTI && frames > 1)
+  {
+    QJsonArray all;
+    foreach(const CMedIOHeader* subHeader, image.subHeaders)
+      all.append(frameAttributes(*subHeader, representation));
+    if(mainHeader->attributes().value("Frames").toArray().first() != all.first())
+    {
+      *error = "the main header does not have the attributes of the first frame";
+      return false;
+    }
+    mainHeader->updateAttributes(QJsonObject{{"Frames", all}});
+  }
+
+  QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(target, format));
+  if(out.isNull() || out->open(QIODevice::WriteOnly) == false || out->writeMainHeader(*mainHeader) == false)
+  {
+    *error = "cannot write the main header";
+    return false;
+  }
+  for(int f = 0; f < frames; f++)
+  {
+    if(out->writeMatrix(*image.matrices.at(f), *image.subHeaders.at(f), short(f + 1), matrixHeader) == false)
+    {
+      *error = QString("cannot write frame %1").arg(f + 1);
+      out->abort();
+      return false;
+    }
+  }
+  out->close();
+
+  return true;
+}
+
+// the frames of an image held in the ECAT7 representation as float32 with the scale
+// factor 1, as an application holds an image it works on (computed here, not by libmedio:
+// value = stored value x scale factor; the calibration factor stays with the main header)
+bool ecatMatricesToFloat(MemoryImage& image)
+{
+  for(int f = 0; f < image.matrices.size(); f++)
+  {
+    CECAT7SubHeaderImage* subHeader = dynamic_cast<CECAT7SubHeaderImage*>(image.subHeaders.at(f));
+    if(subHeader == NULL)
+      return false;
+    const qint64 voxels = qint64(subHeader->x_Dimension()) * subHeader->y_Dimension() * subHeader->z_Dimension();
+    const QByteArray& stored = *image.matrices.at(f);
+    QByteArray values(int(voxels * qint64(sizeof(float))), '\0');
+    float* out = reinterpret_cast<float*>(values.data());
+    const double scale = subHeader->scale_Factor();
+    switch(subHeader->data_Type())
+    {
+      case CECATSubHeader::ByteData:
+        if(stored.size() < voxels) return false;
+        for(qint64 i = 0; i < voxels; i++)
+          out[i] = float(reinterpret_cast<const quint8*>(stored.constData())[i] * scale);
+      break;
+      case CECATSubHeader::SunShort:
+        if(stored.size() < voxels * 2) return false;
+        for(qint64 i = 0; i < voxels; i++)
+          out[i] = float(reinterpret_cast<const qint16*>(stored.constData())[i] * scale);
+      break;
+      case CECATSubHeader::SunLong:
+        if(stored.size() < voxels * 4) return false;
+        for(qint64 i = 0; i < voxels; i++)
+          out[i] = float(reinterpret_cast<const qint32*>(stored.constData())[i] * scale);
+      break;
+      case CECATSubHeader::IEEEFloat:
+        if(stored.size() < voxels * 4) return false;
+        for(qint64 i = 0; i < voxels; i++)
+          out[i] = float(reinterpret_cast<const float*>(stored.constData())[i] * scale);
+      break;
+      default:
+        return false;
+    }
+    *image.matrices[f] = values;
+    subHeader->setData_Type(CECATSubHeader::IEEEFloat);
+    subHeader->setScale_Factor(1.0f);
+    subHeader->setImage_Min(0);
+    subHeader->setImage_Max(0);
+  }
+  return true;
+}
+
+// the attributes of a file
+QJsonObject attributesOf(const QString& name)
+{
+  QJsonObject attributes;
+  QScopedPointer<CMedIOData> file(openFile(name));
+  if(file.isNull() == false)
+    file->readAttributes(attributes);
+  return attributes;
+}
+
+// the keys two attribute objects differ in, with the path of nested objects and arrays
+void attributeDifferences(const QJsonValue& a, const QJsonValue& b, const QString& path, QStringList& differences)
+{
+  if(a == b)
+    return;
+  if(a.isObject() && b.isObject())
+  {
+    const QJsonObject x = a.toObject();
+    const QJsonObject y = b.toObject();
+    QStringList keys = x.keys();
+    foreach(const QString& key, y.keys())
+      if(keys.contains(key) == false)
+        keys << key;
+    foreach(const QString& key, keys)
+      attributeDifferences(x.value(key), y.value(key), path.isEmpty() ? key : path + "." + key, differences);
+  }
+  else if(a.isArray() && b.isArray() && a.toArray().size() == b.toArray().size())
+  {
+    for(int i = 0; i < a.toArray().size(); i++)
+      attributeDifferences(a.toArray().at(i), b.toArray().at(i), QString("%1[%2]").arg(path).arg(i), differences);
+  }
+  else
+    differences << QString("%1: %2 / %3").arg(path, QString::fromUtf8(QJsonDocument(QJsonArray() << a).toJson(QJsonDocument::Compact)).left(60),
+                                               QString::fromUtf8(QJsonDocument(QJsonArray() << b).toJson(QJsonDocument::Compact)).left(60));
+}
+
+} // namespace
+
+// Every test image, held in memory in the ECAT7 representation (main header, image sub
+// headers and matrices, as an application has them), is written into every format. One
+// image is also held in the representations of the other formats writeMatrix() takes.
+// The file has the frames and attributes of the source; for the images of ECAT7 files it
+// is also compared with the file the main header of the source file gives.
+void TestConversions::mainHeaderFromMatrix_data()
+{
+  QTest::addColumn<MedIOTestFile>("file");
+  QTest::addColumn<int>("representation");
+  QTest::addColumn<int>("target");
+
+  struct Representation { const char* name; CMedIOData::Format format; };
+  const Representation others[] = { { "NIfTI", CMedIOData::NIFTI }, { "Philips", CMedIOData::Philips },
+                                    { "Interfile", CMedIOData::Interfile } };
+
+  bool any = false;
+  foreach(const MedIOTestFile& file, m_data.files)
+  {
+    if(file.format == "raw" || file.relativePath.endsWith(".pair") || file.relativePath.endsWith(".syn"))
+      continue;
+    // (one of the DICOM series, a small one: reading a series takes most of the time of
+    // a row, and the conversions of all of them are tested by allFormats())
+    if(file.format == "dicom" && file.relativePath != "dicom/pet-bladder-static")
+      continue;
+    for(unsigned t = 0; t < sizeof(Targets) / sizeof(Targets[0]); t++)
+    {
+      QTest::newRow(qPrintable(file.relativePath + " as ECAT7 -> " + Targets[t].name))
+          << file << int(CMedIOData::ECAT) << int(t);
+      any = true;
+      // (a NIfTI file stores all frames with the data type and scaling of the matrix its
+      // main header is made from: the frames of this image have different scale factors,
+      // see the float matrices of the ECAT7 representation below)
+      if(file.relativePath != "ecat/pet-dynamic.v" || Targets[t].format == CMedIOData::NIFTI)
+        continue;
+      for(unsigned r = 0; r < sizeof(others) / sizeof(others[0]); r++)
+        QTest::newRow(qPrintable(file.relativePath + " as " + others[r].name + " -> " + Targets[t].name))
+            << file << int(others[r].format) << int(t);
+    }
+  }
+
+  if(any == false)
+    QTest::newRow("no files") << MedIOTestFile() << int(CMedIOData::ECAT) << 0;
+}
+
+void TestConversions::mainHeaderFromMatrix()
+{
+  QFETCH(MedIOTestFile, file);
+  QFETCH(int, representation);
+  QFETCH(int, target);
+  if(file.path.isEmpty())
+    QSKIP("no test data");
+
+  const Target& t = Targets[target];
+  if(t.format == CMedIOData::HDF5 && CHDF5File::hasSupport() == false)
+    QSKIP("no HDF5 support");
+  const CMedIOData::Format held = CMedIOData::Format(representation);
+  const QString source = fileToOpen(file);
+  const QString base = m_tmp.filePath(QString("memory_%1_%2").arg(representation).arg(QString(file.relativePath).replace('/', '_')));
+  const QString name = base + t.suffix;
+
+  // the image in memory, without its file
+  MemoryImage image;
+  QVERIFY(readIntoMemory(source, held, image));
+
+  // a NIfTI file of several frames: all frames are stored with the data type and scaling
+  // of the matrix the main header is made from, so the application gives float matrices
+  const bool asFloat = (held == CMedIOData::ECAT && t.format == CMedIOData::NIFTI && image.matrices.size() > 1);
+  if(asFloat)
+    QVERIFY(ecatMatricesToFloat(image));
+
+  QString error;
+  QVERIFY2(writeFromMemory(image, held, name, t.format, &error), qPrintable(error));
+
+  // the frames and attributes of the source (an attribute the representation held or
+  // the target cannot store is not compared)
+  const QList<CMedIOData::Format> through = QList<CMedIOData::Format>() << held << t.format;
+  compareFiles(source, name, t.format, through);
+  if(QTest::currentTestFailed() || held != CMedIOData::ECAT || file.format != "ecat")
+    return;
+
+  // An image of an ECAT7 file: its headers in memory hold what the file holds, so the
+  // main header made from them is the main header of the file in the format of the
+  // target (readMainHeader(), as medioConvert converts), and the same matrices written
+  // with either header give the same file: frames, and all attributes incl. those of
+  // the frames.
+  const QString reference = base + "_reference" + t.suffix;
+  {
+    QScopedPointer<CMedIOData> in(openFile(source));
+    QVERIFY(in.isNull() == false);
+    CMedIOHeader* header = NULL;
+    QVERIFY(in->readMainHeader(header, t.format) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(reference, t.format));
+    QVERIFY(out.isNull() == false && out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
+    for(int f = 0; f < image.matrices.size(); f++)
+      QVERIFY(out->writeMatrix(*image.matrices.at(f), *image.subHeaders.at(f), short(f + 1), image.mainHeader));
+    out->close();
+  }
+  compareFiles(reference, name, t.format, through);
+  if(QTest::currentTestFailed())
+    return;
+
+  // (a new DICOM series gets new identifiers whenever it is written)
+  QStringList differences;
+  attributeDifferences(attributesOf(name), attributesOf(reference), QString(), differences);
+  if(t.format == CMedIOData::DICOM)
+    differences = differences.filter(QRegularExpression("^(?!(DICOM\\.)?[A-Za-z]*UID:)"));
+  QVERIFY2(differences.isEmpty(), qPrintable(differences.join("; ")));
+}
+
+void TestConversions::mainHeaderFromMatrixErrors()
+{
+  const QString source = medioTestDataDir() + "/ecat/pet-dynamic.v";
+  if(QFileInfo::exists(source) == false)
+    QSKIP("no test data");
+
+  MemoryImage ecat;
+  QVERIFY(readIntoMemory(source, CMedIOData::ECAT, ecat));
+  const QByteArray& data = *ecat.matrices.first();
+  const CMedIOHeader& subHeader = *ecat.subHeaders.first();
+
+  CMedIOHeader* const set = reinterpret_cast<CMedIOHeader*>(1);
+  CMedIOHeader* header = set;
+
+  // numbers of frames outside 1..32767
+  const int numbers[] = { 0, -1, 32768 };
+  for(int n : numbers)
+  {
+    header = set;
+    QVERIFY(CMedIOData::mainHeaderFromMatrix(data, subHeader, ecat.mainHeader, CMedIOData::NIFTI, n, header) == false);
+    QVERIFY(header == NULL);
+  }
+
+  // formats that cannot be written
+  const CMedIOData::Format formats[] = { CMedIOData::ConcordeMicropet, CMedIOData::PhilipsBin, CMedIOData::Unknown };
+  for(CMedIOData::Format format : formats)
+  {
+    header = set;
+    QVERIFY(CMedIOData::mainHeaderFromMatrix(data, subHeader, ecat.mainHeader, format, 1, header) == false);
+    QVERIFY(header == NULL);
+  }
+
+  // a main header of another format than the matrix, as writeMatrix() refuses it
+  MemoryImage philips;
+  QVERIFY(readIntoMemory(source, CMedIOData::Philips, philips));
+  header = set;
+  QVERIFY(CMedIOData::mainHeaderFromMatrix(data, subHeader, philips.mainHeader, CMedIOData::NIFTI, 1, header) == false);
+  QVERIFY(header == NULL);
+
+  // a sub header that describes no matrix: a main header
+  header = set;
+  QVERIFY(CMedIOData::mainHeaderFromMatrix(data, *ecat.mainHeader, NULL, CMedIOData::NIFTI, 1, header) == false);
+  QVERIFY(header == NULL);
+
+  // a matrix that does not have the voxels of its header
+  header = set;
+  QVERIFY(CMedIOData::mainHeaderFromMatrix(data.left(data.size() / 4), subHeader, ecat.mainHeader, CMedIOData::NIFTI, 1, header) == false);
+  QVERIFY(header == NULL);
+
+  // an invalid tolerance
+  header = set;
+  QVERIFY(CMedIOData::mainHeaderFromMatrix(data, subHeader, ecat.mainHeader, CMedIOData::NIFTI, 1, header,
+                                           CMedIOData::ResampleIfNeeded, CMedIOVolume::Trilinear, -1.0) == false);
+  QVERIFY(header == NULL);
+
+  // no data
+  header = set;
+  QVERIFY(CMedIOData::mainHeaderFromMatrix(NULL, 0, subHeader, ecat.mainHeader, CMedIOData::NIFTI, 1, header) == false);
+  QVERIFY(header == NULL);
+
+  // the largest number of frames, and the matrix given as array: the same header
+  QVERIFY(CMedIOData::mainHeaderFromMatrix(data, subHeader, ecat.mainHeader, CMedIOData::ECAT, 32767, header) && header != NULL);
+  QScopedPointer<CMedIOHeader> fromByteArray(header);
+  QCOMPARE(int(header->headerFormat()), int(CMedIOHeader::ECATMainHeader));
+  QCOMPARE(int(static_cast<CECAT7MainHeader*>(header)->num_Frames()), 32767);
+  QVERIFY(CMedIOData::mainHeaderFromMatrix(data.constData(), static_cast<unsigned int>(data.size()), subHeader, ecat.mainHeader,
+                                           CMedIOData::ECAT, 32767, header) && header != NULL);
+  QScopedPointer<CMedIOHeader> fromArray(header);
+  QCOMPARE(fromArray->attributes(), fromByteArray->attributes());
+  QCOMPARE(int(static_cast<CECAT7MainHeader*>(header)->num_Frames()), 32767);
+
+  // the ECAT7 main header of an ECAT7 matrix is optional (bed position, calibration factor)
+  QVERIFY(CMedIOData::mainHeaderFromMatrix(data, subHeader, NULL, CMedIOData::NIFTI, 3, header) && header != NULL);
+  QScopedPointer<CMedIOHeader> withoutMainHeader(header);
+  QCOMPARE(CMedIOData::requiredFrames(*header), 3);
+
+  // ECAT7 matrices without main header for an ECAT7 file: the calibration factor 1
+  QVERIFY(CMedIOData::mainHeaderFromMatrix(data, subHeader, NULL, CMedIOData::ECAT, 3, header) && header != NULL);
+  QScopedPointer<CMedIOHeader> ecatWithoutMainHeader(header);
+  QCOMPARE(int(header->headerFormat()), int(CMedIOHeader::ECATMainHeader));
+  QCOMPARE(double(static_cast<CECAT7MainHeader*>(header)->calibration_Factor()), 1.0);
+  QCOMPARE(int(static_cast<CECAT7MainHeader*>(header)->num_Frames()), 3);
+
+  // with their main header: its copy, with the calibration factor of the matrices and
+  // not linked to a file
+  QVERIFY(CMedIOData::mainHeaderFromMatrix(data, subHeader, ecat.mainHeader, CMedIOData::ECAT, 3, header) && header != NULL);
+  QScopedPointer<CMedIOHeader> ecatWithMainHeader(header);
+  QVERIFY(header != ecat.mainHeader && header->medIOData() == NULL);
+  QCOMPARE(static_cast<CECAT7MainHeader*>(header)->calibration_Factor(),
+           static_cast<CECAT7MainHeader*>(ecat.mainHeader)->calibration_Factor());
+  QVERIFY(static_cast<CECAT7MainHeader*>(ecat.mainHeader)->calibration_Factor() != 1.0f);
+  QCOMPARE(int(static_cast<CECAT7MainHeader*>(header)->num_Frames()), 3);
+
+  // the header of a NIfTI file has the attributes of the frame as first entry of "Frames"
+  const QJsonArray frames = withoutMainHeader->attributes().value("Frames").toArray();
+  QCOMPARE(frames.size(), 1);
+  QCOMPARE(frames.first().toObject(), subHeader.attributes());
+  QVERIFY(subHeader.attributes().isEmpty() == false);
+}
+
+// A matrix with oblique voxel axes (the NIfTI representation of a frame): the main header
+// of a format that stores them has these axes, the header of the other formats describes
+// the frame on the patient axes, as writeMatrix() of a file with the same settings stores
+// it, and FailOnOblique makes no header for them.
+void TestConversions::mainHeaderFromMatrixOblique()
+{
+  // a NIfTI file with the oblique frame, and its matrix in the NIfTI representation
+  const QString oblique = m_tmp.filePath("matrix-oblique-source.nii");
+  {
+    CMedIOHeader* header = NULL;
+    QVERIFY(CMedIOData::mainHeaderFromVolume(testVolume(ObliqueAffine), CMedIOData::NIFTI, 1, header) && header != NULL);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(oblique, CMedIOData::NIFTI));
+    QVERIFY(out.isNull() == false && out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader));
+    QVERIFY(out->writeVolume(testVolume(ObliqueAffine), 1));
+    out->close();
+  }
+  MemoryImage image;
+  QVERIFY(readIntoMemory(oblique, CMedIOData::NIFTI, image));
+  const QByteArray& data = *image.matrices.first();
+  const CMedIOHeader& subHeader = *image.subHeaders.first();
+
+  struct Case
+  {
+    const char* name;
+    CMedIOData::Format format;
+    CMedIOData::ObliqueHandling handling;
+    double tolerance;
+    bool made;       // a header is made
+    bool keeps;      // the file has the oblique axes
+    int nx, ny;      // dimensions of the frame in the file
+    const double (*affine)[4];
+  };
+  const Case cases[] = {
+    { "NIfTI", CMedIOData::NIFTI, CMedIOData::ResampleIfNeeded, 0.1, true, true, 4, 3, ObliqueAffine },
+    { "ECAT7 resampled", CMedIOData::ECAT, CMedIOData::ResampleIfNeeded, 0.1, true, false, 5, 5, ResampledAffine },
+    { "Interfile resampled", CMedIOData::Interfile, CMedIOData::ResampleIfNeeded, 0.1, true, false, 5, 5, ResampledAffine },
+    { "ECAT7 within the tolerance", CMedIOData::ECAT, CMedIOData::ResampleIfNeeded, 2.0, true, false, 4, 3, CenteredAffine },
+    { "ECAT7 refused", CMedIOData::ECAT, CMedIOData::FailOnOblique, 0.1, false, false, 0, 0, NULL },
+    { "NIfTI on the patient axes", CMedIOData::NIFTI, CMedIOData::ResampleAlways, 0.1, true, false, 5, 5, ResampledAffine }
+  };
+
+  for(unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++)
+  {
+    const Case& k = cases[c];
+    CMedIOHeader* header = reinterpret_cast<CMedIOHeader*>(1);
+    const bool made = CMedIOData::mainHeaderFromMatrix(data, subHeader, NULL, k.format, 1, header, k.handling,
+                                                       CMedIOVolume::Trilinear, k.tolerance);
+    QVERIFY2(made == k.made, k.name);
+    if(made == false)
+    {
+      QVERIFY2(header == NULL, k.name);
+      continue;
+    }
+    QVERIFY2(header != NULL, k.name);
+    QScopedPointer<CMedIOHeader> mainHeader(header);
+
+    // a file with the settings of the header takes the matrix
+    const QString name = m_tmp.filePath(QString("matrix-oblique-%1").arg(c)) +
+                         (k.format == CMedIOData::NIFTI ? ".nii" : (k.format == CMedIOData::ECAT ? ".v" : ".hv"));
+    {
+      QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name, k.format));
+      QVERIFY2(out.isNull() == false, k.name);
+      out->setObliqueHandling(k.handling);
+      out->setObliqueTolerance(k.tolerance);
+      QVERIFY2(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mainHeader), k.name);
+      QVERIFY2(out->writeMatrix(data, subHeader, 1), k.name);
+      out->close();
+    }
+
+    QScopedPointer<CMedIOData> in(openFile(name));
+    QVERIFY2(in.isNull() == false, k.name);
+    CMedIOVolume w;
+    QVERIFY2(in->readVolume(w, 1), k.name);
+    QVERIFY2(w.hasObliqueAxes() == k.keeps, k.name);
+    if(k.keeps)
+      compareObliquePositions(w);
+    else
+    {
+      QVERIFY2(w.reorient("LPI"), k.name);
+      compareAffine(w, k.affine, k.format);
+    }
+    if(QTest::currentTestFailed())
+      QFAIL(k.name);
+    QVERIFY2(w.dimension(0) == k.nx && w.dimension(1) == k.ny && w.dimension(2) == 2, k.name);
+  }
 }
 
 QTEST_GUILESS_MAIN(TestConversions)
