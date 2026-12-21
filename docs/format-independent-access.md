@@ -130,6 +130,32 @@ for(int k=0; k < frames.size(); k++) {
   out->writeVolume(volume, 1);                       // frames 1..3
   delete header;
   ```
+- `CMedIOData::mainHeaderFromMatrix(data, subHeader, matrixMainHeader, format, numFrames, header)`
+  makes the main header of a new file from a matrix and its headers, for a
+  program that holds an image in memory as matrices (e.g. the ECAT7 main
+  header, image sub headers and matrices of its frames) and has no source file
+  whose `readMainHeader()` could give it. It takes what `writeMatrix()` takes
+  and writes every writable format. The header has the geometry of the matrix,
+  the number of frames and the attributes of the main header of the matrix,
+  also those its header object only carries along (so an image read in the
+  ECAT7 representation keeps attributes an ECAT7 file would lose). An ECAT7
+  file gets the main header of ECAT7 matrices with its calibration factor, as
+  they are written unchanged. A NIfTI file stores all frames with the data
+  type and scaling of this matrix (pass float values if the frames differ)
+  and the frame attributes with its main header: the header has those of this
+  frame as first entry of `Frames`, give the others with `updateAttributes()`.
+  A matrix with oblique axes is handled as by `mainHeaderFromVolume()`:
+  ```cpp
+  // an image in memory: CECAT7MainHeader mainHeader, per frame a QByteArray and a CECAT7SubHeaderImage
+  QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting("new.hv"));
+  CMedIOHeader* header = NULL;
+  CMedIOData::mainHeaderFromMatrix(data[0], subHeaders[0], &mainHeader, out->dataFormat(), frames, header);
+  out->open(QIODevice::WriteOnly);
+  out->writeMainHeader(*header);
+  for(int f=0; f < frames; f++)
+    out->writeMatrix(data[f], subHeaders[f], f + 1, &mainHeader);
+  delete header;
+  ```
 - New files of any writable format: `CMedIODataFactory::formatOfFileName()`
   gives the format of a file name (`.v`, `.nii`, `.nii.gz`, `.hdr`, `.img`,
   `.syn`, `.hv`, `.h5`, `.hdf5`, `.hdf`, `.mnc`; a DICOM series is a directory, whose format has to be given:
@@ -218,9 +244,10 @@ the same center (reached at the corners of the volume).
 `CMedIOData::defaultObliqueHandling()`, `defaultResampleInterpolation()` and
 `defaultObliqueTolerance()`, which an application can set once at its start
 (`setDefaultObliqueHandling()` etc.; they are not synchronized between
-threads). `mainHeaderFromVolume()` uses them unless it is given the settings
-of the file the header is for, and so does `CNIFTIConverter` for NIfTI files
-converted into ECAT7 and Philips files.
+threads). `mainHeaderFromVolume()` and `mainHeaderFromMatrix()` use them
+unless they are given the settings of the file the header is for, and so
+does `CNIFTIConverter` for NIfTI files converted into ECAT7 and Philips
+files.
 
 ```cpp
 // an application that cannot work with oblique planes: every frame on the patient axes

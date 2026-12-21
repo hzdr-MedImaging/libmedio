@@ -349,6 +349,70 @@ class CMedIOData : public QFile {
                                      CMedIOVolume::Interpolation interpolation,
                                      double tolerance);
 
+    //! @brief main header for a new file, made from a matrix and its headers instead of
+    //!        a source file
+    //! @param matrixData voxel data of a frame of the image to be written, as passed to
+    //!        writeMatrix()
+    //! @param subHeader header describing the matrix (see readMatrix()); its type
+    //!        determines the format of the matrix
+    //! @param matrixMainHeader main header of the matrix format, as passed to
+    //!        writeMatrix(): ECAT7 (bed position, calibration factor; optional), Philips
+    //!        and microPET (required); the method fails if it is not a main header of the
+    //!        format of the matrix
+    //! @param format format of the new file: ECAT, NIFTI, Philips, Interfile, HDF5 or DICOM
+    //! @param numFrames number of frames the file will hold (NIfTI: volumes of dim[4])
+    //! @param mainHeader the new header (to be deleted by the caller); it is not linked
+    //!        to a file, call setMedIOData() before saving it
+    //! @return false (and mainHeader NULL) for a matrix that cannot be converted (see
+    //!         writeMatrix()), a format that cannot be written, a number of frames outside
+    //!         1..32767, or a matrix with oblique voxel axes that is not to be resampled
+    //!         (FailOnOblique)
+    //!
+    //! For a program that holds an image in memory as matrices with their headers, e.g.
+    //! the ECAT7 main header, image sub headers and matrices of its frames, and writes it
+    //! into a file of another format: the counterpart of readMainHeader(mainHeader, format)
+    //! of a source file. Write the header into the new file with writeMainHeader(), then
+    //! the frames with writeMatrix():
+    //!
+    //!   CMedIOHeader* header = NULL;
+    //!   CMedIOData::mainHeaderFromMatrix(data, ecatSubHeader, &ecatMainHeader, out->dataFormat(), frames, header);
+    //!   out->writeMainHeader(*header);
+    //!   out->writeMatrix(data, ecatSubHeader, 1, &ecatMainHeader);     // frames 1..n
+    //!
+    //! The header has the geometry of the matrix, the number of frames and the header
+    //! attributes of matrixMainHeader, converted as readMainHeader() in another format
+    //! converts them, also those the headers of the matrix format only carry along
+    //! (see CMedIOHeader::attributes()). The header of an ECAT7 file for ECAT7 matrices is
+    //! a copy of matrixMainHeader with the number of frames and planes, as writeMatrix()
+    //! writes these matrices unchanged: it keeps the calibration factor their values are
+    //! scaled with.
+    //!
+    //! The frame attributes of a matrix are stored when it is written with writeMatrix(),
+    //! as far as the format has a place for them. A NIfTI file stores them with its main
+    //! header ("Frames"): its header gets the attributes of this frame as the first entry;
+    //! give those of the other frames with updateAttributes() before the header is written.
+    //!
+    //! As with mainHeaderFromVolume(): a NIfTI file stores all frames with the data type
+    //! and scaling of this matrix, so that the other frames are converted into them and
+    //! writeMatrix() fails if their values do not fit (pass a matrix of float values if
+    //! the frames differ). A matrix with oblique voxel axes (NIfTI, HDF5 and DICOM
+    //! representations): ECAT, Philips and Interfile headers describe it on the patient
+    //! axes, as writeMatrix() of a file with the same settings stores it, with the default
+    //! settings (defaultObliqueHandling() etc.) or with those given. Philips files store
+    //! no position within the planes: the planes are centered.
+    static bool mainHeaderFromMatrix(const QByteArray& matrixData, const CMedIOHeader& subHeader,
+                                     const CMedIOHeader* matrixMainHeader, CMedIOData::Format format,
+                                     int numFrames, CMedIOHeader*& mainHeader);
+    static bool mainHeaderFromMatrix(const char* matrixData, unsigned int size, const CMedIOHeader& subHeader,
+                                     const CMedIOHeader* matrixMainHeader, CMedIOData::Format format,
+                                     int numFrames, CMedIOHeader*& mainHeader);
+    static bool mainHeaderFromMatrix(const QByteArray& matrixData, const CMedIOHeader& subHeader,
+                                     const CMedIOHeader* matrixMainHeader, CMedIOData::Format format,
+                                     int numFrames, CMedIOHeader*& mainHeader,
+                                     CMedIOData::ObliqueHandling handling,
+                                     CMedIOVolume::Interpolation interpolation,
+                                     double tolerance);
+
     //---------------------------------------------------------------------------------------
     // Writing new files of any writable format (ECAT7, NIfTI, Philips, Interfile, HDF5,
     // DICOM series of PET, CT and MR images): create the object

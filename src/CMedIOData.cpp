@@ -22,11 +22,13 @@
 
 #include "CMedIOData.h"
 #include "CMedIOHeader.h"
+#include "CMedIOHeaderDictionary.h"
 #include "CMedIOMatrix.h"
 #include "CMedIOVolume.h"
 #include "MedIOLimits.h"
 #include "CECATFile.h"
 #include "CECATMainHeader.h"
+#include "CECAT7MainHeader.h"
 #include "CNIFTIFile.h"
 #include "CNIFTIMainHeader.h"
 #include "CNIFTI1MainHeader.h"
@@ -42,6 +44,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QString>
 
 #include <climits>
@@ -411,6 +414,90 @@ bool CMedIOData::mainHeaderFromVolume(const CMedIOVolume& volume, CMedIOData::Fo
     if(MedIOMatrix::frameFromVolume(volume, f) && MedIOMatrix::alignFrame(f, format, options)) {
       f.mainHeader.setNum_Frames(static_cast<short>(numFrames));
       result = MedIOMatrix::mainHeaderFromFrame(f, format, NULL, mainHeader);
+    }
+  }
+
+  if(result == false) {
+    delete mainHeader;
+    mainHeader = NULL;
+  }
+
+  RETURN(result);
+  return result;
+}
+
+bool CMedIOData::mainHeaderFromMatrix(const QByteArray& matrixData, const CMedIOHeader& subHeader,
+                                      const CMedIOHeader* matrixMainHeader, CMedIOData::Format format,
+                                      int numFrames, CMedIOHeader*& mainHeader)
+{
+  return mainHeaderFromMatrix(matrixData, subHeader, matrixMainHeader, format, numFrames, mainHeader,
+                              defaultObliqueHandling(), defaultResampleInterpolation(), defaultObliqueTolerance());
+}
+
+bool CMedIOData::mainHeaderFromMatrix(const char* matrixData, unsigned int size, const CMedIOHeader& subHeader,
+                                      const CMedIOHeader* matrixMainHeader, CMedIOData::Format format,
+                                      int numFrames, CMedIOHeader*& mainHeader)
+{
+  ENTER();
+  int errorStatus = MERR_Ok;
+  mainHeader = NULL;
+  bool result = (matrixData != NULL) && matrixFitsByteArray(size, errorStatus) &&
+                mainHeaderFromMatrix(QByteArray::fromRawData(matrixData, static_cast<int>(size)), subHeader,
+                                     matrixMainHeader, format, numFrames, mainHeader);
+  RETURN(result);
+  return result;
+}
+
+bool CMedIOData::mainHeaderFromMatrix(const QByteArray& matrixData, const CMedIOHeader& subHeader,
+                                      const CMedIOHeader* matrixMainHeader, CMedIOData::Format format,
+                                      int numFrames, CMedIOHeader*& mainHeader,
+                                      CMedIOData::ObliqueHandling handling,
+                                      CMedIOVolume::Interpolation interpolation, double tolerance)
+{
+  ENTER();
+  bool result = false;
+  mainHeader = NULL;
+
+  if(numFrames < 1 || numFrames > SHRT_MAX) {
+    E("invalid number of frames %d", numFrames);
+  } else if(std::isfinite(tolerance) == false || tolerance < 0.0) {
+    E("invalid tolerance for oblique voxel axes (%g voxels)", tolerance);
+  } else if(MedIOMatrix::mainHeaderFitsMatrix(subHeader, matrixMainHeader) == false) {
+    E("the main header does not belong to the format of the matrix");
+  } else {
+    MedIOMatrix::ObliqueOptions options;
+    options.handling = handling;
+    options.interpolation = interpolation;
+    options.tolerance = tolerance;
+
+    // the matrix as frame of an ECAT7 file, the common representation of the formats
+    // (see CMedIOMatrix.h), with the attributes of its headers. Oblique axes: the header
+    // of the frame as writeMatrix() brings it onto the patient axes
+    CMedIOFrame f;
+    if(MedIOMatrix::frameFromMatrix(matrixData, subHeader, matrixMainHeader, f) &&
+       MedIOMatrix::alignFrame(f, format, options)) {
+      f.mainHeader.setNum_Frames(static_cast<short>(numFrames));
+      if(format == CMedIOData::ECAT && MedIOMatrix::headerDataFormat(subHeader) == CMedIOData::ECAT &&
+         matrixMainHeader != NULL) {
+        // ECAT7 matrices are written into an ECAT7 file unchanged (writeMatrix()), with
+        // their stored values and scale factors: the file needs the main header they
+        // belong to, with its calibration factor (the header of the frame has the
+        // factor 1, as the scale factors of its volume include it)
+        CECAT7MainHeader* ecat = new CECAT7MainHeader(*static_cast<const CECAT7MainHeader*>(matrixMainHeader));
+        ecat->setMedIOData(NULL);
+        ecat->setNum_Frames(static_cast<short>(numFrames));
+        ecat->setNum_Planes(static_cast<short>(f.volume.dimension(2)));
+        mainHeader = ecat;
+        result = true;
+      } else {
+        result = MedIOMatrix::mainHeaderFromFrame(f, format, NULL, mainHeader) && mainHeader != NULL;
+      }
+
+      // a NIfTI file stores the frame attributes with its main header: those of this
+      // frame, as the NIfTI representation of a frame has them (readMatrix())
+      if(result && format == CMedIOData::NIFTI && f.frameAttributes.isEmpty() == false)
+        mainHeader->updateAttributes(QJsonObject{{QString::fromLatin1(CMedIOHeaderDictionary::FramesKey),
+                                                  QJsonArray{f.frameAttributes}}});
     }
   }
 
