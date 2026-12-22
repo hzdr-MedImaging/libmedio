@@ -854,18 +854,27 @@ slice (with [compression](#compression): its pixel data as RLE Lossless):
   formats keep the values and their time.
 
 Limits of what is written, known from checking the series with `dciodvfy`
-(dicom3tools):
+(dicom3tools 1.00.snapshot.20240118; other versions may report more or less):
 
 - A radionuclide that is no PET radionuclide of DICOM (PS3.16 CID 4020 has no
   code for it, e.g. La-133) and is given by its name only is written as a code
   item without code value, as codes are not made up.
 - Number of Time Slices is not written for series that are not dynamic: PS3.3
   requires it for dynamic series, and `dciodvfy` reports it as an error in
-  others (the series of some scanners have it with the value 1). Acquisition
+  others (the series of some scanners have it with the value 1). In the same
+  way Number of R-R Intervals and Number of Time Slots are only written for
+  gated series, also if the source has them. Acquisition
   Number is an element of the source, it is not made up.
 - Patient Position of the attributes is written next to the Patient
   Orientation Code Sequence, which a PET series always has (without items if
-  the attributes do not give it), as scanners do it.
+  the attributes do not give it), as scanners do it. PS3.3 C.7.3.1 only
+  allows it without that sequence, and `dciodvfy` reports it as an error
+  ("Shall not be present when PatientOrientationCodeSequence is present"). It
+  is kept nevertheless, as programs read the position of the patient from it.
+- Laterality is an element of the source, it is not made up. It is required if
+  the examined body part is a paired one, which is not known of an image
+  without Body Part Examined: `dciodvfy` reports it as missing in images that
+  have neither.
 - Images of ECAT7 files have no `DecayCorrection` attribute: they are written
   with Decay Correction `NONE` and without Decay Factor unless the attributes
   are set.
