@@ -36,6 +36,7 @@
 #include <CPhilipsMainHeader.h>
 #include <CPhilipsSubHeader.h>
 #include <CConcordeImage.h>
+#include <CDicomMainHeader.h>
 #include <CNIFTIFile.h>
 #include <CNIFTIMainHeader.h>
 #include <CNIFTI1MainHeader.h>
@@ -160,6 +161,7 @@ class TestMedIOAttributes : public QObject
     void conversionPhilipsNifti();
     void conversionConcordeEcat();
     void conversionConcordeSubject();
+    void updateSections();
     void conversionEcatFrames();
 
   private:
@@ -2159,6 +2161,42 @@ void TestMedIOAttributes::conversionConcordeSubject()
     QCOMPARE(mh->attribute("StudyID").toString(), QString("S-1"));
     QCOMPARE(mh->attributes()["microPET"].toObject()["subject_genus"].toString(), QString::fromLatin1(genus));
   }
+}
+
+// updateAttributes(): the section of the native fields of the format of the header is
+// changed field by field, all other sections are replaced as a whole
+void TestMedIOAttributes::updateSections()
+{
+  const QJsonObject dicom{{"Modality", "PT"}, {"StudyTime", "120000"}, {"SeriesNumber", 4}};
+
+  CECAT7MainHeader ecat(NULL, CECATMainHeader::ECAT7_Volume16);
+  CDicomMainHeader series;
+  foreach(CMedIOHeader* header, QList<CMedIOHeader*>() << &ecat << &series) {
+    QVERIFY(header->updateAttributes(QJsonObject{{"PatientID", "P-1"}, {"DICOM", dicom}}));
+    QCOMPARE(header->attribute("DICOM").toObject(), dicom);
+
+    // one element given back with the whole section
+    QJsonObject section = header->attribute("DICOM").toObject();
+    section["Modality"] = "CT";
+    QVERIFY(header->setAttribute("DICOM", section));
+    QCOMPARE(header->attribute("DICOM").toObject(),
+             (QJsonObject{{"Modality", "CT"}, {"StudyTime", "120000"}, {"SeriesNumber", 4}}));
+
+    // the element alone replaces the section, the other keys are kept
+    QVERIFY(header->updateAttributes(QJsonObject{{"DICOM", QJsonObject{{"Modality", "MR"}}}}));
+    QCOMPARE(header->attribute("DICOM").toObject(), (QJsonObject{{"Modality", "MR"}}));
+    QCOMPARE(header->attribute("PatientID").toString(), QString("P-1"));
+
+    // null removes it
+    QVERIFY(header->setAttribute("DICOM", QJsonValue(QJsonValue::Null)));
+    QVERIFY(header->attributes().contains("DICOM") == false);
+  }
+
+  // the native fields of the format of the header
+  QVERIFY(ecat.updateAttributes(QJsonObject{{"ECAT7", QJsonObject{{"Study_Type", "study"}, {"Operator_Name", "operator"}}}}));
+  QVERIFY(ecat.updateAttributes(QJsonObject{{"ECAT7", QJsonObject{{"Study_Type", "other"}}}}));
+  QCOMPARE(QString(ecat.study_Type()), QString("other"));
+  QCOMPARE(QString(ecat.operator_Name()), QString("operator"));
 }
 
 void TestMedIOAttributes::conversionEcatFrames()
