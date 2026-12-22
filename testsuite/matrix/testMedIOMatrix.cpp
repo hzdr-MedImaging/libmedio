@@ -457,6 +457,10 @@ class TestMedIOMatrix : public QObject
     void niftiVolumeTiming();
     void niftiTimingKeepsMetadata();
     void niftiTimingWithAttributes();
+    void niftiFrameAttributes_data();
+    void niftiFrameAttributes();
+    void niftiFrameAttributesGiven();
+    void niftiFrameAttributesMissing();
 
     void philipsDatasets_data();
     void philipsDatasets();
@@ -1684,6 +1688,228 @@ void TestMedIOMatrix::niftiTimingWithAttributes()
   for(int k=0; k < 3; k++) {
     QCOMPARE(s[k].toDouble(), start[k]);
     QCOMPARE(d[k].toDouble(), duration[k]);
+  }
+}
+
+//---------------------------------------------------------------------------------------------
+// The attributes of the frames of a NIfTI file written frame by frame: stored with every
+// frame the main header has no entry in "Frames" for.
+// Expected values: the decay factors of the ECAT7 sub headers (data/ecat/pet-dynamic.v.json).
+
+static const double dynamicDecay[3] = { 1.00158, 1.00633, 1.01431 };
+
+// the decay factors and voxels of a NIfTI file with the frames of the volumes given
+static void checkFrameAttributes(const QString& path, const QList<CMedIOVolume>& volumes)
+{
+  QScopedPointer<CMedIOData> in(CMedIODataFactory::create(path));
+  QVERIFY(in.isNull() == false && in->open(QIODevice::ReadOnly));
+  QCOMPARE(in->frameNumbers().size(), 3);
+  for(int f=0; f < 3; f++) {
+    CMedIOVolume v;
+    QVERIFY(in->readVolume(v, f + 1));
+    QVERIFY(approx(v.attributes()["DecayFactor"].toDouble(), dynamicDecay[f], 1e-5));
+    QCOMPARE(v.frameStart(), volumes[f].frameStart());
+    QCOMPARE(v.frameDuration(), volumes[f].frameDuration());
+    QVERIFY(v.reorient("LPI"));
+    QCOMPARE(v.voxelCount(), volumes[f].voxelCount());
+    for(qint64 i=0; i < v.voxelCount(); i += 7)
+      QCOMPARE(static_cast<float>(v.value(i)), static_cast<float>(volumes[f].value(i)));
+
+    // the representations of the frame
+    foreach(CMedIOData::Format format, QList<CMedIOData::Format>() << CMedIOData::ECAT << CMedIOData::NIFTI) {
+      QByteArray* data = NULL;
+      CMedIOHeader* header = NULL;
+      QVERIFY(in->readMatrix(data, header, format, f + 1));
+      QScopedPointer<QByteArray> dataGuard(data);
+      QScopedPointer<CMedIOHeader> headerGuard(header);
+      QJsonObject attributes = header->attributes();
+      if(format == CMedIOData::NIFTI) {
+        QCOMPARE(attributes["Frames"].toArray().size(), 1);
+        attributes = attributes["Frames"].toArray().first().toObject();
+      }
+      QVERIFY(approx(attributes["DecayFactor"].toDouble(), dynamicDecay[f], 1e-5));
+    }
+  }
+}
+
+void TestMedIOMatrix::niftiFrameAttributes_data()
+{
+  QTest::addColumn<QString>("suffix");
+  QTest::addColumn<bool>("nifti2");
+  QTest::addColumn<bool>("volumes");        // writeVolume(), writeMatrix() otherwise
+  QTest::addColumn<QList<int> >("order");
+
+  const QList<int> ascending = QList<int>() << 0 << 1 << 2, mixed = QList<int>() << 2 << 0 << 1;
+  QTest::newRow("nii, matrices")              << ".nii"    << false << false << ascending;
+  QTest::newRow("nii, volumes")               << ".nii"    << false << true  << ascending;
+  QTest::newRow("nii, matrices, other order") << ".nii"    << false << false << mixed;
+  QTest::newRow("nii, volumes, other order")  << ".nii"    << false << true  << mixed;
+  QTest::newRow("NIfTI-2, volumes")           << ".nii"    << true  << true  << ascending;
+  QTest::newRow("nii.gz, matrices")           << ".nii.gz" << false << false << ascending;
+  QTest::newRow("hdr/img, matrices")          << ".hdr"    << false << false << ascending;
+  QTest::newRow("hdr/img, volumes")           << ".hdr"    << false << true  << mixed;
+}
+
+void TestMedIOMatrix::niftiFrameAttributes()
+{
+  QFETCH(QString, suffix);
+  QFETCH(bool, nifti2);
+  QFETCH(bool, volumes);
+  QFETCH(QList<int>, order);
+
+  CECATFile in(medioTestDataDir() + "/ecat/pet-dynamic.v");
+  QVERIFY(in.open(QIODevice::ReadOnly));
+  CMedIOHeader* source = NULL;
+  QVERIFY(static_cast<CMedIOData&>(in).readMainHeader(source));
+  QScopedPointer<CMedIOHeader> sourceGuard(source);
+  // the frames as volumes and as ECAT7 matrices with their headers, of physical float values
+  QList<CMedIOVolume> frames;
+  QList<CECAT7SubHeaderImage> subHeaders;
+  for(int f=0; f < 3; f++) {
+    CMedIOVolume v;
+    QVERIFY(in.readVolume(v, f + 1));
+    QVERIFY(v.convertToPhysicalValues());
+    QCOMPARE(v.dataType(), CMedIOVolume::Float32);
+    frames << v;
+    CECATSubHeader* sh = NULL;
+    QVERIFY(in.readSubHeader(sh, f + 1));
+    QScopedPointer<CECATSubHeader> shGuard(sh);
+    CECAT7SubHeaderImage s(*static_cast<CECAT7SubHeaderImage*>(sh));
+    s.setMedIOData(NULL);
+    s.setData_Type(CECATSubHeader::IEEEFloat);
+    s.setScale_Factor(1.0f);
+    subHeaders << s;
+  }
+
+  const QString path = tmpFile(QString("frame-attributes-%1%2")
+                               .arg(QString(QTest::currentDataTag()).replace(QRegularExpression("[^A-Za-z0-9]"), "_"), suffix));
+  {
+    CNIFTIFile out(path, nifti2 ? CNIFTIMainHeader::NIFTI2 : CNIFTIMainHeader::NIFTI1);
+    QVERIFY(out.open(QIODevice::WriteOnly));
+    CMedIOHeader* made = NULL;
+    if(volumes) {
+      // a header without any frame attributes
+      QVERIFY(CMedIOData::mainHeaderFromVolume(frames.first(), CMedIOData::NIFTI, 3, made));
+    } else {
+      // a header made from the first frame, with the entry of this frame
+      QVERIFY(CMedIOData::mainHeaderFromMatrix(frames[0].data(), subHeaders[0], NULL, CMedIOData::NIFTI, 3, made));
+    }
+    QScopedPointer<CMedIOHeader> madeGuard(made);
+    QScopedPointer<CNIFTIMainHeader> header(out.createEmptyHeader());
+    if(nifti2) {
+      QVERIFY(header->convertFrom(source, &subHeaders[0]));
+      CNIFTI2MainHeader* h = static_cast<CNIFTI2MainHeader*>(header.data());
+      h->setDataType(16);
+      h->setBit_Pix(32);
+      h->setScl_Slope(1.0);
+      h->setScl_Inter(0.0);
+      QCOMPARE(static_cast<int>(h->dim(4)), 3);
+      QVERIFY(out.writeMainHeader(*h));
+    } else {
+      QVERIFY(static_cast<CMedIOData&>(out).writeMainHeader(*made));
+    }
+
+    foreach(int f, order) {
+      if(volumes) {
+        QVERIFY(out.writeVolume(frames[f], f + 1));
+      } else {
+        QVERIFY(static_cast<CMedIOData&>(out).writeMatrix(frames[f].data(), subHeaders[f], f + 1));
+      }
+    }
+    out.close();
+  }
+
+  checkFrameAttributes(path, frames);
+  if(QTest::currentTestFailed()) return;
+
+  // the entries of all frames, also as BIDS key for other tools
+  QScopedPointer<CMedIOData> written(CMedIODataFactory::create(path));
+  CMedIOHeader* mh = NULL;
+  QVERIFY(written->open(QIODevice::ReadOnly) && written->readMainHeader(mh));
+  QScopedPointer<CMedIOHeader> mhGuard(mh);
+  QCOMPARE(mh->attributes()["Frames"].toArray().size(), 3);
+  if(suffix == ".nii") {
+    const QJsonArray decay = rawJsonExtension(path)["DecayCorrectionFactor"].toArray();
+    QCOMPARE(decay.size(), 3);
+    for(int f=0; f < 3; f++)
+      QVERIFY(approx(decay[f].toDouble(), dynamicDecay[f], 1e-5));
+  }
+}
+
+// the entries the main header has are kept, also if there are values of all frames in the
+// keys of other tools instead of "Frames"
+void TestMedIOMatrix::niftiFrameAttributesGiven()
+{
+  CECATFile in(medioTestDataDir() + "/ecat/pet-dynamic.v");
+  QVERIFY(in.open(QIODevice::ReadOnly));
+  QList<CMedIOVolume> frames;
+  for(int f=0; f < 3; f++) {
+    CMedIOVolume v;
+    QVERIFY(in.readVolume(v, f + 1));
+    QVERIFY(v.convertToPhysicalValues());
+    frames << v;
+  }
+
+  const QString path = tmpFile("frame-attributes-given.nii");
+  {
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(path));
+    CMedIOHeader* header = NULL;
+    QVERIFY(CMedIOData::mainHeaderFromVolume(frames.first(), CMedIOData::NIFTI, 3, header));
+    QScopedPointer<CMedIOHeader> guard(header);
+    QVERIFY(header->updateAttributes(QJsonObject{{"Frames", QJsonArray{QJsonObject(), QJsonObject{{"DecayFactor", 7.5}}}}}));
+    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*header));
+    for(int f=0; f < 3; f++)
+      QVERIFY(out->writeVolume(frames[f], f + 1));
+    out->close();
+  }
+  QScopedPointer<CMedIOData> written(CMedIODataFactory::create(path));
+  QVERIFY(written->open(QIODevice::ReadOnly));
+  const double expected[3] = { dynamicDecay[0], 7.5, dynamicDecay[2] };
+  for(int f=0; f < 3; f++) {
+    CMedIOVolume v;
+    QVERIFY(written->readVolume(v, f + 1));
+    QVERIFY(approx(v.attributes()["DecayFactor"].toDouble(), expected[f], 1e-5));
+  }
+}
+
+// a file whose "Frames" only has the first frame, as earlier versions wrote it: the other
+// frames have no attributes, not those of the first one
+void TestMedIOMatrix::niftiFrameAttributesMissing()
+{
+  const QString path = tmpFile("frame-attributes-missing.nii");
+  {
+    CECATFile in(medioTestDataDir() + "/ecat/pet-dynamic.v");
+    QVERIFY(in.open(QIODevice::ReadOnly));
+    CMedIOVolume v;
+    QVERIFY(in.readVolume(v, 1));
+    QVERIFY(v.convertToPhysicalValues());
+    v.setAttributes(QJsonObject());
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(path));
+    CMedIOHeader* header = NULL;
+    QVERIFY(CMedIOData::mainHeaderFromVolume(v, CMedIOData::NIFTI, 3, header));
+    QScopedPointer<CMedIOHeader> guard(header);
+    QVERIFY(header->updateAttributes(QJsonObject{{"Frames", QJsonArray{QJsonObject{{"DecayFactor", 7.5}}}}}));
+    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*header));
+    for(int f=0; f < 3; f++)
+      QVERIFY(out->writeVolume(v, f + 1));
+    out->close();
+  }
+
+  QString error;
+  const QString ecat = tmpFile("frame-attributes-missing.v");
+  QVERIFY2(CNIFTIConverter::niftiToEcat(path, ecat, &error), qPrintable(error));
+  foreach(const QString& name, QStringList() << path << ecat) {
+    QScopedPointer<CMedIOData> file(CMedIODataFactory::create(name));
+    QVERIFY(file->open(QIODevice::ReadOnly));
+    for(int f=0; f < 3; f++) {
+      QByteArray* data = NULL;
+      CMedIOHeader* header = NULL;
+      QVERIFY(file->readMatrix(data, header, CMedIOData::ECAT, f + 1));
+      QScopedPointer<QByteArray> dataGuard(data);
+      QScopedPointer<CMedIOHeader> headerGuard(header);
+      QCOMPARE(static_cast<CECAT7SubHeaderImage*>(header)->decay_Corr_Fctr() == 7.5f, f == 0);
+      QCOMPARE(header->attribute("DecayFactor").toDouble() == 7.5, f == 0);
+    }
   }
 }
 

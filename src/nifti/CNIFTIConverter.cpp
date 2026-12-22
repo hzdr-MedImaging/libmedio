@@ -782,7 +782,9 @@ bool loadNifti(const QString& niftiFileName, EcatImage& image, QString* error)
 
     CECAT7SubHeaderImage* subHeader = new CECAT7SubHeaderImage(&image.ecatFile);
     image.subHeaders.append(subHeader);
-    if(subHeader->convertFrom(NULL, headerPtr) == false)
+    // (the conversion takes the attributes of the first entry of "Frames")
+    QScopedPointer<CNIFTIMainHeader> frameHeader(f > 0 ? MedIOMatrix::niftiHeaderOfFrame(headerPtr, f) : NULL);
+    if(subHeader->convertFrom(NULL, frameHeader.isNull() ? headerPtr : frameHeader.data()) == false)
       return fail(error, "unable to convert the NIfTI header of " + niftiFileName);
     // the geometry of the frame on the patient axes
     if(aligned.isEmpty() == false)

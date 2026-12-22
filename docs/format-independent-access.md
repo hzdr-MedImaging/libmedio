@@ -114,8 +114,8 @@ for(int k=0; k < frames.size(); k++) {
   `readVolume()` sets them and `writeVolume()` stores those the format of the
   file has a place for (ECAT7: `DecayFactor`; Philips: `DeadTimeFactor`;
   HDF5: both and `FrameReferenceTime`; DICOM series: all of them and the
-  section `DICOM` of the frame; Interfile: none; NIfTI files store
-  the frame attributes with their main header), so that frames keep them
+  section `DICOM` of the frame; Interfile: none; NIfTI: all of them, for
+  frames without an entry in `Frames` of the main header, see below), so that frames keep them
   through a conversion. The volume itself wins: its frame duration and the
   native fields of the format written are not taken from the attributes.
 - `CMedIOData::mainHeaderFromVolume(volume, format, numFrames, header)` makes
@@ -147,8 +147,13 @@ for(int k=0; k < frames.size(); k++) {
   file gets the main header of ECAT7 matrices with its calibration factor, as
   they are written unchanged. A NIfTI file stores all frames with the data
   type and scaling of this matrix (pass float values if the frames differ)
-  and the frame attributes with its main header: the header has those of this
-  frame as first entry of `Frames`, give the others with `updateAttributes()`.
+  and the frame attributes in `Frames` of its main header: the header has those
+  of this frame as first entry, `writeMatrix()` and `writeVolume()` add those
+  of the other frames. An entry the header has is kept, so all of them can also
+  be given with `updateAttributes()` before the header is written. The room
+  for the entries of all frames is made when the first frame is written, like
+  the attributes of this frame; attributes that do not fit into it (e.g. if the
+  first frame has none) are not stored, with a warning.
   A matrix with oblique axes is handled as by `mainHeaderFromVolume()`:
   ```cpp
   // an image in memory: CECAT7MainHeader mainHeader, per frame a QByteArray and a CECAT7SubHeaderImage

@@ -241,6 +241,11 @@ void setNiftiFrameTiming(CNIFTIMainHeader* header, double start, double duration
 //! single volume, from the given sub header)
 QJsonObject niftiAttributesOfSource(const CMedIOHeader* mainHeader, const CMedIOHeader* subHeader, int volumes);
 
+//! copy of a NIfTI main header with the attributes of volume frame (0-based) as the only
+//! entry of "Frames" (without the key if it has none), as the NIfTI representation of a
+//! frame has them; the conversions of a NIfTI header take the first entry
+CNIFTIMainHeader* niftiHeaderOfFrame(const CNIFTIMainHeader* header, int frame);
+
 //! store the start time and duration (s) of volume frame (1-based) in the
 //! metadata header extensions of a NIfTI file whose main header was written
 //! (see CNIFTIFile::writeMatrix(data, frame, start, duration)); false if the

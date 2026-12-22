@@ -389,8 +389,11 @@ class CMedIOData : public QFile {
     //!
     //! The frame attributes of a matrix are stored when it is written with writeMatrix(),
     //! as far as the format has a place for them. A NIfTI file stores them with its main
-    //! header ("Frames"): its header gets the attributes of this frame as the first entry;
-    //! give those of the other frames with updateAttributes() before the header is written.
+    //! header ("Frames"): its header gets the attributes of this frame as the first entry,
+    //! writeMatrix() and writeVolume() add those of the frames that have none. An entry the
+    //! header has is kept: all of them can also be given with updateAttributes() before the
+    //! header is written, e.g. if later frames have much larger attributes than the first
+    //! one written, whose size gives the room made for them.
     //!
     //! As with mainHeaderFromVolume(): a NIfTI file stores all frames with the data type
     //! and scaling of this matrix, so that the other frames are converted into them and

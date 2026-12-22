@@ -57,6 +57,21 @@
 
 namespace MedIOMatrix {
 
+CNIFTIMainHeader* niftiHeaderOfFrame(const CNIFTIMainHeader* header, int frame)
+{
+  CNIFTIMainHeader* copy = static_cast<CNIFTIMainHeader*>(header->clone());
+  if(copy == NULL)
+    return NULL;
+
+  const QString key = QString::fromLatin1(CMedIOHeaderDictionary::FramesKey);
+  const QJsonObject attributes = header->attributes().value(key).toArray().at(frame).toObject();
+  if(attributes.isEmpty())
+    copy->updateAttributes(QJsonObject{{key, QJsonValue(QJsonValue::Null)}});
+  else
+    copy->updateAttributes(QJsonObject{{key, QJsonArray{attributes}}});
+  return copy;
+}
+
 namespace {
 
 const unsigned niftiTypes = typeBit(CMedIOVolume::UInt8) | typeBit(CMedIOVolume::Int8) |
@@ -172,7 +187,10 @@ bool niftiFrame(const CNIFTIMainHeader* header, const CMedIOVolume& volume, cons
     return false;
   }
 
-  if(frame.mainHeader.convertFrom(header, NULL) == false || frame.subHeader.convertFrom(NULL, header) == false) {
+  // (the conversion of the sub header takes the attributes of the first entry of "Frames")
+  QScopedPointer<CNIFTIMainHeader> frameHeader(f > 0 ? niftiHeaderOfFrame(header, f) : NULL);
+  if(frame.mainHeader.convertFrom(header, NULL) == false ||
+     frame.subHeader.convertFrom(NULL, frameHeader.isNull() ? header : frameHeader.data()) == false) {
     E("unable to convert the NIfTI header");
     return false;
   }
@@ -393,7 +411,9 @@ void niftiTimingOf(const H* h, double& start, double& duration)
 // at the end of the header file (header/image pairs). A single file whose
 // voxel data starts directly behind the header gets room for the timing of
 // all volumes when its first volume is written: vox_offset is moved behind
-// it. Other extensions than those of the metadata are never overwritten.
+// it. The attributes of the frames are stored in the same way in "Frames" of
+// the JSON, for every volume the main header has no entry for. Other
+// extensions than those of the metadata are never overwritten.
 
 // number of volumes with a timing of their own (ECATGeometryFromNIFTI::frames)
 template <class H>
@@ -413,9 +433,83 @@ bool writeMetadataExtensions(CNIFTIFile* file, const H* h, const QJsonObject& js
          file->seek(h->rawDataSize()) && file->write(extension) == extension.size();
 }
 
-// store the timing of volume frame (1-based) in the JSON metadata of the file
+// the longest JSON of an entry of "Frames" like the given one: numbers may take up to 24
+// characters (see NIFTIExtensions::reservedSize())
+QJsonValue widestValue(const QJsonValue& value)
+{
+  if(value.isDouble())
+    return QJsonValue(-1.2345678901234567e-300);
+  if(value.isObject()) {
+    QJsonObject object = value.toObject();
+    foreach(const QString& key, object.keys())
+      object[key] = widestValue(object.value(key));
+    return object;
+  }
+  if(value.isArray()) {
+    QJsonArray array;
+    foreach(const QJsonValue& v, value.toArray())
+      array.append(widestValue(v));
+    return array;
+  }
+  return value;
+}
+
+// bytes reserved for texts of later frames that are longer than those of the first one
+const int FrameTextReserve = 256;
+
+// add the attributes of volume frame (1-based) to "Frames" of the metadata, if it has no
+// entry for it. reserve is the metadata with the room the missing entries of all volumes may
+// take (like the entry of this frame). Returns true if the attributes were added.
+bool addFrameAttributes(QJsonObject& json, QJsonObject& reserve, int volumes, short frame, const QJsonObject& attributes)
+{
+  reserve = json;
+
+  // the values of all frames in the keys of other tools stay valid
+  const QString key = QString::fromLatin1(CMedIOHeaderDictionary::FramesKey);
+  if(json.contains(key) == false && (json.contains("DecayCorrectionFactor") || json.value("FrameReferenceTime").isArray()))
+    return false;
+
+  QJsonArray frames = json.value(key).toArray();
+  if(frames.size() > volumes)
+    return false;
+  while(frames.size() < volumes)
+    frames.append(QJsonObject());
+
+  const QJsonObject present = frames[frame - 1].toObject();
+  const bool add = present.isEmpty() && attributes.isEmpty() == false;
+  const QJsonObject entry = present.isEmpty() ? attributes : present;
+  if(entry.isEmpty())
+    return false;
+  if(add) {
+    frames[frame - 1] = attributes;
+    json[key] = frames;
+    MedIOHeaderMapping::setBidsDecayFactors(json);
+  }
+
+  QJsonObject widest = widestValue(entry).toObject();
+  widest["reserve"] = QString(FrameTextReserve, QChar('x'));
+  QJsonArray decay;
+  bool missing = false;
+  for(int i=0; i < volumes; i++) {
+    if(frames[i].toObject().isEmpty()) {
+      frames[i] = widest;
+      missing = true;
+    }
+    decay.append(widestValue(0.0));
+  }
+  if(missing) {
+    reserve = json;
+    reserve[key] = frames;
+    reserve["DecayCorrectionFactor"] = decay;
+  }
+  return add;
+}
+
+// store the timing of volume frame (1-based) in the JSON metadata of the file, and its
+// attributes, if the metadata has none for it and there is room for them
 template <class H>
-bool storeFrameTiming(CNIFTIFile* file, H* h, short frame, double start, double duration)
+bool storeFrameTiming(CNIFTIFile* file, H* h, short frame, double start, double duration,
+                      const QJsonObject& attributes = QJsonObject())
 {
   const int volumes = timingVolumes(h);
   if(frame < 1 || frame > volumes)
@@ -478,19 +572,32 @@ bool storeFrameTiming(CNIFTIFile* file, H* h, short frame, double start, double 
   durations[frame - 1] = duration;
   json["FrameTimesStart"] = starts;
   json["FrameDuration"] = durations;
-  const qint64 needed = NIFTIExtensions::metadataExtensions(json, h->byteOrder() != QSysInfo::ByteOrder).size();
+  const bool swap = (h->byteOrder() != QSysInfo::ByteOrder);
+  const qint64 neededTiming = NIFTIExtensions::metadataExtensions(json, swap).size();
+  qint64 needed = neededTiming;
+
+  // the attributes of the frame: the room for those of all volumes is made with the first one
+  const QJsonObject timingOnly = json;
+  QJsonObject reserveJson;
+  const bool withAttributes = addFrameAttributes(json, reserveJson, volumes, frame, attributes);
+  if(withAttributes)
+    needed = NIFTIExtensions::metadataExtensions(json, swap).size();
+  const qint64 wanted = (reserveJson == json) ? needed : NIFTIExtensions::reservedSize(reserveJson, volumes);
 
   // room for the extensions: up to vox_offset (single file) or as before (pair)
   qint64 room = 0;
   if(file->isPair()) {
     room = qMax(static_cast<qint64>(0), file->size() - headerSize - 4);
     if(room == 0 || (filling && room < needed))
-      room = qMax(needed, NIFTIExtensions::reservedSize(json, volumes));
+      room = qMax(needed, NIFTIExtensions::reservedSize(reserveJson, volumes));
   } else {
     room = voxOffset - headerSize - 4;
-    if((extensions == false || filling) && room < needed && file->size() <= voxOffset) {
-      // no voxel data yet: move the voxel data behind the room for the timing of all volumes
-      room = qMax(needed, NIFTIExtensions::reservedSize(json, volumes));
+    // (a vox_offset given with room for the timing is kept)
+    const bool larger = filling ? (room < qMax(needed, wanted)) : (extensions == false && room < neededTiming);
+    if(larger && file->size() <= voxOffset) {
+      // no voxel data yet: move the voxel data behind the room for the timing (and the
+      // attributes) of all volumes
+      room = qMax(needed, NIFTIExtensions::reservedSize(reserveJson, volumes));
       room += (16 - room % 16) % 16;
       h->setVox_Offset(headerSize + 4 + room);
       h->setMedIOData(file);
@@ -499,6 +606,13 @@ bool storeFrameTiming(CNIFTIFile* file, H* h, short frame, double start, double 
         return false;
       }
     }
+  }
+
+  // the attributes do not fit any more: the timing alone
+  if(withAttributes && room < needed) {
+    W("no room for the attributes of frame %d in the NIfTI file, they are not stored", frame);
+    json = timingOnly;
+    needed = neededTiming;
   }
 
   if(room < needed || room % 16 != 0) {
@@ -955,9 +1069,9 @@ bool writeNiftiFrame(CNIFTIFile* file, short frame, const CMedIOFrame& f)
   // timing of the volume (JSON metadata), before the voxel data is written
   // (vox_offset may still be moved for it, see storeFrameTiming())
   if(h->mainHeaderType() == CNIFTIMainHeader::NIFTI1MainHeader)
-    storeFrameTiming(file, static_cast<CNIFTI1MainHeader*>(h), frame, v.frameStart(), v.frameDuration());
+    storeFrameTiming(file, static_cast<CNIFTI1MainHeader*>(h), frame, v.frameStart(), v.frameDuration(), f.frameAttributes);
   else
-    storeFrameTiming(file, static_cast<CNIFTI2MainHeader*>(h), frame, v.frameStart(), v.frameDuration());
+    storeFrameTiming(file, static_cast<CNIFTI2MainHeader*>(h), frame, v.frameStart(), v.frameDuration(), f.frameAttributes);
 
   bool result = file->writeMatrix(data, frame);
 

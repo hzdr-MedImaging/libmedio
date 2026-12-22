@@ -363,6 +363,14 @@ QJsonObject niftiJson(const QJsonObject& attributes)
       json["ImageDecayCorrectionTime"] = static_cast<double>(injection - scan);
   }
 
+  setBidsDecayFactors(json);
+
+  LEAVE();
+  return json;
+}
+
+void setBidsDecayFactors(QJsonObject& json)
+{
   const QJsonArray frames = json.value(CMedIOHeaderDictionary::FramesKey).toArray();
   QJsonArray decay;
   for(int i=0; i < frames.size(); i++) {
@@ -373,11 +381,10 @@ QJsonObject niftiJson(const QJsonObject& attributes)
     }
     decay.append(factor);
   }
-  if(decay.isEmpty() == false)
+  if(decay.isEmpty())
+    json.remove("DecayCorrectionFactor");
+  else
     json["DecayCorrectionFactor"] = decay;
-
-  LEAVE();
-  return json;
 }
 
 void readNiftiAttributes(CNIFTIFile& file, CNIFTIMainHeader& header)
