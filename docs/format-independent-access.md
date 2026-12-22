@@ -76,7 +76,12 @@ for(int k=0; k < frames.size(); k++) {
   without writing if a value does not fit.
 - Philips matrices hold all slices of a frame with one scale factor;
   Philips frames can be written in any order and overwritten with data of
-  the same slices. microPET files can only be read.
+  the same slices. The values of a CT (`scntyp` of the main header) are also
+  rescaled with its `slope` and `intcpt` (a slope of 0 is one that is not set);
+  written into a file with such a main header they are stored accordingly. The
+  main header of a new file of a CT has slope 1 and intercept 0. The headers
+  alone (`convertFrom()`) only give the scale factor of the slice. microPET
+  files can only be read.
 - HDF5 files (see [hdf5.md](hdf5.md), with HDF5 support only) hold the
   physical values as float32 or float64: integers do not stay integers.
   Reading gives the frames of the first gate and bed position. A new file

@@ -57,6 +57,7 @@
 #include "MedIOTestData.h"
 
 #include <QtTest/QtTest>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QJsonArray>
 #include <QTextStream>
@@ -463,6 +464,8 @@ class TestMedIOMatrix : public QObject
     void writePhilips();
     void philipsSliceScales_data();
     void philipsSliceScales();
+    void philipsCt_data();
+    void philipsCt();
     void philipsErrors();
     void philipsVolumeTiming();
 
@@ -2197,6 +2200,189 @@ void TestMedIOMatrix::philipsVolumeTiming()
     const double duration = (f <= reference.frames()) ? reference.subHeaders[f-1]->frame_Duration() / 1000.0 : 2.5;
     QVERIFY2(approx(v.frameStart(), start, 0.0, 1e-6), qPrintable(QString("frame %1: start %2 s instead of %3 s").arg(f).arg(v.frameStart()).arg(start)));
     QVERIFY2(approx(v.frameDuration(), duration, 0.0, 1e-6), qPrintable(QString("frame %1: duration %2 s instead of %3 s").arg(f).arg(v.frameDuration()).arg(duration)));
+  }
+}
+
+//---------------------------------------------------------------------------------------------
+// Philips CT: the values are stored value x scale factor of the slice x slope + intcpt of the
+// main header, a slope of 0 is one that is not set. The main headers of other data (scntyp)
+// do not rescale the values.
+// Expected values: calculated here from the values the file is made of.
+
+void TestMedIOMatrix::philipsCt_data()
+{
+  QTest::addColumn<int>("scntyp");
+  QTest::addColumn<double>("slope");
+  QTest::addColumn<double>("intcpt");
+  QTest::addColumn<double>("scale1");       // imgscl of the second slice (first slice: 1)
+  QTest::addColumn<double>("slopeUsed");
+  QTest::addColumn<double>("intcptUsed");
+
+  const int ct = CPhilipsMainHeader::CT, pet = CPhilipsMainHeader::Emission;
+  QTest::newRow("CT, slope 1, intercept 0")     << ct  << 1.0 << 0.0     << 1.0 << 1.0 << 0.0;
+  QTest::newRow("CT, slope 2, intercept -1024") << ct  << 2.0 << -1024.0 << 1.0 << 2.0 << -1024.0;
+  QTest::newRow("CT, slope 1, intercept -1024") << ct  << 1.0 << -1024.0 << 1.0 << 1.0 << -1024.0;
+  QTest::newRow("CT, slope 0")                  << ct  << 0.0 << 0.0     << 1.0 << 1.0 << 0.0;
+  QTest::newRow("CT, slope 0, intercept -1000") << ct  << 0.0 << -1000.0 << 1.0 << 1.0 << -1000.0;
+  QTest::newRow("CT, factors of the slices")    << ct  << 2.0 << -1024.0 << 0.5 << 2.0 << -1024.0;
+  QTest::newRow("PET, slope 2, intercept 5")    << pet << 2.0 << 5.0     << 1.0 << 1.0 << 0.0;
+}
+
+void TestMedIOMatrix::philipsCt()
+{
+  QFETCH(int, scntyp);
+  QFETCH(double, slope);
+  QFETCH(double, intcpt);
+  QFETCH(double, scale1);
+  QFETCH(double, slopeUsed);
+  QFETCH(double, intcptUsed);
+
+  const QString tag = QString(QTest::currentDataTag()).replace(QRegularExpression("[^A-Za-z0-9-]"), "_");
+  const QString path = tmpFile("ct-" + tag + ".img");
+  const double scales[2] = { 1.0, scale1 };
+  double expected[24];
+  {
+    Synthetic s;
+    QVERIFY(writeNifti(tmpFile("ct-geometry.nii"), s, QByteArray(s.voxels() * 2, '\0')));
+    CNIFTIFile niftiFile(tmpFile("ct-geometry.nii"));
+    QVERIFY(niftiFile.open(QIODevice::ReadOnly));
+    CNIFTIMainHeader* niftiHeaderPtr = NULL;
+    QVERIFY(niftiFile.readMainHeader(niftiHeaderPtr));
+    QScopedPointer<CNIFTIMainHeader> niftiGuard(niftiHeaderPtr);
+
+    CPhilipsFile out(path, CPhilipsMainHeader::Image);
+    QVERIFY(out.open(QIODevice::WriteOnly));
+    QScopedPointer<CPhilipsMainHeader> mainHeader(out.createEmptyMainHeader());
+    QVERIFY(mainHeader->convertFrom(niftiHeaderPtr));
+    mainHeader->setScntyp(static_cast<CPhilipsMainHeader::Acquisition_Type>(scntyp));
+    mainHeader->setSlope(slope);
+    mainHeader->setIntcpt(intcpt);
+    QScopedPointer<CPhilipsSubHeader> subHeaderPtr(out.createEmptySubHeader());
+    CPhilipsSubHeaderImage* subHeader = static_cast<CPhilipsSubHeaderImage*>(subHeaderPtr.data());
+    QVERIFY(subHeader->convertFrom(NULL, niftiHeaderPtr));
+    subHeader->setDatype(CPhilipsSubHeader::SignedShort);
+    for(int k=0; k < 2; k++) {
+      QByteArray plane;
+      for(int i=0; i < 12; i++) {
+        const qint16 v = static_cast<qint16>(-1000 + 150 * (i + 12 * k));
+        plane.append(reinterpret_cast<const char*>(&v), sizeof(v));
+        expected[i + 12 * k] = v * scales[k] * slopeUsed + intcptUsed;
+      }
+      subHeader->setSuvscl(0.0f);
+      subHeader->setImgscl(scales[k]);
+      subHeader->setSlcnum(k);
+      QVERIFY(out.writeMatrix(plane.constData(), plane.size(), *subHeader, 1, k));
+    }
+    QVERIFY(out.writeMainHeader(*mainHeader));
+    out.close();
+  }
+
+  auto check = [&](const QString& name, const char* what) {
+    QScopedPointer<CMedIOData> file(CMedIODataFactory::create(name));
+    CMedIOVolume v;
+    QVERIFY2(file.isNull() == false && file->open(QIODevice::ReadOnly) && file->readVolume(v, 1) && v.reorient("LPI"), what);
+    QCOMPARE(v.voxelCount(), qint64(24));
+    for(int i=0; i < 24; i++)
+      QVERIFY2(std::fabs(v.value(i) - expected[i]) < 1e-3,
+               qPrintable(QString("%1, voxel %2: %3, expected %4").arg(what).arg(i).arg(v.value(i)).arg(expected[i])));
+  };
+  check(path, "Philips");
+  if(QTest::currentTestFailed()) return;
+
+  CPhilipsFile file(path);
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  CMedIOVolume volume;
+  QVERIFY(file.readVolume(volume, 1));
+  QCOMPARE(volume.dataType(), CMedIOVolume::Int16);
+  QCOMPARE(volume.intercept(), intcptUsed);
+  QCOMPARE(volume.scaleFactor(0), slopeUsed);
+
+  // ECAT7 representation: no intercept, the physical values
+  QByteArray* data = NULL;
+  CMedIOHeader* sh = NULL;
+  QVERIFY(file.readMatrix(data, sh, CMedIOData::ECAT, 1));
+  {
+    QScopedPointer<QByteArray> dataGuard(data);
+    QScopedPointer<CMedIOHeader> shGuard(sh);
+    const CECAT7SubHeaderImage* e = static_cast<const CECAT7SubHeaderImage*>(sh);
+    for(int i=0; i < 24; i++)
+      QVERIFY(std::fabs(ecatValue(data->constData(), i, e->data_Type()) * e->scale_Factor() - expected[i]) < 1e-3);
+  }
+
+  // the Philips matrix belongs to the main header of the file: written into other files,
+  // also into Philips files with this header, with a new one and one with another scaling
+  CMedIOHeader* native = NULL;
+  QVERIFY(file.readMainHeader(native));
+  QScopedPointer<CMedIOHeader> nativeGuard(native);
+  QVERIFY(file.readMatrix(data, sh, CMedIOData::Philips, 1));
+  QScopedPointer<QByteArray> dataGuard(data);
+  QScopedPointer<CMedIOHeader> shGuard(sh);
+  if(scale1 == 1.0)
+    QCOMPARE(static_cast<int>(static_cast<CPhilipsSubHeader*>(sh)->datype()), static_cast<int>(CPhilipsSubHeader::SignedShort));
+
+  const char* const suffixes[] = { ".img", ".v", ".nii", ".hv" };
+  for(int target=0; target < 4; target++) {
+    const QString name = tmpFile("ct-new-" + tag + suffixes[target]);
+    QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(name));
+    CMedIOHeader* mh = NULL;
+    QVERIFY(CMedIOData::mainHeaderFromMatrix(*data, *sh, native, out->dataFormat(), 1, mh));
+    QScopedPointer<CMedIOHeader> mhGuard(mh);
+    if(target == 0 && scntyp == CPhilipsMainHeader::CT) {
+      // a new main header of a CT
+      QCOMPARE(static_cast<int>(static_cast<CPhilipsMainHeader*>(mh)->scntyp()), scntyp);
+      QCOMPARE(static_cast<CPhilipsMainHeader*>(mh)->slope(), 1.0f);
+      QCOMPARE(static_cast<CPhilipsMainHeader*>(mh)->intcpt(), 0.0f);
+    }
+    QVERIFY(out->open(QIODevice::WriteOnly) && out->writeMainHeader(*mh) && out->writeMatrix(*data, *sh, 1, native));
+    out->close();
+    check(name, suffixes[target]);
+    if(QTest::currentTestFailed()) return;
+  }
+  for(int variant=0; variant < 2; variant++) {
+    const QString name = tmpFile(QString("ct-copy-%1-%2.img").arg(tag).arg(variant));
+    CPhilipsMainHeader copy(*static_cast<CPhilipsMainHeader*>(native));
+    if(variant == 1) {
+      copy.setSlope(0.25f);
+      copy.setIntcpt(-512.0f);
+    }
+    CPhilipsFile out(name, CPhilipsMainHeader::Image);
+    QVERIFY(out.open(QIODevice::WriteOnly) && static_cast<CMedIOData&>(out).writeMainHeader(copy) && out.writeVolume(volume, 1));
+    out.close();
+    check(name, variant == 0 ? "same main header" : "other scaling");
+    if(QTest::currentTestFailed()) return;
+
+    // with its own main header the file keeps the stored values
+    if(variant == 0 && scale1 == 1.0) {
+      CMedIOVolume w;
+      CPhilipsFile written(name);
+      QVERIFY(written.open(QIODevice::ReadOnly) && written.readVolume(w, 1));
+      QCOMPARE(w.dataType(), CMedIOVolume::Int16);
+      QVERIFY(w.data() == volume.data());
+    }
+  }
+
+  // CNIFTIConverter, with stored and float values, and back into a Philips file
+  for(int variant=0; variant < 2; variant++) {
+    CNIFTIConverter::Options options;
+    options.floatData = (variant == 1);
+    const QString name = tmpFile(QString("ct-converter-%1-%2.nii").arg(tag).arg(variant));
+    QString error;
+    QVERIFY2(CNIFTIConverter::philipsToNifti(path, name, options, &error), qPrintable(error));
+    check(name, "CNIFTIConverter");
+    if(QTest::currentTestFailed()) return;
+    const QString back = name + ".img";
+    QVERIFY2(CNIFTIConverter::niftiToPhilips(name, back, &error), qPrintable(error));
+    check(back, "CNIFTIConverter, Philips");
+    if(QTest::currentTestFailed()) return;
+    CPhilipsFile written(back);
+    CPhilipsMainHeader* mh = NULL;
+    QVERIFY(written.open(QIODevice::ReadOnly) && written.readMainHeader(mh));
+    QScopedPointer<CPhilipsMainHeader> mhGuard(mh);
+    if(scntyp == CPhilipsMainHeader::CT) {
+      QCOMPARE(static_cast<int>(mh->scntyp()), scntyp);
+      QCOMPARE(mh->slope(), 1.0f);
+      QCOMPARE(mh->intcpt(), 0.0f);
+    }
   }
 }
 

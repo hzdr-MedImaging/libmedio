@@ -829,6 +829,10 @@ bool mainHeaderFromFrame(const CMedIOFrame& f, CMedIOData::Format format, CMedIO
       ? MedIOHeaderMapping::ecatMainAttributes(f.mainAttributes, f.frameAttributes, f.subHeader.recon_Zoom())
       : f.mainAttributes;
     MedIOHeaderMapping::transfer(attributes, *header, MedIOHeaderMapping::frameKeys());
+
+    // (the attributes of a source can tell that it is a CT)
+    if(format == CMedIOData::Philips)
+      resetPhilipsRescale(*static_cast<CPhilipsMainHeader*>(header));
   }
 
   RETURN(result);

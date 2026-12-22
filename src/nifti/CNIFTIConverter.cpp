@@ -167,16 +167,17 @@ NIFTIInfo niftiInfo(const H* h)
 
 // adjust the NIfTI header written by ecatToNifti()
 template <class H>
-void setNIFTIData(H* h, bool floatData, double slope, double minValue, double maxValue, double duration)
+void setNIFTIData(H* h, bool floatData, double slope, double intercept, double minValue, double maxValue, double duration)
 {
   if(floatData) {
     h->setDataType(NIFTI_DT_FLOAT32);
     h->setBit_Pix(32);
     h->setScl_Slope(1.0);
+    h->setScl_Inter(0.0);
   } else {
     h->setScl_Slope(slope);
+    h->setScl_Inter(intercept);
   }
-  h->setScl_Inter(0.0);
 
   h->setCal_Min(minValue);
   h->setCal_Max(maxValue);
@@ -189,11 +190,12 @@ void setNIFTIData(H* h, bool floatData, double slope, double minValue, double ma
 // format of all conversions: the ECAT7 main header, one image sub header and
 // the stored voxel values (ECAT7 voxel order, machine byte order) per frame
 // and the factor converting the stored values of every plane into physical
-// values (incl. the calibration factor).
+// values (incl. the calibration factor). The values of a Philips CT also have
+// an intercept.
 
 struct EcatImage
 {
-  EcatImage() : ecatFile(CECATMainHeader::ECAT7_Volume16), mainHeader(NULL) { }
+  EcatImage() : ecatFile(CECATMainHeader::ECAT7_Volume16), mainHeader(NULL), intercept(0.0) { }
   ~EcatImage() { delete mainHeader; qDeleteAll(subHeaders); }
 
   QScopedPointer<CMedIOData> source;        // file the headers were read from
@@ -201,7 +203,8 @@ struct EcatImage
   CECAT7MainHeader* mainHeader;
   QList<CECAT7SubHeaderImage*> subHeaders;  // one per frame
   QList<QByteArray> matrices;               // stored values per frame
-  QList<QVector<double> > planeScales;      // physical value = stored value x planeScales[frame][plane]
+  QList<QVector<double> > planeScales;      // physical value = stored value x planeScales[frame][plane] + intercept
+  double intercept;                         // of all frames (Philips CT, 0 otherwise)
 
   // format independent header attributes of the source (CMedIOHeader::attributes()),
   // given to the headers of the target
@@ -339,6 +342,7 @@ bool loadPhilips(const QString& fileName, EcatImage& image, QString* error)
     QVector<double> scales(nz);
     for(int k=0; k < nz; k++)
       scales[k] = volume.scaleFactor(k);
+    image.intercept = volume.intercept();   // of the main header: the same for all frames
 
     // ECAT7 image sub header of this frame from the sub header of its first slice
     CECAT7SubHeaderImage* ecatSubHeader = new CECAT7SubHeaderImage(&image.ecatFile);
@@ -406,7 +410,7 @@ void niftiFrameData(const EcatImage& image, int frame, bool storedValues, char* 
       float* values = reinterpret_cast<float*>(dst) + dstPlane;
 
       for(qint64 i=0; i < planeVoxels; i++)
-        values[i] = static_cast<float>(ecatValue(src, srcPlane + i, type) * scale);
+        values[i] = static_cast<float>(ecatValue(src, srcPlane + i, type) * scale + image.intercept);
     }
   }
 }
@@ -477,7 +481,7 @@ bool saveNifti(const EcatImage& image, const QString& niftiFileName, const CNIFT
       const double scale = image.planeScales[f][k];
 
       for(qint64 i=k * planeVoxels; i < (k + 1) * planeVoxels; i++) {
-        const double value = ecatValue(src, i, type) * scale;
+        const double value = ecatValue(src, i, type) * scale + image.intercept;
         minValue = qMin(minValue, value);
         maxValue = qMax(maxValue, value);
       }
@@ -497,9 +501,9 @@ bool saveNifti(const EcatImage& image, const QString& niftiFileName, const CNIFT
     const double duration = sameDuration ? first->frame_Duration() / 1000.0 : 0.0;
 
     if(options.niftiVersion == 2)
-      setNIFTIData(static_cast<CNIFTI2MainHeader*>(header.data()), storedValues == false, slope, minValue, maxValue, duration);
+      setNIFTIData(static_cast<CNIFTI2MainHeader*>(header.data()), storedValues == false, slope, image.intercept, minValue, maxValue, duration);
     else
-      setNIFTIData(static_cast<CNIFTI1MainHeader*>(header.data()), storedValues == false, slope, minValue, maxValue, duration);
+      setNIFTIData(static_cast<CNIFTI1MainHeader*>(header.data()), storedValues == false, slope, image.intercept, minValue, maxValue, duration);
 
     // attributes of the source, the frame attributes of all frames and the frame
     // timing in s (BIDS PET naming)
@@ -870,6 +874,7 @@ bool savePhilips(EcatImage& image, const QString& philipsFileName, CPhilipsMainH
 
   if(result) {
     mainHeader->setFiltyp(type);
+    MedIOMatrix::resetPhilipsRescale(*mainHeader);
 
     const int firstSlice = (type == CPhilipsMainHeader::Syntegra) ? 1 : 0;
     const int sliceStep = qMax(static_cast<short>(1), mainHeader->slcthk());
