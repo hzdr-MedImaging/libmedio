@@ -818,9 +818,12 @@ def test_series_as_new_series(tmp_path, name):
             assert float(d.DecayFactor) == pytest.approx(float(o.DecayFactor), rel=1e-9)
         # every element of the source is in the new image, also the private ones; not the
         # character set, which texts of plain ASCII do not need, the smallest and largest
-        # pixel value, which describe the pixels of the source, and the number of time
-        # slices of a series that is not dynamic
+        # pixel value, which describe the pixels of the source, the number of time slices of
+        # a series that is not dynamic, and the numbers of R-R intervals and time slots of
+        # one that is not gated (PS3.3 has them for these series only)
         ignored = [0x00080005, 0x00280106, 0x00280107] + ([] if d.SeriesType[0] == "DYNAMIC" else [0x00540101])
+        assert d.SeriesType[0] != "GATED"
+        ignored += [0x00540061, 0x00540071]
         missing = [str(e.tag) for e in o if e.tag not in d and e.tag not in ignored]
         assert missing == []
         if "SpecificCharacterSet" in d:

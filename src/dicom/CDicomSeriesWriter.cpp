@@ -902,6 +902,10 @@ bool CDicomSeriesWriter::setSeries(int numFrames, const QJsonObject& attributes,
       d.setUnsigned(Tag::NumberOfRRIntervals, static_cast<quint16>(intervals));
       d.setUnsigned(Tag::NumberOfTimeSlots, static_cast<quint16>(timeSlots));
       require(d, Tag::BeatRejectionFlag, "CS");
+    } else {
+      // elements of gated series only (PS3.3 C.8.9.1), which some scanners write for others
+      d.remove(Tag::NumberOfRRIntervals);
+      d.remove(Tag::NumberOfTimeSlots);
     }
     if(type[1] == "REPROJECTION")
       require(d, Tag::ReprojectionMethod, "CS");

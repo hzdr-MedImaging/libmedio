@@ -79,7 +79,7 @@ class QJsonObject;
 //! ECAT7 representation of one frame
 struct CMedIOFrame
 {
-  CMedIOFrame() : mainHeader(NULL, CECATMainHeader::ECAT7_Volume16) { }
+  CMedIOFrame() : mainHeader(NULL, CECATMainHeader::ECAT7_Volume16), philipsSlope(1.0), philipsIntercept(0.0) { }
 
   CECAT7MainHeader mainHeader;     //!< calibration factor 1 (included in the volume scale factors)
   CECAT7SubHeaderImage subHeader;  //!< geometry, timing and metadata; data type and scale factor are set for the targets
@@ -89,6 +89,13 @@ struct CMedIOFrame
   // to the headers of the targets (not limited to what ECAT7 can store)
   QJsonObject mainAttributes;        //!< main header of the source
   QJsonObject frameAttributes;       //!< frame of the source (sub header, first slice, NIfTI "Frames" entry)
+
+  // rescaling of the CT values by the main header of the Philips file the frame was read
+  // from (see MedIOMatrix::philipsRescale()): the Philips representation of the frame
+  // belongs to this main header. It is included in the scale factors and the intercept of
+  // the volume; 1 and 0 for all other frames.
+  double philipsSlope;
+  double philipsIntercept;
 };
 
 namespace MedIOMatrix {
@@ -234,6 +241,11 @@ void setNiftiFrameTiming(CNIFTIMainHeader* header, double start, double duration
 //! single volume, from the given sub header)
 QJsonObject niftiAttributesOfSource(const CMedIOHeader* mainHeader, const CMedIOHeader* subHeader, int volumes);
 
+//! copy of a NIfTI main header with the attributes of volume frame (0-based) as the only
+//! entry of "Frames" (without the key if it has none), as the NIfTI representation of a
+//! frame has them; the conversions of a NIfTI header take the first entry
+CNIFTIMainHeader* niftiHeaderOfFrame(const CNIFTIMainHeader* header, int frame);
+
 //! store the start time and duration (s) of volume frame (1-based) in the
 //! metadata header extensions of a NIfTI file whose main header was written
 //! (see CNIFTIFile::writeMatrix(data, frame, start, duration)); false if the
@@ -245,7 +257,14 @@ bool storeNiftiFrameTiming(CNIFTIFile* file, short frame, double start, double d
 
 //! frames with at least one slice
 QList<short> philipsFrameNumbers(CPhilipsFile* file);
-//! all slices of a frame as volume with a scale factor per slice (shared with CNIFTIConverter)
+//! rescaling of the values of a CT by its main header: value = stored value x scale factor
+//! of the slice x slope + intercept (slope 0: not set, i.e. 1); 1 and 0 for other data
+void philipsRescale(const CPhilipsMainHeader* mainHeader, double& slope, double& intercept);
+//! the main header of a new file of a CT: slope 1 and intercept 0, as the scale factors of
+//! the slices give the values. The header of other data is not changed.
+void resetPhilipsRescale(CPhilipsMainHeader& mainHeader);
+//! all slices of a frame as volume with a scale factor per slice and, for a CT, the
+//! intercept of the main header (shared with CNIFTIConverter)
 bool readPhilipsFrameData(CPhilipsFile* file, const CPhilipsMainHeader* mainHeader, short frame,
                           CMedIOVolume& v, CPhilipsSubHeader*& firstSlice, bool* unscaled = NULL);
 bool readPhilipsFrame(CPhilipsFile* file, short frame, CMedIOFrame& f);

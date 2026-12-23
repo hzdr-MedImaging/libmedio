@@ -36,6 +36,7 @@
 #include <CPhilipsMainHeader.h>
 #include <CPhilipsSubHeader.h>
 #include <CConcordeImage.h>
+#include <CDicomMainHeader.h>
 #include <CNIFTIFile.h>
 #include <CNIFTIMainHeader.h>
 #include <CNIFTI1MainHeader.h>
@@ -159,6 +160,8 @@ class TestMedIOAttributes : public QObject
 
     void conversionPhilipsNifti();
     void conversionConcordeEcat();
+    void conversionConcordeSubject();
+    void updateSections();
     void conversionEcatFrames();
 
   private:
@@ -1723,7 +1726,7 @@ void TestMedIOAttributes::philipsWrite()
 //---------------------------------------------------------------------------------------------
 // microPET: attributes of a synthetic header (the units are given by the header)
 
-static bool writeConcordeHeader(const QString& path, int doseUnits)
+static bool writeConcordeHeader(const QString& path, int doseUnits, const QByteArray& genus = QByteArray())
 {
   QFile header(path + ".hdr");
   if(header.open(QIODevice::WriteOnly | QIODevice::Text) == false)
@@ -1747,6 +1750,7 @@ static bool writeConcordeHeader(const QString& path, int doseUnits)
     << "calibration_units 2\n"
     << "calibration_factor 1000\n"
     << "operator Operator Name\n"
+    << "study Study of the test images\n"
     << "study_identifier S-1\n"
     << "scan_time Wed Jun 3 19:04:56 2026\n"
     << "injected_compound FDG\n"
@@ -1758,8 +1762,10 @@ static bool writeConcordeHeader(const QString& path, int doseUnits)
     << "subject_length_units 2\n"
     << "subject_length 9\n"
     << "subject_weight_units 1\n"
-    << "subject_weight 25\n"
-    << "end_of_header\n";
+    << "subject_weight 25\n";
+  if(genus.isEmpty() == false)
+    h << "subject_genus " << genus << "\n";
+  h << "end_of_header\n";
   for(int f=0; f < 2; f++) {
     h << "frame " << f << "\n"
       << "event_type 1\n"
@@ -1794,6 +1800,7 @@ void TestMedIOAttributes::concordeAttributes()
   expected["PatientWeight"] = 0.025;              // 25 g
   expected["PatientPosition"] = QString("HFS");
   expected["StudyID"] = QString("S-1");
+  expected["StudyDescription"] = QString("Study of the test images");
   expected["InstitutionName"] = QString("Test Institute");
   expected["OperatorsName"] = QJsonArray{QString("Operator Name")};
   expected["ManufacturerModelName"] = QString("2000");
@@ -2132,6 +2139,64 @@ void TestMedIOAttributes::conversionConcordeEcat()
   QCOMPARE(sh->attribute("DecayFactor").toDouble(), 1.3);
   QCOMPARE(static_cast<const CECAT7SubHeaderImage*>(sh)->decay_Corr_Fctr(), 1.3f);
   QCOMPARE(sh->attribute("DeadTimeFactor").toDouble(), 1.05);   // no ECAT7 field: kept in the object
+}
+
+// a microPET header has no sex: the genus of the subject is its species. The study
+// identifier is the study type of the ECAT7 header, next to the study description.
+void TestMedIOAttributes::conversionConcordeSubject()
+{
+  foreach(const QByteArray& genus, QList<QByteArray>() << "" << "Mouse" << "Monkey" << "male" << "Felis" << "Rat") {
+    const QString path = m_tmp.filePath("mpet-subject.img");
+    QVERIFY(writeConcordeHeader(path, 2, genus));
+    CConcordeImage file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    CMedIOHeader* mh = NULL;
+    QVERIFY(file.readMainHeader(mh, CMedIOData::ECAT));
+    QScopedPointer<CMedIOHeader> mhGuard(mh);
+    const CECAT7MainHeader* ecat = static_cast<const CECAT7MainHeader*>(mh);
+    QCOMPARE(ecat->patient_Sex(), CECAT7MainHeader::Sex_Unknown);
+    QVERIFY(mh->attributes().contains("PatientSex") == false);
+    QCOMPARE(QString(ecat->study_Type()), QString("S-1"));
+    QCOMPARE(QString(ecat->study_Description()), QString("Study of the test images"));
+    QCOMPARE(mh->attribute("StudyID").toString(), QString("S-1"));
+    QCOMPARE(mh->attributes()["microPET"].toObject()["subject_genus"].toString(), QString::fromLatin1(genus));
+  }
+}
+
+// updateAttributes(): the section of the native fields of the format of the header is
+// changed field by field, all other sections are replaced as a whole
+void TestMedIOAttributes::updateSections()
+{
+  const QJsonObject dicom{{"Modality", "PT"}, {"StudyTime", "120000"}, {"SeriesNumber", 4}};
+
+  CECAT7MainHeader ecat(NULL, CECATMainHeader::ECAT7_Volume16);
+  CDicomMainHeader series;
+  foreach(CMedIOHeader* header, QList<CMedIOHeader*>() << &ecat << &series) {
+    QVERIFY(header->updateAttributes(QJsonObject{{"PatientID", "P-1"}, {"DICOM", dicom}}));
+    QCOMPARE(header->attribute("DICOM").toObject(), dicom);
+
+    // one element given back with the whole section
+    QJsonObject section = header->attribute("DICOM").toObject();
+    section["Modality"] = "CT";
+    QVERIFY(header->setAttribute("DICOM", section));
+    QCOMPARE(header->attribute("DICOM").toObject(),
+             (QJsonObject{{"Modality", "CT"}, {"StudyTime", "120000"}, {"SeriesNumber", 4}}));
+
+    // the element alone replaces the section, the other keys are kept
+    QVERIFY(header->updateAttributes(QJsonObject{{"DICOM", QJsonObject{{"Modality", "MR"}}}}));
+    QCOMPARE(header->attribute("DICOM").toObject(), (QJsonObject{{"Modality", "MR"}}));
+    QCOMPARE(header->attribute("PatientID").toString(), QString("P-1"));
+
+    // null removes it
+    QVERIFY(header->setAttribute("DICOM", QJsonValue(QJsonValue::Null)));
+    QVERIFY(header->attributes().contains("DICOM") == false);
+  }
+
+  // the native fields of the format of the header
+  QVERIFY(ecat.updateAttributes(QJsonObject{{"ECAT7", QJsonObject{{"Study_Type", "study"}, {"Operator_Name", "operator"}}}}));
+  QVERIFY(ecat.updateAttributes(QJsonObject{{"ECAT7", QJsonObject{{"Study_Type", "other"}}}}));
+  QCOMPARE(QString(ecat.study_Type()), QString("other"));
+  QCOMPARE(QString(ecat.operator_Name()), QString("operator"));
 }
 
 void TestMedIOAttributes::conversionEcatFrames()

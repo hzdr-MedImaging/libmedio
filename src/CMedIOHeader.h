@@ -144,6 +144,16 @@ class CMedIOHeader {
     //! returned by attributes() can be changed and given back as a whole; if an
     //! attribute and the native field storing it are both changed, the
     //! attribute wins.
+    //!
+    //! In the section of the native fields of the format of this header only the fields
+    //! given are changed. Every other value is replaced as a whole, also objects and
+    //! arrays: the sections of other formats, the section "DICOM" of any header (also of
+    //! a DICOM one) and "Frames". To change one element of such a section, change it in
+    //! the section of attributes() and give the whole section back:
+    //!
+    //!   QJsonObject section = header.attribute("DICOM").toObject();
+    //!   section["Modality"] = "CT";
+    //!   header.setAttribute("DICOM", section);
     bool updateAttributes(const QJsonObject& changes);
 
     //! @brief value of an attribute: keyword ("PatientWeight") or tag

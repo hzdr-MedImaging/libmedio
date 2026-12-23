@@ -30,6 +30,9 @@
 //! values (float32). The headers are converted with the existing Philips <->
 //! ECAT7 header conversions; the position along z is given by the bed
 //! position, the image positions img_pos_x/y of the slices are not used.
+//!
+//! The values of a CT (scntyp) are also rescaled with the slope and the
+//! intercept of the main header, see philipsRescale().
 
 #include "CMedIOMatrix.h"
 #include "CMedIOHeaderMapping.h"
@@ -120,6 +123,42 @@ CECAT7SubHeaderImage ecatSubHeaderFor(const CMedIOFrame& f, const CMedIOVolume& 
   return s;
 }
 
+// the volume v as the slices of a file whose main header rescales the values with slope
+// and intercept store it: with a common scale factor and without an intercept, so that
+// stored value x scale factor x slope + intercept are the values of v
+bool philipsVolume(CMedIOVolume& v, double slope, double intercept)
+{
+  if(slope > 0.0 && v.intercept() == intercept) {
+    // the stored values are kept
+    v.setIntercept(0.0);
+    if(slope != 1.0) {
+      for(int k=0; k < v.dimension(2); k++)
+        v.setScaleFactor(k, v.scaleFactor(k) / slope);
+    }
+    return fitDataType(v, philipsTypes, false, false);
+  }
+
+  if(slope == 1.0 && intercept == 0.0)
+    return fitDataType(v, philipsTypes, false, false);
+
+  // other values as float32
+  const qint64 voxels = v.voxelCount();
+  const qint64 size = voxels * static_cast<qint64>(sizeof(float));
+  if(size > MaxDataSize) {
+    E("%lld voxels are too large for a frame", voxels);
+    return false;
+  }
+  QByteArray data(static_cast<int>(size), '\0');
+  float* values = reinterpret_cast<float*>(data.data());
+  for(qint64 i=0; i < voxels; i++)
+    values[i] = static_cast<float>((v.value(i) - intercept) / slope);
+  if(v.setData(v.dimension(0), v.dimension(1), v.dimension(2), CMedIOVolume::Float32, data) == false)
+    return false;
+  v.setScaleFactor(1.0);
+  v.setIntercept(0.0);
+  return true;
+}
+
 // Philips sub header of a frame with data type and scale factor of v; the
 // scale factor is checked with the main header the slices are read with
 bool philipsSubHeader(const CMedIOFrame& f, const CMedIOVolume& v, const CPhilipsMainHeader* mainHeader,
@@ -179,6 +218,27 @@ QList<short> philipsFrameNumbers(CPhilipsFile* file)
 
   LEAVE();
   return numbers;
+}
+
+void philipsRescale(const CPhilipsMainHeader* mainHeader, double& slope, double& intercept)
+{
+  slope = 1.0;
+  intercept = 0.0;
+  if(mainHeader == NULL || mainHeader->scntyp() != CPhilipsMainHeader::CT)
+    return;
+
+  if(mainHeader->slope() != 0.0f && std::isfinite(mainHeader->slope()))
+    slope = mainHeader->slope();
+  if(std::isfinite(mainHeader->intcpt()))
+    intercept = mainHeader->intcpt();
+}
+
+void resetPhilipsRescale(CPhilipsMainHeader& mainHeader)
+{
+  if(mainHeader.scntyp() == CPhilipsMainHeader::CT) {
+    mainHeader.setSlope(1.0f);
+    mainHeader.setIntcpt(0.0f);
+  }
 }
 
 bool readPhilipsFrameData(CPhilipsFile* file, const CPhilipsMainHeader* mainHeader, short frame,
@@ -269,8 +329,12 @@ bool readPhilipsFrameData(CPhilipsFile* file, const CPhilipsMainHeader* mainHead
   }
 
   bool result = v.setData(nx, ny, nz, volumeTypeOf(dataType), frameData);
+  double slope = 1.0, intercept = 0.0;
+  philipsRescale(mainHeader, slope, intercept);
   for(int k=0; k < nz && result; k++)
-    v.setScaleFactor(k, scales[k]);
+    v.setScaleFactor(k, scales[k] * slope);
+  if(result)
+    v.setIntercept(intercept);
 
   if(result)
     firstSlice = first.take();
@@ -311,8 +375,10 @@ bool readPhilipsFrame(CPhilipsFile* file, short frame, CMedIOFrame& f)
   if(result)
     result = philipsHeaders(mh, firstSlice, f.volume.dimension(2), philipsFrameNumbers(file).size(), file->fileName(), f);
 
-  if(result)
+  if(result) {
     setVolumeGeometry(f);
+    philipsRescale(mh, f.philipsSlope, f.philipsIntercept);
+  }
 
   RETURN(result);
   return result;
@@ -351,7 +417,10 @@ bool philipsFrameFromMatrix(const QByteArray& data, const CPhilipsSubHeader& sub
   bool result = f.volume.setData(s.xdim(), s.ydim(), nz, type, data) &&
                 philipsHeaders(mh, &s, nz, mh->maxfrm() - mh->minfrm() + 1, QString(), f);
   if(result) {
-    f.volume.setScaleFactor(scale);
+    double slope = 1.0, intercept = 0.0;
+    philipsRescale(mh, slope, intercept);
+    f.volume.setScaleFactor(scale * slope);
+    f.volume.setIntercept(intercept);
     setVolumeGeometry(f);
   }
 
@@ -363,8 +432,9 @@ bool philipsMatrixFromFrame(const CMedIOFrame& f, QByteArray& data, CMedIOHeader
 {
   ENTER();
 
+  // (a frame of a Philips CT: the matrix belongs to the main header of its file)
   CMedIOVolume v = f.volume;
-  if(fitDataType(v, philipsTypes, false, false) == false) {
+  if(philipsVolume(v, f.philipsSlope, f.philipsIntercept) == false) {
     RETURN(false);
     return false;
   }
@@ -455,8 +525,10 @@ bool writePhilipsFrame(CPhilipsFile* file, short frame, const CMedIOFrame& f)
     return false;
   }
 
+  double slope = 1.0, intercept = 0.0;
+  philipsRescale(mh, slope, intercept);
   CMedIOVolume v = f.volume;
-  if(fitDataType(v, philipsTypes, false, false) == false) {
+  if(philipsVolume(v, slope, intercept) == false) {
     RETURN(false);
     return false;
   }

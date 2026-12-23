@@ -829,6 +829,10 @@ bool mainHeaderFromFrame(const CMedIOFrame& f, CMedIOData::Format format, CMedIO
       ? MedIOHeaderMapping::ecatMainAttributes(f.mainAttributes, f.frameAttributes, f.subHeader.recon_Zoom())
       : f.mainAttributes;
     MedIOHeaderMapping::transfer(attributes, *header, MedIOHeaderMapping::frameKeys());
+
+    // (the attributes of a source can tell that it is a CT)
+    if(format == CMedIOData::Philips)
+      resetPhilipsRescale(*static_cast<CPhilipsMainHeader*>(header));
   }
 
   RETURN(result);
@@ -980,6 +984,13 @@ bool readNativeMatrix(CMedIOData* file, short frame, QByteArray& data, CMedIOHea
       CMedIOVolume volume;
       CNIFTIMainHeader* mainHeader = NULL;
       result = readNiftiVolume(static_cast<CNIFTIFile*>(file), frame, volume, &mainHeader);
+      if(result && volume.isEmpty() == false && file->frameNumbers().size() > 1) {
+        // (with the attributes of this frame, the header of the file has those of all)
+        CNIFTIMainHeader* frameHeader = niftiHeaderOfFrame(mainHeader, frame == -1 ? 0 : frame - 1);
+        delete mainHeader;
+        mainHeader = frameHeader;
+        result = (mainHeader != NULL);
+      }
       if(result) {
         setNiftiFrameTiming(mainHeader, volume.frameStart(), volume.frameDuration());
         data = volume.data();

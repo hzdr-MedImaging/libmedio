@@ -134,6 +134,10 @@ QJsonObject attributesOfNiftiJson(const QJsonObject& json);
 //! start, without it the time DecayCorrection (START, ADMIN) stands for
 QJsonObject niftiJson(const QJsonObject& attributes);
 
+//! the BIDS key DecayCorrectionFactor of the JSON of a NIfTI file from its "Frames": the
+//! decay factors of all frames, removed if a frame has none
+void setBidsDecayFactors(QJsonObject& json);
+
 //! read the attributes of an opened NIfTI file into its main header
 void readNiftiAttributes(CNIFTIFile& file, CNIFTIMainHeader& header);
 

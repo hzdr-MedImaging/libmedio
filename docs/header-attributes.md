@@ -30,6 +30,19 @@ mainHeader->updateAttributes(attributes);            // whole object or single k
   objects for code sequences. `CMedIOHeaderDictionary` lists the keys with their
   DICOM tag (as number and as string `"(0010,1030)"`), VR, unit and the
   sequence holding them.
+- `updateAttributes()` changes the keys it is given and keeps the others. In
+  the section of the native fields of the header's own format (e.g. `ECAT7` of
+  an ECAT7 header) it also keeps the fields that are not given. Every other
+  value is replaced as a whole: the sections of other formats, the section
+  `DICOM` of any header (also of a DICOM one) and `Frames`.
+  `{"DICOM": {"Modality": "CT"}}` removes all other elements of the section.
+  To change one element, give the whole section back:
+
+  ```cpp
+  QJsonObject section = mainHeader->attribute("DICOM").toObject();
+  section["Modality"] = "CT";                          // section.remove(...) removes one
+  mainHeader->setAttribute("DICOM", section);
+  ```
 - The values are converted from and into the units of the formats (e.g.
   Philips weight in g, ECAT7 height in cm, microPET dose in mCi or MBq).
 - The native fields of the format are in a section named after the format

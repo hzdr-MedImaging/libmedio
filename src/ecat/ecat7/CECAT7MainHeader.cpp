@@ -97,7 +97,6 @@ class CECAT7MainHeaderPrivate
     float concorde2ECAT7dosage(float d, CConcordeMainHeader::DoseUnits u) const;
     float concorde2ECAT7Height(float l, CConcordeMainHeader::SubjectLengthUnits u) const;
     float concorde2ECAT7Weight(float w, CConcordeMainHeader::SubjectWeightUnits u) const;
-    CECAT7MainHeader::Patient_Sex concorde2ECAT7Sex(const QString& genus) const;
     CECAT7MainHeader::Patient_Orientation concorde2ECAT7Orientation(const CConcordeMainHeader::SubjectOrientation o) const;
 
     CECAT7MainHeader::Patient_Sex philips2Ecat7Sex(const char& genus) const;
@@ -934,10 +933,12 @@ bool CECAT7MainHeader::convertFrom(const CMedIOHeader* mainHeader, const CMedIOH
       setCoin_Samp_Mode(CECAT7MainHeader::NetTrues);
       setCalibration_Factor(head->calibrationFactor());
 
-      setStudy_Type(head->study().toLatin1());
+      // (the description of the study is the Study_Description below)
+      setStudy_Type(head->studyIdentifier().toLatin1());
       setPatient_ID(head->subjectIdentifier().toLatin1());
       setPatient_Name(head->subjectIdentifier().toLatin1());
-      setPatient_Sex(m_pData->concorde2ECAT7Sex(head->subjectGenus()));
+      // microPET headers have no sex (subject_genus is the species, e.g. "Mouse")
+      setPatient_Sex(CECAT7MainHeader::Sex_Unknown);
       
       setPatient_Height(m_pData->concorde2ECAT7Height(head->subjectLength(), head->subjectLengthUnits()));
       setPatient_Weight(m_pData->concorde2ECAT7Weight(head->subjectWeight(), head->subjectWeightUnits()));
@@ -2050,20 +2051,6 @@ float CECAT7MainHeaderPrivate::concorde2ECAT7Weight(float w, CConcordeMainHeader
 
   RETURN(E7w);
   return E7w;
-}
-
-CECAT7MainHeader::Patient_Sex CECAT7MainHeaderPrivate::concorde2ECAT7Sex(const QString& genus) const
-{
-  ENTER();
-
-  CECAT7MainHeader::Patient_Sex E7s = CECAT7MainHeader::Sex_Unknown;
-  if(genus.startsWith('m', Qt::CaseInsensitive))
-    E7s = CECAT7MainHeader::Sex_Male;
-  else if (genus.startsWith('f', Qt::CaseInsensitive))
-    E7s = CECAT7MainHeader::Sex_Female;
-
-  RETURN(E7s);
-  return E7s;
 }
 
 CECAT7MainHeader::Patient_Orientation CECAT7MainHeaderPrivate::concorde2ECAT7Orientation(const CConcordeMainHeader::SubjectOrientation o) const

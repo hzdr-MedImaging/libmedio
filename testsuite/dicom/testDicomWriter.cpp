@@ -1313,11 +1313,14 @@ void TestDicomWriter::radionuclideCode()
 // Elements of the images that have a default and are those of the section DICOM of the
 // attributes if it gives them: Image Type, Collimator Type, Slice Thickness, Content Date
 // and Time. Number of Time Slices is an element of dynamic series only (PS3.3 C.8.9.1:
-// required if the series is dynamic; dciodvfy reports it as an error in other series).
+// required if the series is dynamic; dciodvfy reports it as an error in other series), and
+// Number of R-R Intervals and Number of Time Slots are elements of gated series only, also
+// if the source has them (the series of some scanners do).
 
 void TestDicomWriter::elementsWithDefaults()
 {
   const quint32 NumberOfTimeSlices = 0x00540101;
+  const quint32 NumberOfRRIntervals = 0x00540061, NumberOfTimeSlots = 0x00540071;
 
   for(int variant = 0; variant < 2; variant++)
   {
@@ -1334,6 +1337,8 @@ void TestDicomWriter::elementsWithDefaults()
       section["ContentDate"] = "20261113";
       section["ContentTime"] = "170000";
       section["AcquisitionNumber"] = 101001;
+      section["NumberOfRRIntervals"] = 1;
+      section["NumberOfTimeSlots"] = 1;
       main["DICOM"] = section;
     }
 
@@ -1357,6 +1362,8 @@ void TestDicomWriter::elementsWithDefaults()
       QCOMPARE(d.contains(DicomTag::AcquisitionNumber), variant == 1);
       QCOMPARE(d.texts(Tag::SeriesType), QStringList() << "STATIC" << "IMAGE");
       QVERIFY(d.contains(NumberOfTimeSlices) == false);
+      QVERIFY(d.contains(NumberOfRRIntervals) == false);
+      QVERIFY(d.contains(NumberOfTimeSlots) == false);
     }
   }
 }
