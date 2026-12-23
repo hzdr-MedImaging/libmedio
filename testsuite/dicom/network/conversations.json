@@ -1,0 +1,936 @@
+{
+ "conversations": {
+  "echo": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.1.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000cc000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000002e0100000030000011312e322e3834302e31303030382e312e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b6000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e31210000190100000040000011312e322e3834302e31303030382e312e325000003851000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.1.1",
+        "CommandDataSetType": 257,
+        "CommandField": 48,
+        "CommandGroupLength": 56,
+        "MessageID": 1
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 68
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000004a0000004601030000000004000000380000000000020012000000312e322e3834302e31303030382e312e3100000000010200000030000000100102000000010000000008020000000101",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.1.1",
+        "CommandDataSetType": 257,
+        "CommandField": 32816,
+        "CommandGroupLength": 66,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 78
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000540000005001030000000004000000420000000000020012000000312e322e3834302e31303030382e312e310000000001020000003080000020010200000001000000000802000000010100000009020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "echo-aborted": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.1.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000cc000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000002e0100000030000011312e322e3834302e31303030382e312e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b6000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e31210000190100000040000011312e322e3834302e31303030382e312e325000003851000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.1.1",
+        "CommandDataSetType": 257,
+        "CommandField": 48,
+        "CommandGroupLength": 56,
+        "MessageID": 1
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 68
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000004a0000004601030000000004000000380000000000020012000000312e322e3834302e31303030382e312e3100000000010200000030000000100102000000010000000008020000000101",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "reason": 0,
+     "source": 0
+    },
+    "from": "acceptor",
+    "hex": "07000000000400000000",
+    "type": "A-ABORT"
+   }
+  ],
+  "echo-refused": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.1.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000cc000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000002e0100000030000011312e322e3834302e31303030382e312e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b6000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e31210000190100000040000011312e322e3834302e31303030382e312e325000003851000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.1.1",
+        "CommandDataSetType": 257,
+        "CommandField": 48,
+        "CommandGroupLength": 56,
+        "MessageID": 1
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 68
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000004a0000004601030000000004000000380000000000020012000000312e322e3834302e31303030382e312e3100000000010200000030000000100102000000010000000008020000000101",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.1.1",
+        "CommandDataSetType": 257,
+        "CommandField": 32816,
+        "CommandGroupLength": 66,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 290
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 78
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000540000005001030000000004000000420000000000020012000000312e322e3834302e31303030382e312e310000000001020000003080000020010200000001000000000802000000010100000009020000002201",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "find": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 64,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.2.2.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000d6000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e3120000038010000003000001b312e322e3834302e31303030382e352e312e342e312e322e322e3140000011312e322e3834302e31303030382e312e325000003951000004000000405200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 64,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b6000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e31210000190100000040000011312e322e3834302e31303030382e312e325000003851000004000000405200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "context_id": 1,
+       "last": false,
+       "length": 58
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "0400000000400000003c010100000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32,
+        "CommandGroupLength": 76,
+        "MessageID": 1,
+        "Priority": 2
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 30
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "040000000024000000200103000010010200000001000000000702000000020000000008020000000100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "last": false,
+       "length": 58
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "0400000000400000003c0100080052000600000053545544592008003010100000004d6164652d7570207374756479202a201000100006000000544553542a20100020000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "PatientID": "",
+        "PatientName": "TEST*",
+        "QueryRetrieveLevel": "STUDY",
+        "StudyDescription": "Made-up study *",
+        "StudyInstanceUID": ""
+       },
+       "data_set_length": 68,
+       "last": true,
+       "length": 10
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "0400000000100000000c0102000020000d0000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "context_id": 1,
+       "last": false,
+       "length": 58
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000400000003c010100000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002080",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 30
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000240000002001030000200102000000010000000008020000000100000000090200000000ff",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "last": false,
+       "length": 58
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000400000003c01000800520006000000535455445920080030102e0000004d6164652d757020737475647920312e322e3832362e302e312e333638303034332e382e",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "last": false,
+       "length": 58
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000400000003c01003439382e37372e392e31100010000c000000544553545e50415449454e54100020000000000020000d0020000000312e322e3832362e302e312e",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "PatientID": "",
+        "PatientName": "TEST^PATIENT",
+        "QueryRetrieveLevel": "STUDY",
+        "StudyDescription": "Made-up study 1.2.826.0.1.3680043.8.498.77.9.1",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.77.9.1"
+       },
+       "data_set_length": 136,
+       "last": true,
+       "length": 20
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000001a000000160102333638303034332e382e3439382e37372e392e31",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "context_id": 1,
+       "last": false,
+       "length": 58
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000400000003c010100000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002080",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 30
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000240000002001030000200102000000010000000008020000000100000000090200000000ff",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "last": false,
+       "length": 58
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000400000003c01000800520006000000535455445920080030102e0000004d6164652d757020737475647920312e322e3832362e302e312e333638303034332e382e",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "last": false,
+       "length": 58
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000400000003c01003439382e37372e392e32100010000c000000544553545e50415449454e54100020000000000020000d0020000000312e322e3832362e302e312e",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "PatientID": "",
+        "PatientName": "TEST^PATIENT",
+        "QueryRetrieveLevel": "STUDY",
+        "StudyDescription": "Made-up study 1.2.826.0.1.3680043.8.498.77.9.2",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.77.9.2"
+       },
+       "data_set_length": 136,
+       "last": true,
+       "length": 20
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000001a000000160102333638303034332e382e3439382e37372e392e32",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "context_id": 1,
+       "last": false,
+       "length": 58
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000400000003c010100000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002080",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 257,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 30
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000024000000200103000020010200000001000000000802000000010100000009020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "negotiation": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 32768,
+     "other_items": [
+      {
+       "hex": "00010001",
+       "type": 83
+      },
+      {
+       "hex": "01000009746573742d757365720000",
+       "type": 88
+      },
+      {
+       "hex": "0019312e322e3834302e31303030382e352e312e342e312e312e32020003000100",
+       "type": 86
+      }
+     ],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.1.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.2",
+       "id": 3,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.5",
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.4",
+       "id": 5,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.128",
+       "id": 7,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.4.90",
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": [
+      {
+       "scp": true,
+       "scu": true,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2"
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "01000000023c000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000002e0100000030000011312e322e3834302e31303030382e312e3140000011312e322e3834302e31303030382e312e32200000640300000030000019312e322e3834302e31303030382e352e312e342e312e312e3240000013312e322e3834302e31303030382e312e322e3540000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e322000004d0500000030000019312e322e3834302e31303030382e352e312e342e312e312e3440000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3220000052070000003000001b312e322e3834302e31303030382e352e312e342e312e312e31323840000016312e322e3834302e31303030382e312e322e342e393040000011312e322e3834302e31303030382e312e325000009a51000004000080005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f315400001d0019312e322e3834302e31303030382e352e312e342e312e312e32010153000004000100015800000f01000009746573742d757365720000560000210019312e322e3834302e31303030382e352e312e342e312e312e32020003000100",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 65536,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      },
+      {
+       "id": 3,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 5,
+       "result": 3,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 7,
+       "result": 4,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.4.90"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": [
+      {
+       "scp": true,
+       "scu": true,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2"
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "020000000137000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e31210000190100000040000011312e322e3834302e31303030382e312e322100001b0300000040000013312e322e3834302e31303030382e312e322e312100001b0500030040000013312e322e3834302e31303030382e312e322e312100001e0700040040000016312e322e3834302e31303030382e312e322e342e39305000005951000004000100005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f315400001d0019312e322e3834302e31303030382e352e312e342e312e312e320101",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "no-verification": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.1.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000cc000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000002e0100000030000011312e322e3834302e31303030382e312e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 3,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b6000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e31210000190100030040000011312e322e3834302e31303030382e312e325000003851000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "reason": 0,
+     "source": 2
+    },
+    "from": "requestor",
+    "hex": "07000000000400000200",
+    "type": "A-ABORT"
+   }
+  ],
+  "rejected-called": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "UNKNOWN",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.1.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000cc00010000554e4b4e4f574e202020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000002e0100000030000011312e322e3834302e31303030382e312e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "reason": 7,
+     "result": 1,
+     "source": 1
+    },
+    "from": "acceptor",
+    "hex": "03000000000400010107",
+    "type": "A-ASSOCIATE-RJ"
+   }
+  ],
+  "rejected-calling": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.1.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000cc000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000002e0100000030000011312e322e3834302e31303030382e312e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "reason": 3,
+     "result": 1,
+     "source": 1
+    },
+    "from": "acceptor",
+    "hex": "03000000000400010103",
+    "type": "A-ASSOCIATE-RJ"
+   }
+  ]
+ },
+ "generator": "pynetdicom 3.0.4, pydicom 3.0.2"
+}

@@ -15,6 +15,8 @@
   HDF5 files (version 1.0), its metadata and how libmedio reads and writes it
 - [DICOM](dicom.md): reading image series and writing PET, CT and MR series
   and multi-frame images, the attributes of a series, limits and open points
+- [DICOM network](dicom-network.md): the network protocol of DICOM (PS3.8,
+  PS3.7), verifying a node with C-ECHO, what is sent and what is understood
 - [Python: pmedio](python.md): `load()`/`save()`, `open()`/`create()`, nibabel
   images, the legacy ECAT7 interface, installation
 - [R: Rmedio](../r/README.md)

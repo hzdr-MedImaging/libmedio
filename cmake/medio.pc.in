@@ -9,6 +9,7 @@ Description: C++/Qt5 library to read and write medical imaging data formats (ECA
 URL: https://github.com/hzdr-MedImaging/libmedio
 Version: @PROJECT_VERSION@
 Requires: Qt5Core
+Requires.private: @MEDIO_PC_NETWORK_REQUIRES@
 Libs: -L${libdir} -lmedio
 Libs.private: -lz -lpthread@MEDIO_PC_HDF5_LIBS@
 Cflags: -I${includedir}

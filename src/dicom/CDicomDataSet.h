@@ -151,6 +151,16 @@ class CDicomDataSet
     //!        empty if the value is too long for the length field of its VR
     static QByteArray encodeElement(quint32 tag, const QByteArray& vr, const QByteArray& value);
 
+    //! @brief the data set in implicit VR little endian, the default transfer syntax of
+    //!        DICOM (PS3.5 annex A.1) and the encoding of the command sets of the
+    //!        messages of the network protocol (PS3.7 6.3.1): sequences and items with
+    //!        their lengths, the values as encode() gives them
+    QByteArray encodeImplicit() const;
+
+    //! @brief an element in implicit VR little endian (value padded to an even length as
+    //!        its value representation @p vr says, which is not stored)
+    static QByteArray encodeImplicitElement(quint32 tag, const QByteArray& vr, const QByteArray& value);
+
     //---------------------------------------------------------------------------------------
     // value representations (PS3.5 6.2)
 

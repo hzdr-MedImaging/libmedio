@@ -89,6 +89,14 @@ if(libmedio_HAS_HDF5)
   set(PMEDIO_HDF5_LIBS ${HDF5_C_LIBRARIES})
 endif()
 
+# ... and the module Qt5Network if it was built with network support
+# (libmedio_HAS_NETWORK of its CMake package)
+set(PMEDIO_NETWORK_LIBS)
+if(libmedio_HAS_NETWORK)
+  find_package(Qt5 REQUIRED COMPONENTS Network)
+  set(PMEDIO_NETWORK_LIBS Qt5::Network)
+endif()
+
 include_directories(${CMAKE_CURRENT_BINARY_DIR}
                     ${MEDIO_INCLUDES}
 )
@@ -106,6 +114,7 @@ target_link_libraries(pmedio PRIVATE
                       ${MEDIO_STATIC_LIB}
                       ZLIB::ZLIB
                       ${PMEDIO_HDF5_LIBS}
+                      ${PMEDIO_NETWORK_LIBS}
 )
 
 # The version of the package (pmedio.__version__) is the one of pyproject.toml:

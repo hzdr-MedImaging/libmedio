@@ -608,6 +608,41 @@ QByteArray CDicomDataSet::encodeElement(quint32 tag, const QByteArray& vr, const
   return out;
 }
 
+QByteArray CDicomDataSet::encodeImplicit() const
+{
+  QByteArray out;
+  for(QMap<quint32, Element>::const_iterator e = m_elements.constBegin(); e != m_elements.constEnd(); ++e) {
+    if(e->vr == "SQ") {
+      QByteArray items;
+      foreach(const CDicomDataSet& item, e->items) {
+        const QByteArray dataSet = item.encodeImplicit();
+        append16(items, static_cast<quint16>(DicomTag::Item >> 16));
+        append16(items, static_cast<quint16>(DicomTag::Item & 0xFFFF));
+        append32(items, static_cast<quint32>(dataSet.size()));
+        items.append(dataSet);
+      }
+      out.append(encodeImplicitElement(e->tag, e->vr, items));
+    } else {
+      out.append(encodeImplicitElement(e->tag, e->vr, e->value));
+    }
+  }
+  return out;
+}
+
+QByteArray CDicomDataSet::encodeImplicitElement(quint32 tag, const QByteArray& vr, const QByteArray& elementValue)
+{
+  QByteArray value = elementValue;
+  if(value.size() % 2 != 0)
+    value.append(vr == "UI" || vr == "OB" ? '\0' : ' ');
+
+  QByteArray out;
+  append16(out, static_cast<quint16>(tag >> 16));
+  append16(out, static_cast<quint16>(tag & 0xFFFF));
+  append32(out, static_cast<quint32>(value.size()));
+  out.append(value);
+  return out;
+}
+
 //---------------------------------------------------------------------------------------------
 // value representations
 

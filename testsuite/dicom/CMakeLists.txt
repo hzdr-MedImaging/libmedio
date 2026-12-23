@@ -75,3 +75,22 @@ add_test(NAME dicom_writer
          COMMAND testDicomWriter
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
+
+# the network protocol: PDUs, messages and associations in every build, the client over
+# the loopback interface in builds with network support
+add_executable(testDicomNetwork testDicomNetwork.cpp)
+target_compile_definitions(testDicomNetwork PRIVATE MEDIO_DICOM_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/network")
+target_link_libraries(testDicomNetwork Qt5::Core
+                                       Qt5::Test
+                                       ZLIB::ZLIB
+                                       ${CMAKE_PROJECT_NAME}-static
+                                       ${RTDEBUG_STATIC_LIB}
+)
+if(MEDIO_HAVE_NETWORK)
+  target_compile_definitions(testDicomNetwork PRIVATE MEDIO_HAVE_NETWORK)
+  target_link_libraries(testDicomNetwork Qt5::Network)
+endif()
+add_test(NAME dicom_network
+         COMMAND testDicomNetwork
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)

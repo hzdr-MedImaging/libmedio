@@ -123,6 +123,44 @@ else()
   message("HDF5 support: no (${MEDIO_HDF5_REASON})")
 endif()
 
+# Network support (CDicomClient: the DICOM network protocol) is optional, as it needs
+# the module Qt5Network:
+#   AUTO  with network support if Qt5Network is found (not when cross-compiling)
+#   ON    with network support, the configuration fails without Qt5Network
+#   OFF   without network support
+# The classes exist in every build, see src/dicom/CDicomClient.h.
+set(MEDIO_WITH_NETWORK "AUTO" CACHE STRING "Network support: AUTO, ON or OFF")
+set_property(CACHE MEDIO_WITH_NETWORK PROPERTY STRINGS AUTO ON OFF)
+string(TOUPPER "${MEDIO_WITH_NETWORK}" MEDIO_WITH_NETWORK_MODE)
+if(MEDIO_WITH_NETWORK_MODE MATCHES "^(ON|TRUE|YES|1)$")
+  set(MEDIO_WITH_NETWORK_MODE ON)
+elseif(MEDIO_WITH_NETWORK_MODE MATCHES "^(OFF|FALSE|NO|0)$")
+  set(MEDIO_WITH_NETWORK_MODE OFF)
+elseif(NOT MEDIO_WITH_NETWORK_MODE STREQUAL "AUTO")
+  message(FATAL_ERROR "MEDIO_WITH_NETWORK has to be AUTO, ON or OFF (not '${MEDIO_WITH_NETWORK}')")
+endif()
+
+set(MEDIO_HAVE_NETWORK FALSE)
+set(MEDIO_NETWORK_REASON "disabled with MEDIO_WITH_NETWORK=OFF")
+if(MEDIO_WITH_NETWORK_MODE STREQUAL "AUTO" AND CMAKE_CROSSCOMPILING)
+  set(MEDIO_NETWORK_REASON "not enabled automatically when cross-compiling (MEDIO_WITH_NETWORK=ON)")
+elseif(NOT MEDIO_WITH_NETWORK_MODE STREQUAL "OFF")
+  find_package(Qt5 QUIET COMPONENTS Network)
+  if(Qt5Network_FOUND)
+    set(MEDIO_HAVE_NETWORK TRUE)
+  else()
+    set(MEDIO_NETWORK_REASON "the module Qt5Network was not found")
+    if(MEDIO_WITH_NETWORK_MODE STREQUAL "ON")
+      message(FATAL_ERROR "MEDIO_WITH_NETWORK=ON: ${MEDIO_NETWORK_REASON}")
+    endif()
+  endif()
+endif()
+if(MEDIO_HAVE_NETWORK)
+  message("Network support: yes (Qt5Network ${Qt5Network_VERSION})")
+else()
+  message("Network support: no (${MEDIO_NETWORK_REASON})")
+endif()
+
 # add some special libraries in case we are build for windows
 # WARNING: This seems to be a workaround because Qt5 itself should
 # include them?!?!
