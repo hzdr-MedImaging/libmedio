@@ -117,4 +117,3 @@ add_test(NAME dicom_server
          COMMAND testDicomServer
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
-
