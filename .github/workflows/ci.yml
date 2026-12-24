@@ -393,8 +393,18 @@ jobs:
         run: |
           sudo apt-get update
           # tidy (HTML check of the manual) and checkbashisms (devscripts) for R CMD check --as-cran;
-          # with libhdf5-dev the package is built with HDF5 support (RMEDIO_HDF5=auto)
+          # with libhdf5-dev the package is built with HDF5 support (RMEDIO_HDF5=auto), with the
+          # module Qt5Network of qtbase5-dev with network support (RMEDIO_NETWORK=auto)
           sudo apt-get install -y --no-install-recommends qtbase5-dev zlib1g-dev pkg-config tidy devscripts libhdf5-dev
+
+      # the archive of the tests of the DICOM network (r/tests/dicom-archive.py): without
+      # pynetdicom the queries and retrievals are not tested
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install pynetdicom
+        run: python -m pip install pynetdicom pydicom numpy
 
       - uses: r-lib/actions/setup-r@v2
         with:
@@ -420,22 +430,33 @@ jobs:
             echo "::error::R CMD check reported warnings or errors, see the log above"
             exit 1
           fi
-          # HDF5 support is optional: this check has to be the one with it
+          # HDF5 support and network support are optional: this check has to be the one with
+          # them, and its tests have to have queried the archive of pynetdicom
           grep -F "using the HDF5 library" Rmedio.Rcheck/00install.out
+          grep -F "using Qt5Network" Rmedio.Rcheck/00install.out
+          # (the tests say at the start of a line what they could not test)
+          if grep -E "^(no Python with pynetdicom|built without network support)" Rmedio.Rcheck/tests/test-dicom-network.Rout; then
+            echo "::error::the tests of the DICOM network did not run completely"
+            exit 1
+          fi
 
-      # the HDF5 library is optional: the package also has to build and pass its tests without it
-      - name: Check the source package without HDF5 support
+      # the HDF5 library and the module Qt5Network are optional: the package also has to build
+      # and pass its tests without them
+      - name: Check the source package without HDF5 and network support
         env:
           _R_CHECK_CRAN_INCOMING_REMOTE_: false
           RMEDIO_HDF5: 'no'
+          RMEDIO_NETWORK: 'no'
         run: |
           mkdir without-hdf5
           R CMD check --as-cran --no-manual -o without-hdf5 Rmedio_*.tar.gz
           if grep -E "^Status: .*(WARNING|ERROR)" without-hdf5/Rmedio.Rcheck/00check.log; then
-            echo "::error::R CMD check without HDF5 support reported warnings or errors, see the log above"
+            echo "::error::R CMD check without HDF5 and network support reported warnings or errors, see the log above"
             exit 1
           fi
           grep -F "building without HDF5 support" without-hdf5/Rmedio.Rcheck/00install.out
+          grep -F "building without network support" without-hdf5/Rmedio.Rcheck/00install.out
+          grep -E "^built without network support" without-hdf5/Rmedio.Rcheck/tests/test-dicom-network.Rout
 
       - name: Show the output of the tests
         if: failure()

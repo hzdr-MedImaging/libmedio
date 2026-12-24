@@ -39,7 +39,10 @@ readMedio(fname, frames = NULL, orientation = NULL,
     one of its files: its images are the files of the directory with the
     same Series Instance UID, its volumes (e.g. the frames of a dynamic
     study) are the frames of the image. A directory with several series is
-    read with a file of the series wanted.
+    read with a file of the series wanted. A series at a DICOM node of the
+    network is given as its location,
+    \code{"dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>"}: it
+    is retrieved from the node, see \code{\link{medioDicom}}.
   }
   \item{frames}{
     numbers of the frames to read, in the order given (numbered from 1 for

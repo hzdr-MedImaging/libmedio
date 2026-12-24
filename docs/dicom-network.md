@@ -10,8 +10,12 @@ This version has the protocol itself and these services: the verification of
 the communication with a node (C-ECHO), sending DICOM files to a node and
 receiving the files nodes send (C-STORE), querying a node, e.g. an archive,
 for its studies, series and images (C-FIND) and retrieving them from it
-(C-GET, C-MOVE), in C++ and on the command line (`medioDicom`). What is not
-there yet is listed in [Limits and open points](#limits-and-open-points).
+(C-GET, C-MOVE), with connections secured with TLS where the nodes have it.
+A series at a node can stand in place of a file, so that the conversions and
+everything else that opens files work with an archive as with a directory.
+All of this is there in C++, on the command line (`medioDicom`,
+`medioConvert`) and in the Python and R packages. What is not there is listed
+in [Limits](#limits).
 
 ## Verifying a node
 
@@ -555,6 +559,14 @@ The Python package `pmedio` has the network as `pmedio.DicomNode`,
 [python.md](python.md#dicom-network); `pmedio.has_network()` and
 `pmedio.has_tls()` tell what its libmedio was built with.
 
+The R package `Rmedio` has it as `medioDicomEcho()`, `medioDicomSend()`,
+`medioDicomFind()`, `medioDicomRetrieve()` and `medioDicomReceive()`, with
+the settings of `medioDicomClient()`, and takes locations in `readMedio()`
+and `writeMedio()` (`?medioDicom`, [r/README.md](../r/README.md)). It
+compiles libmedio itself: it has network support if the module Qt5Network is
+found when it is installed (`RMEDIO_NETWORK=auto|yes|no`), which
+`medioNetwork()` tells.
+
 ## What is sent and what is understood
 
 The statements a DICOM conformance statement (PS3.2) makes about an
@@ -700,6 +712,13 @@ images where the UIDs say that pydicom reads from the files of the archive.
 The C-MOVE of the client is tested over the loopback interface with a second
 client of libmedio as the node that delivers the images.
 
+The Python package is tested with application entities of pynetdicom in
+threads of the test (`python/tests/test_dicom_network.py`): what `pmedio`
+sends, retrieves, loads from a location and receives as a server, also with
+C-MOVE and TLS. The R package is tested with its own receiver in a second R
+process and, where Python has pynetdicom, with an archive of it
+(`r/tests/test-dicom-network.R`).
+
 TLS is tested with the certificates of `testsuite/dicom/network/tls`
 (`generate_certificates.py` there makes them from the keys of that directory,
 which are test data and no secrets): an authority, a node and a client it has
@@ -740,13 +759,9 @@ directories of the series, and sends new series to a node, which has to
 receive the images it writes into a directory. The CI runs it with the
 installed programs.
 
-## Limits and open points
+## Limits
 
-**Open points** (the services that build on this protocol):
-
-- **The R package** has no interface to the network yet.
-
-**Limits** (not planned):
+What is not planned:
 
 - libmedio does not answer queries of other nodes (the role of an archive),
   and has no worklist, storage commitment, print or other services.

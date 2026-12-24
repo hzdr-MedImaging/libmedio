@@ -37,8 +37,6 @@
 #include <QSslSocket>
 #endif
 
-#include <cstdio>
-
 #include <rtdebug.h>
 
 namespace {
@@ -54,10 +52,9 @@ void lookupMessages(QtMsgType type, const QMessageLogContext& context, const QSt
   if(type == QtWarningMsg && message.startsWith(QLatin1String("QObject::connect(QObject, ")) &&
      message.contains(QLatin1String("invalid nullptr parameter")))
     return;
+  // (every other message goes where it went before)
   if(s_previousHandler != NULL)
     s_previousHandler(type, context, message);
-  else
-    fprintf(stderr, "%s\n", qPrintable(message));
 }
 
 class QuietLookup

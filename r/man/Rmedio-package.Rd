@@ -38,6 +38,15 @@
   HDF5 file or as a DICOM series of PET images. \code{\link{medioResample}} resamples an image with oblique
   voxel axes onto the patient axes, for the formats without rotation.
 
+  If the package was built with network support
+  (\code{\link{medioNetwork}}), it talks the network protocol of DICOM:
+  \code{\link{medioDicomFind}} queries a node, e.g. a PACS,
+  \code{\link{medioDicomRetrieve}} gets series from it,
+  \code{\link{medioDicomSend}} sends DICOM files to it and
+  \code{\link{medioDicomReceive}} receives what nodes send; a series at a
+  node is also read and written with \code{\link{readMedio}} and
+  \code{\link{writeMedio}}, see \code{\link{medioDicom}}.
+
   \code{\link{readEcat}} and \code{\link{writeEcat}} are the older
   interface for ECAT files only, kept for existing scripts: they read an
   ECAT file into a list of 3D arrays (rows x columns x planes) with the
@@ -53,6 +62,6 @@
 \seealso{
   \code{\link{readMedio}}, \code{\link{writeMedio}},
   \code{\link{medioImage}}, \code{\link{medioResample}},
-  \code{\link{readEcat}}, \code{\link{writeEcat}}
+  \code{\link{medioDicom}}, \code{\link{readEcat}}, \code{\link{writeEcat}}
 }
 \keyword{package}
