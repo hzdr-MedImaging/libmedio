@@ -2712,7 +2712,9 @@ void TestDicomNetwork::nodes()
   QCOMPARE(copy.toString(), QString("PACS@192.0.2.7:11112"));
   QCOMPARE(assigned.toString(), QString("PACS@192.0.2.7:11112"));
   QCOMPARE(node.toString(), QString("OTHER@192.0.2.7:1"));
-  assigned = assigned;
+  // (a node assigned to itself, through a reference: compilers warn about the plain form)
+  const CDicomNode& same = assigned;
+  assigned = same;
   QCOMPARE(assigned.aeTitle(), QString("PACS"));
 
   // what makes a node not valid
