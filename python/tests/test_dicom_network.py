@@ -305,6 +305,36 @@ def test_echo():
         client.echo(104)
 
 
+def test_host_names_from_threads():
+    """Nodes are given by the names of their hosts as well. The interpreter has no
+    application object of Qt, which Qt mentions when it looks a name up for the first
+    time: the message is kept away, also when several threads connect at once."""
+    import subprocess
+    import sys
+    code = """
+import threading
+import pmedio
+
+errors = []
+
+def echo():
+    try:
+        pmedio.DicomClient(timeout=10).echo("PACS@localhost:%d")
+    except pmedio.DicomError as error:
+        errors.append(str(error))
+
+threads = [threading.Thread(target=echo) for _ in range(8)]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join()
+assert len(errors) == 8 and all("cannot connect" in error for error in errors), errors
+""" % free_port()
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=120)
+    assert done.returncode == 0, done.stderr.decode(errors="replace")
+    assert done.stderr == b""
+
+
 def test_send(tmp_path):
     client = pmedio.DicomClient()
     series = FIXTURE_DIR / "series" / "pet-oblique"

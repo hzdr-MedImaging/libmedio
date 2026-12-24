@@ -27,7 +27,10 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QAtomicPointer>
 #include <QHostAddress>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QStringList>
 
 #ifndef QT_NO_SSL
@@ -44,8 +47,14 @@ namespace {
 // Qt looks the names of hosts up with threads it ties to the application object. In a
 // program without one, as the interpreters of Python and R are, it says once that there
 // is none, which does no harm: the names are looked up all the same. This keeps that
-// one message away while a socket connects.
-QtMessageHandler s_previousHandler = NULL;
+// one message away while the first socket of the program connects to a host by its
+// name: Qt says it when it sets up its lookup, which it does once. Several threads can
+// connect at the same time: the handler of the messages is exchanged once for all of
+// them, and put back when the last one is done.
+QMutex s_handlerMutex;
+int s_handlerUsers = 0;
+bool s_lookupDone = false;
+QAtomicPointer<void> s_previousHandler;
 
 void lookupMessages(QtMsgType type, const QMessageLogContext& context, const QString& message)
 {
@@ -53,24 +62,35 @@ void lookupMessages(QtMsgType type, const QMessageLogContext& context, const QSt
      message.contains(QLatin1String("invalid nullptr parameter")))
     return;
   // (every other message goes where it went before)
-  if(s_previousHandler != NULL)
-    s_previousHandler(type, context, message);
+  const QtMessageHandler previous = reinterpret_cast<QtMessageHandler>(s_previousHandler.loadAcquire());
+  if(previous != NULL && previous != lookupMessages)
+    previous(type, context, message);
 }
 
 class QuietLookup
 {
   public:
     explicit QuietLookup(const QString& host)
-      : m_installed(QCoreApplication::instance() == NULL && QHostAddress(host).isNull())
+      : m_installed(false)
     {
-      if(m_installed)
-        s_previousHandler = qInstallMessageHandler(lookupMessages);
+      if(QCoreApplication::instance() != NULL || QHostAddress(host).isNull() == false)
+        return;
+      const QMutexLocker locker(&s_handlerMutex);
+      if(s_lookupDone)
+        return;
+      m_installed = true;
+      if(s_handlerUsers++ == 0)
+        s_previousHandler.storeRelease(reinterpret_cast<void*>(qInstallMessageHandler(lookupMessages)));
     }
     ~QuietLookup()
     {
-      if(m_installed) {
-        qInstallMessageHandler(s_previousHandler);
-        s_previousHandler = NULL;
+      if(m_installed == false)
+        return;
+      const QMutexLocker locker(&s_handlerMutex);
+      if(--s_handlerUsers == 0) {
+        qInstallMessageHandler(reinterpret_cast<QtMessageHandler>(s_previousHandler.loadAcquire()));
+        s_previousHandler.storeRelease(NULL);
+        s_lookupDone = true;
       }
     }
 
