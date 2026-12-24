@@ -34,7 +34,8 @@ identical.
 
 The files sent with C-STORE are those of ../data (see its generate_fixtures.py);
 "stored_files" of conversations.json names the files of a conversation in the order
-they were sent.
+they were sent, and "instances" gives for each of these files the UIDs pydicom reads
+from it: of its SOP class and instance, its study and its series.
 
 A conversation of conversations.json has the PDUs in the order of their exchange:
 "from" (requestor or acceptor of the association), "type", "hex" (the bytes of the
@@ -446,8 +447,18 @@ def main():
     conversations = make_conversations()
     stores, stored_files = make_store_conversations()
     conversations.update(stores)
+    instances = {}
+    for names in stored_files.values():
+        for name in names:
+            ds = dcmread(os.path.join(DATA, *name.split('/')), stop_before_pixels=True)
+            # (empty for a UID a file does not have)
+            instances[name] = {'sop_class_uid': str(ds.get('SOPClassUID', '')),
+                               'sop_instance_uid': str(ds.get('SOPInstanceUID', '')),
+                               'study_instance_uid': str(ds.get('StudyInstanceUID', '')),
+                               'series_instance_uid': str(ds.get('SeriesInstanceUID', '')),
+                               'transfer_syntax_uid': str(ds.file_meta.TransferSyntaxUID)}
     expected = {'generator': 'pynetdicom %s, pydicom %s' % (pynetdicom.__version__, pydicom.__version__),
-                'conversations': conversations, 'stored_files': stored_files}
+                'conversations': conversations, 'stored_files': stored_files, 'instances': instances}
     with open(os.path.join(out, 'conversations.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(expected, f, indent=1, ensure_ascii=False, sort_keys=True)
         f.write('\n')

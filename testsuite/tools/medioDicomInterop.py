@@ -17,9 +17,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-"""Tests the command line tool medioDicom, and with it the DICOM network client of
-libmedio, against nodes of pynetdicom: an independent implementation of the protocol
-that verifies, accepts and stores what libmedio sends.
+"""Tests the command line tool medioDicom, and with it the DICOM network client and
+server of libmedio, against pynetdicom: an independent implementation of the protocol
+that verifies, accepts and stores what libmedio sends, and sends what libmedio
+receives. Where the programs of DCMTK are installed (echoscu, storescu), they send to
+libmedio as well.
 
     python3 medioDicomInterop.py <medioDicom> [<directory of the DICOM fixtures>]
 
@@ -34,12 +36,21 @@ ones of the tests of the file reader (see ../dicom/data/generate_fixtures.py).
 Every file is sent to nodes that take different transfer syntaxes: the one of the
 file, explicit VR little endian only, implicit VR little endian only. What a node
 has stored is compared with what pydicom reads from the file: every element of the
-data set, and the values of the pixels. The exit code is 0 if all checks passed.
+data set, and the values of the pixels.
+
+In the other direction "medioDicom receive" listens at a free port, and pynetdicom
+sends it every file in its transfer syntax. The files libmedio stored are read with
+pydicom and compared with the files that were sent in the same way, and have to be
+where their UIDs say: <Study Instance UID>/<Series Instance UID>/<SOP Instance
+UID>.dcm. The exit code is 0 if all checks passed.
 """
 
 import os
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 
 import numpy
 from pydicom import dcmread
@@ -253,6 +264,135 @@ def test_series(tool, data):
         check(code == 1 and not node.stored and 'does not accept the SOP class' in err, 'no storage: %r %r' % (code, err))
 
 
+class Receiver:
+    """medioDicom receive in a process, at a free port of the loopback interface."""
+
+    def __init__(self, tool, directory, *options):
+        self.process = subprocess.Popen([tool, 'receive', '--port', '0', '--address', '127.0.0.1', '--aetitle', 'LIBMEDIO'] +
+                                        list(options) + [directory], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # the first line names the port
+        self.first = self.process.stdout.readline().decode(errors='replace')
+        self.port = int(self.first.split()[-1])
+
+    def stop(self):
+        """Ends the program as Ctrl-C does; returns its exit code and what it wrote."""
+        self.process.send_signal(signal.SIGINT)
+        out, err = self.process.communicate(timeout=60)
+        return self.process.returncode, self.first + out.decode(errors='replace'), err.decode(errors='replace')
+
+
+def stored_path(directory, ds):
+    return os.path.join(directory, str(ds.get('StudyInstanceUID', '')), str(ds.get('SeriesInstanceUID', '')),
+                        str(ds.SOPInstanceUID) + '.dcm')
+
+
+def files_below(directory):
+    return sorted(os.path.join(root, name) for root, _dirs, names in os.walk(directory) for name in names)
+
+
+def test_receive(tool, data):
+    with tempfile.TemporaryDirectory() as directory:
+        receiver = Receiver(tool, directory)
+        expected = set()
+
+        # a verification
+        ae = AE(ae_title='PYNETDICOM')
+        ae.add_requested_context(Verification)
+        assoc = ae.associate('127.0.0.1', receiver.port, ae_title='LIBMEDIO')
+        check(assoc.is_established, 'receive: an association for the verification')
+        if assoc.is_established:
+            status = assoc.send_c_echo()
+            check('Status' in status and status.Status == 0x0000, 'receive: C-ECHO')
+            assoc.release()
+
+        # every file in its transfer syntax, over an association of its own
+        for name, _explicit, _implicit in FILES:
+            original = read(data, name)
+            syntax = original.file_meta.TransferSyntaxUID
+            readable = not syntax.name.startswith('JPEG 2000')
+            complete = 'StudyInstanceUID' in original and 'SeriesInstanceUID' in original
+            ae = AE(ae_title='PYNETDICOM')
+            ae.add_requested_context(original.SOPClassUID, [syntax])
+            assoc = ae.associate('127.0.0.1', receiver.port, ae_title='LIBMEDIO')
+            if not readable:
+                # A transfer syntax libmedio does not read is not accepted: the association
+                # has no presentation context, for which pynetdicom aborts it.
+                check(not assoc.accepted_contexts and not assoc.is_rejected,
+                      'receive %s: the transfer syntax is not accepted' % name)
+                if assoc.is_established:
+                    assoc.release()
+                continue
+            check(assoc.is_established, 'receive %s: an association' % name)
+            if not assoc.is_established:
+                continue
+            check(len(assoc.accepted_contexts) == 1, 'receive %s: the presentation context is accepted' % name)
+            if not assoc.accepted_contexts:
+                assoc.release()
+                continue
+            status = assoc.send_c_store(original)
+            assoc.release()
+            path = stored_path(directory, original)
+            if not complete:
+                # an instance without the UIDs of its study and series cannot be filed
+                check('Status' in status and status.Status == 0xC000, 'receive %s: cannot understand' % name)
+                continue
+            check('Status' in status and status.Status == 0x0000, 'receive %s: stored (%r)' % (name, status))
+            check(os.path.isfile(path), 'receive %s: the file %s' % (name, os.path.relpath(path, directory)))
+            if os.path.isfile(path):
+                expected.add(path)
+                stored = dcmread(path)
+                check(stored.file_meta.TransferSyntaxUID == syntax, 'receive %s: the transfer syntax' % name)
+                check(stored.file_meta.MediaStorageSOPInstanceUID == original.SOPInstanceUID and
+                      stored.file_meta.MediaStorageSOPClassUID == original.SOPClassUID and
+                      stored.file_meta.get('SourceApplicationEntityTitle', '') == 'PYNETDICOM',
+                      'receive %s: the file meta information' % name)
+                compare(name, original, stored, 'received')
+
+        # the programs of DCMTK, where they are installed
+        if shutil.which('echoscu') and shutil.which('storescu'):
+            code = subprocess.run(['echoscu', '-aec', 'LIBMEDIO', '127.0.0.1', str(receiver.port)],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120).returncode
+            check(code == 0, 'receive: echoscu of DCMTK')
+            # (-xs, -xr: propose JPEG lossless and RLE besides the transfer syntaxes without compression)
+            for name, option in (('series/intercepts/IM1.dcm', None), ('series/jpeg-lossless/mr1.dcm', '-xs'),
+                                 ('series/rle/pet1.dcm', '-xr'), ('series/ct-tilted/slice2.dcm', None),
+                                 ('series/float-timed/float2.dcm', None)):
+                path = os.path.join(data, *name.split('/'))
+                if not os.path.isfile(path):
+                    check(False, 'receive: the file %s of the fixtures' % name)
+                    continue
+                original = dcmread(path)
+                target = stored_path(directory, original)
+                if os.path.isfile(target):
+                    os.remove(target)
+                command = ['storescu', '-aec', 'LIBMEDIO'] + ([option] if option else []) + ['127.0.0.1', str(receiver.port), path]
+                done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+                check(done.returncode == 0, 'receive %s from storescu of DCMTK: %r' % (name, done.stderr.decode(errors='replace')))
+                check(os.path.isfile(target), 'receive %s from storescu of DCMTK: the file' % name)
+                if os.path.isfile(target):
+                    expected.add(target)
+                    compare(name, original, dcmread(target), 'received from DCMTK')
+        else:
+            print('the programs of DCMTK are not installed: not tested with them')
+
+        code, out, err = receiver.stop()
+        check(code == 0, 'receive: ended with the exit code %r (%r)' % (code, err))
+        # nothing but the files of the instances is in the directory
+        found = set(files_below(directory))
+        check(found == expected, 'receive: the files of the directory (not expected: %r, missing: %r)'
+              % (sorted(found - expected), sorted(expected - found)))
+
+    # a receiver that takes one node only
+    with tempfile.TemporaryDirectory() as directory:
+        receiver = Receiver(tool, directory, '--from', 'SOMEONE-ELSE')
+        ae = AE(ae_title='PYNETDICOM')
+        ae.add_requested_context(Verification)
+        assoc = ae.associate('127.0.0.1', receiver.port, ae_title='LIBMEDIO')
+        check(assoc.is_rejected, 'receive: a node that is not accepted is rejected')
+        code, out, err = receiver.stop()
+        check(code == 0 and 'none of those that are accepted' in err, 'receive: the rejection is told (%r)' % err)
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -263,6 +403,7 @@ def main():
     test_echo(tool)
     test_files(tool, data)
     test_series(tool, data)
+    test_receive(tool, data)
     print('%d checks, %d failed' % (checks, len(failures)))
     return 1 if failures else 0
 

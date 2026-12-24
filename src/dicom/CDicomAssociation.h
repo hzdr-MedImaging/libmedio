@@ -34,8 +34,9 @@
 class QIODevice;
 
 //! @class CDicomAssociation
-//! @brief an association of the DICOM Upper Layer protocol (PS3.8): the application
-//!        entity that requests it, over a connection that is already made
+//! @brief an association of the DICOM Upper Layer protocol (PS3.8), over a connection
+//!        that is already made: the application entity that requests it, or the one
+//!        that accepts it
 //!
 //! An association is the conversation of two application entities over one transport
 //! connection, which carries only this association: the requestor proposes
@@ -56,6 +57,12 @@ class QIODevice;
 //! (Sta7), answering a release the peer requested at the same time (Sta9, Sta11); then
 //! closed. Whatever the protocol does not allow in a state aborts the association with
 //! an A-ABORT (source: service provider) and is the error().
+//!
+//! An acceptor reads the request with indicate() (Sta2), decides on the presentation
+//! contexts proposed (Sta3: acceptContext(), rejectContext()) and answers with
+//! acknowledge(), which establishes the association, or with reject(). It usually
+//! leaves the release to the requestor: receive() confirms a release the peer
+//! requests and returns false, with wasReleased() true.
 //!
 //! Limits, as the data of a peer is not trusted: an A-ASSOCIATE-AC, A-ASSOCIATE-RJ or
 //! other PDU of at most MaxPduLength bytes is read (a P-DATA-TF PDU may be as long as
@@ -92,7 +99,7 @@ class CDicomAssociation
     static const int DefaultTimeout = 30000;
 
     CDicomAssociation();
-    //! aborts an association that is established
+    //! aborts an association that is established, or requested by a peer and not answered
     ~CDicomAssociation();
 
     //! @brief the application entity titles: 1 to 16 characters, see isValidAETitle()
@@ -137,7 +144,33 @@ class CDicomAssociation
     //!         presentation contexts, see acceptedContext().
     bool request(QIODevice* device);
 
+    //! @brief accept an association: read its request, the A-ASSOCIATE-RQ, from a
+    //!        connection a requestor has made. Then callingAETitle(), calledAETitle(),
+    //!        contexts() and the peer...() values are those of the request, and the
+    //!        association awaits acknowledge() or reject().
+    //! @return false if no request was read: nothing or something else arrived in time,
+    //!         the request cannot be decoded (the association is rejected then) or the
+    //!         connection was lost; error() says what happened and the device is closed
+    bool indicate(QIODevice* device);
+
+    //! @brief accept a presentation context of the request read with one of the transfer
+    //!        syntaxes proposed for it, or reject it (a context that is neither accepted
+    //!        nor rejected is rejected with "abstract syntax not supported")
+    //! @return false if there is no such context, or the transfer syntax is not proposed
+    bool acceptContext(quint8 id, const QByteArray& transferSyntax);
+    bool rejectContext(quint8 id, quint8 result);
+
+    //! @brief answer the request read with an A-ASSOCIATE-AC that has the answers to its
+    //!        presentation contexts: the association is established
+    bool acknowledge();
+
+    //! @brief answer the request read with an A-ASSOCIATE-RJ (see DicomPdu::Reject) and
+    //!        close the connection
+    bool reject(quint8 result, quint8 source, quint8 reason);
+
     bool isEstablished() const;
+    //! @brief true if the peer released the association, which receive() has confirmed
+    bool wasReleased() const;
 
     //! @brief the presentation contexts proposed, with the answers after request()
     QList<Context> contexts() const;
@@ -170,10 +203,29 @@ class CDicomAssociation
     bool endData();
 
     //! @brief read the next message of the peer
+    //! @param dataSet where the data set of the message is written as it arrives, e.g. a
+    //!        file: the message has no data set then, and data sets of any size are read.
+    //!        If it cannot be written, the rest of the data set is read and left out
+    //!        (see dataSetWritten()), so that the message can be answered.
     //! @return false if none was read: the peer did not answer, aborted or released the
     //!         association, the connection was lost or what was read is no message. The
     //!         association is closed then.
-    bool receive(CDicomMessage& message);
+    bool receive(CDicomMessage& message, QIODevice* dataSet = NULL);
+    //! @brief read a message in two steps: receiveCommand() reads its command set, and
+    //!        if that announces a data set (CDicomMessage::hasDataSet()), receiveDataSet()
+    //!        reads it, into the memory or into a device that is chosen when the command
+    //!        is known, e.g. a file with the name the command gives
+    //! @return false as receive()
+    bool receiveCommand(CDicomMessage& message);
+    //! @param data where the data set is put, NULL: nowhere
+    //! @param device where the data set is written as it arrives, NULL: nowhere
+    bool receiveDataSet(QByteArray* data, QIODevice* device = NULL);
+
+    //! @brief false if the data set of the message read last could not be written
+    //!        completely to the device it was read into
+    bool dataSetWritten() const;
+    //! @brief number of bytes of the data set of the message read last
+    qint64 dataSetLength() const;
 
     //! @brief release the association: send the A-RELEASE-RQ and await the A-RELEASE-RP
     //! @return false if the association is not established or the peer did not confirm
@@ -190,12 +242,17 @@ class CDicomAssociation
     CDicomAssociation(const CDicomAssociation&);
     CDicomAssociation& operator=(const CDicomAssociation&);
 
-    enum State { Idle = 0, Established, Closed };
+    enum State { Idle = 0,
+                 Indicated,       // an acceptor has read the request and has to answer it
+                 Established,
+                 Closed
+               };
 
     bool writePdu(const QByteArray& pdu);
     bool readBytes(qint64 count, QByteArray& data);
     bool readPdu(quint8& type, QByteArray& pdu);
     bool sendFragments(quint8 contextId, bool command, const QByteArray& data);
+    bool nextValue(DicomPdu::Value& value);
     // the most bytes of a fragment sent to the peer
     int fragmentSize() const;
     // send an A-ABORT and close the connection; the error stays as it is
@@ -220,8 +277,13 @@ class CDicomAssociation
     QByteArray m_peerImplementationClassUID;
     QByteArray m_peerImplementationVersionName;
     QList<DicomPdu::Value> m_values;   //!< presentation data values read that belong to the next message
+    bool m_bAcceptor;                  //!< the association was requested by the peer
+    bool m_bReleased;                  //!< ... and released by it
+    bool m_bDataSetWritten;
+    qint64 m_dataSetLength;
     quint8 m_dataContext;              //!< presentation context of the data set that is being sent, 0 if none is
     QByteArray m_dataBuffer;           //!< ... and its bytes that are not sent yet
+    quint8 m_readContext;              //!< presentation context of the data set that is to be read, 0 if none is
 };
 
 #endif // CDICOMASSOCIATION_H

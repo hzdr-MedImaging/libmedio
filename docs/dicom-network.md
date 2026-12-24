@@ -6,10 +6,11 @@ the sockets of Qt and without a further library. This document describes what
 this version does, what it sends and what it understands. The files of DICOM
 are described in [dicom.md](dicom.md).
 
-This version has the protocol itself and two services: the verification of
-the communication with a node (C-ECHO) and sending DICOM files to a node
-(C-STORE), in C++ and on the command line (`medioDicom`). Receiving images and
-querying an archive build on it and are not there yet, see
+This version has the protocol itself and two services, each from both sides:
+the verification of the communication with a node (C-ECHO), sending DICOM
+files to a node and receiving the files nodes send (C-STORE), in C++ and on
+the command line (`medioDicom`). Querying an archive and retrieving images
+from it build on this and are not there yet, see
 [Limits and open points](#limits-and-open-points).
 
 ## Verifying a node
@@ -120,14 +121,87 @@ converted:
   offset tables of the compressed frames are left out, as are elements behind
   the compressed pixel data.
 
+## Receiving files
+
+`CDicomServer` is the other side: an application entity that listens at a
+port, accepts the associations nodes request and stores the images they send
+(a provider of the Storage service, SCP). A scanner, a workstation or an
+archive is configured to send to it, with its AE title, host and port.
+
+```cpp
+#include <CDicomServer>
+
+CDicomServer server("LIBMEDIO");                    // the AE title of the server
+server.setDirectory("/data/in");
+if(server.listen(11112) == false)
+  qFatal("%s", qPrintable(server.error()));
+
+while(running) {
+  if(server.waitForAssociation(500) && server.serve()) {      // one association, to its end
+    foreach(const QString& directory, server.receivedSeries())
+      process(directory);                           // e.g. CMedIODataFactory::create(directory)
+  }
+}
+```
+
+- **One association after the other.** `serve()` serves the association of
+  the node that connected first and returns when it has ended: `true` if the
+  node released it, `false` with `error()` if it was rejected, aborted or
+  lost. Nodes that connect meanwhile wait. `waitForAssociation()` tells
+  whether a node has connected, so that a program can do other things in
+  between. No event loop and no threads are needed.
+- **Where the files go:** `<directory>/<Study Instance UID>/<Series Instance
+  UID>/<SOP Instance UID>.dcm`. The directory of a series is a series as
+  `CDicomFile`, `medioConvert` and the Python and R packages read it.
+  `receivedFiles()` gives the files of the last association and
+  `receivedSeries()` the directories of their series.
+- **Complete files only.** A data set is written as it arrives, under a
+  temporary name in the directory, and the file gets its name when it is
+  complete and was read as the instance the node announced. A transfer that
+  breaks leaves nothing; only a program that is killed in the middle of a
+  transfer can leave a file `receiving.*.tmp` in the directory. The size of
+  what a node sends is not limited: the directory needs the space.
+- **An instance that is sent again replaces its file.**
+- **A series can come in pieces.** A node decides how it distributes the
+  images of a series over associations: when an association has ended, the
+  series it brought files of need not be complete. DICOM has no message that
+  says so; a program that needs the whole series waits until nothing more
+  comes, or knows the number of images.
+- **What is accepted:** the storage SOP classes of the standard
+  (`1.2.840.10008.5.1.4.1.1.*`), in the first transfer syntax a node proposes
+  that libmedio reads: those without compression, RLE Lossless and JPEG
+  Lossless. A node that proposes only another compression gets no context
+  for it and has to decompress its images. Without a directory the server
+  only answers verifications.
+- **What a node is told** when an instance is not stored: `out of resources`
+  if the file cannot be written, `cannot understand` if what arrived is no
+  data set or lacks the Study or Series Instance UID, `data set does not
+  match SOP class` if it is another instance or SOP class than announced.
+  The association goes on.
+
+### Who may send
+
+Every node that reaches the port can send images. `setCallers()` restricts
+the server to nodes with certain AE titles, and
+`setCalledAETitleRequired(true)` to nodes that call the server by its own AE
+title (other associations are rejected, as archives do it). AE titles keep
+nodes apart; they are stated by the node itself and are no protection. The
+connections are not encrypted either. `listen(port, "127.0.0.1")` accepts
+nodes of the same host only. Run a server only in networks where DICOM is
+exchanged that way, and restrict the port with the firewall of the host.
+
+The port registered for DICOM, 104, is below 1024 and needs privileges on
+most systems; `CDicomServer` listens at 11112 unless told otherwise.
+
 ## On the command line
 
-`medioDicom` is the client as a program:
+`medioDicom` is the client and the server as a program:
 
 ```bash
 medioDicom echo PACS@pacs.example.org:104
 medioDicom send PACS@pacs.example.org:104 /data/out/series
 medioDicom send --aetitle WORKSTATION -v PACS@pacs.example.org image1.dcm image2.dcm
+medioDicom receive --port 11112 /data/in
 ```
 
 A node is given as `<AE title>@<host>[:<port>]` (port 104 unless given; an
@@ -147,6 +221,22 @@ association, a directory over one of its own, with the rules above. It prints
 how many files the node has stored, warnings and errors on the standard error
 output. The exit code is 0 if the node answered, or stored every file, and 1
 otherwise.
+
+`receive` stores what nodes send in a directory, as described above, until it
+is ended (Ctrl-C; it ends when the association it serves has ended):
+
+| Option of `receive` | |
+| --- | --- |
+| `-p`, `--port <port>` | the port to listen at (default 11112; 0: a free port) |
+| `--address <address>` | the address of this host to listen at, e.g. `127.0.0.1` (default: all) |
+| `--from <title>` | accept only the node with this AE title; may be given several times |
+| `--called` | accept only nodes that call the AE title of the program (`--aetitle`) |
+| `--once` | end after the first association; the exit code tells whether the node released it |
+
+It prints `LIBMEDIO listens at the port 11112` first, then for every
+association `<AE title> has sent <n> files` (with `-v` also the files), and
+errors on the standard error output. A received series is converted like any
+other: `medioConvert /data/in/<study>/<series> pet.nii.gz`.
 
 ### AE titles, hosts and ports
 
@@ -181,8 +271,9 @@ support; without, the operations fail with the error `this build of libmedio
 has no network support`. An application that links the static library of a
 build with network support also links Qt5Network (the CMake target
 `libmedio::medio-static` brings it, `Requires.private` of `medio.pc` names it).
-The Python package `pmedio` and the R package `Rmedio` have no interface to
-the network yet.
+`CDicomServer::hasSupport()` tells the same, and `listen()` fails without. The
+Python package `pmedio` and the R package `Rmedio` have no interface to the
+network yet.
 
 ## What is sent and what is understood
 
@@ -191,13 +282,17 @@ implementation, for this version of libmedio.
 
 | | |
 | --- | --- |
-| Role | service class user (SCU): libmedio requests associations and accepts none |
-| SOP classes | Verification (`1.2.840.10008.1.1`); Storage: the SOP class of every file that is sent, whatever it is (libmedio has no list of storage SOP classes) |
+| Roles | service class user (SCU) of Verification and Storage: `CDicomClient` requests associations; service class provider (SCP) of Verification and Storage: `CDicomServer` accepts them |
+| SOP classes | Verification (`1.2.840.10008.1.1`); Storage as SCU: the SOP class of every file that is sent, whatever it is; Storage as SCP: the storage SOP classes of the standard, `1.2.840.10008.5.1.4.1.1.*` (libmedio has no list of them) |
 | Transfer syntaxes proposed | Verification: Implicit VR Little Endian (`1.2.840.10008.1.2`); Storage: see [Transfer syntaxes](#transfer-syntaxes) |
+| Transfer syntaxes accepted | the first one proposed of: Implicit VR Little Endian, Explicit VR Little Endian, Explicit VR Big Endian, Deflated Explicit VR Little Endian, RLE Lossless, JPEG Lossless (Process 14, with and without Selection Value 1); Verification: without compression |
+| Associations accepted | one at a time; rejected: a called AE title other than the one of the server (if required: permanent, called AE title not recognized), a calling AE title that is not allowed (permanent, calling AE title not recognized), a directory that cannot be created (transient), another protocol version or application context |
+| Received instances | stored as DICOM files (PS3.10) in the transfer syntax they came in, with the Source Application Entity Title (0002,0016) of the node; nothing of them is changed |
 | Application context | DICOM application context name (`1.2.840.10008.3.1.1.1`) |
 | Associations | one per operation (a verification, the files of a `send()`); requested, used and released one after the other |
 | Presentation contexts | Verification: one; Storage: one for every combination of SOP class and proposed transfer syntaxes of the files, at most 128 |
-| C-STORE | priority medium; message IDs from 1 in every association; statuses: success, the warnings `B000`, `B006`, `B007` (the instance is stored), everything else is a failure |
+| C-STORE as SCU | priority medium; message IDs from 1 in every association; statuses: success, the warnings `B000`, `B006`, `B007` (the instance is stored), everything else is a failure |
+| C-STORE as SCP | statuses: success; `A700` (the file cannot be written), `A900` (the data set is another instance or SOP class than the request says), `C000` (no data set, or no Study or Series Instance UID), `0122` (not the SOP class of the presentation context); other requests: `0211` |
 | Largest PDU received | 16384 bytes are announced (maximum length sub-item) |
 | Largest PDU sent | the maximum length the node announces, at most 131072 bytes; fragments have an even number of bytes |
 | Implementation class UID | `2.25.92037326356538344172636027520177309733` |
@@ -208,19 +303,22 @@ implementation, for this version of libmedio.
 
 The protocol, as far as a requestor of associations needs it:
 
-- **PDUs** (PS3.8 9.3). A-ASSOCIATE-RQ, A-RELEASE-RQ, P-DATA-TF and A-ABORT are
-  sent; A-ASSOCIATE-AC, A-ASSOCIATE-RJ, P-DATA-TF, A-RELEASE-RP, A-RELEASE-RQ
-  and A-ABORT are understood. Of an A-ASSOCIATE-AC the presentation contexts,
-  the maximum length and the implementation of the node are read; the SCP/SCU
-  role selections are decoded, other sub-items of the user information and
-  items that are not known are ignored.
+- **PDUs** (PS3.8 9.3). All seven are sent and understood: A-ASSOCIATE-RQ, -AC
+  and -RJ, P-DATA-TF, A-RELEASE-RQ and -RP, A-ABORT. Of an A-ASSOCIATE-RQ or
+  -AC the presentation contexts, the maximum length and the implementation of
+  the node are read; the SCP/SCU role selections are decoded, other sub-items
+  of the user information and items that are not known are ignored. The
+  A-ASSOCIATE-AC of a server has the presentation contexts in the order of
+  the request, and no role selections.
 - **States** (PS3.8 9.2). An association is idle, awaits the answer to its
   request, is established, awaits the confirmation of its release, or is
   closed. A node that releases the association itself gets the confirmation;
   if both release at the same time, libmedio confirms first and awaits the
-  confirmation of the node, as the requestor of an association has to. The
-  connection is closed when the association was released, rejected or
-  aborted.
+  confirmation of the node, as the requestor of an association has to. An
+  acceptor reads the request (a connection that brings none in time is
+  closed, something else is aborted), answers it and leaves the release to
+  the requestor. The connection is closed when the association was released,
+  rejected or aborted.
 - **Messages** (PS3.7). The command set is encoded in implicit VR little
   endian with its group length, and sent as fragments that fit the maximum
   length of the node, like a data set that follows it; the data set of a file
@@ -253,8 +351,10 @@ that are there, and
 | Class | |
 | --- | --- |
 | `CDicomNode` | public: AE title, host and port of an application entity; `isValid()`, `isValidAETitle()`, `toString()`, `fromString()` |
-| `CDicomClient` | public: the application entity of the program; `echo()`, `send()`, `sentFiles()`, `warnings()`, `error()`, `setTimeout()`, `hasSupport()` |
-| `CDicomAssociation` | private: an association on a connection that is made (any `QIODevice`): `request()`, `send()`, `sendCommand()`, `sendData()`, `endData()`, `receive()`, `release()`, `abort()` |
+| `CDicomClient` | public: the application entity of the program that uses services; `echo()`, `send()`, `sentFiles()`, `warnings()`, `error()`, `setTimeout()`, `hasSupport()` |
+| `CDicomServer` | public: the application entity of the program that offers services; `setDirectory()`, `setCallers()`, `setCalledAETitleRequired()`, `listen()`, `port()`, `waitForAssociation()`, `serve()`, `receivedFiles()`, `receivedSeries()`, `callingAETitle()`, `error()`, `close()` |
+| `CDicomAssociation` | private: an association on a connection that is made (any `QIODevice`); the requestor: `request()`; the acceptor: `indicate()`, `acceptContext()`, `rejectContext()`, `acknowledge()`, `reject()`; both: `send()`, `sendCommand()`, `sendData()`, `endData()`, `receive()`, `receiveCommand()`, `receiveDataSet()`, `release()`, `abort()` |
+| `CDicomStorageProvider` | private: accepts an association and answers its C-ECHO and C-STORE requests; the files of the instances |
 | `CDicomMessage` | private: a message, its command set and its data set |
 | `CDicomStorageUser` | private: sends files over an association (C-STORE): the presentation contexts they need, the requests and the responses |
 | `CDicomStorageFile` | private: a file as an instance to send: its SOP class, the transfer syntaxes to propose, and its data set as it is, converted or decompressed |
@@ -294,21 +394,31 @@ set hold the data set of the file in explicit VR little endian, so they have to
 be sent as that file is. `testsuite/tools/testMedioDicom.cpp` tests the
 program `medioDicom` against the same acceptor.
 
+The acceptor is tested with the same conversations from the other side
+(`testsuite/dicom/testDicomServer.cpp`): libmedio gets the PDUs of the
+requestor of pynetdicom and has to answer with the PDUs its acceptor sent,
+where it decides as that acceptor did, and to store what was sent. The files
+have to hold the data sets that were sent, and to be where the UIDs say that
+pydicom reads from the files the requestor sent. Requests that are not stored,
+transfers that break and nodes that are not accepted are tested with the same
+means, the server over the loopback interface with the client of libmedio.
+
 `testsuite/tools/medioDicomInterop.py` is the test with real nodes: it starts
 nodes of pynetdicom on the loopback interface, lets `medioDicom` verify them
 and send them the files of `testsuite/dicom/data` (every transfer syntax and
 compression of the fixtures, single and multi-frame images), to nodes that
 take the transfer syntax of the file, explicit VR only and implicit VR only,
 and compares what the nodes stored with what pydicom reads from the files:
-every element and the values of the pixels. The CI runs it with the installed
-program.
+every element and the values of the pixels. In the other direction
+`medioDicom receive` gets every file from pynetdicom, and files from the
+programs `echoscu` and `storescu` of DCMTK where they are installed; what
+libmedio stored is read with pydicom and compared in the same way. The CI
+runs it with the installed program.
 
 ## Limits and open points
 
 **Open points** (the services that build on this protocol):
 
-- **Receiving images** (Storage service as provider), which a retrieval with
-  C-MOVE needs as well.
 - **Querying and retrieving** (C-FIND, C-GET, C-MOVE).
 - **The network in the format independent interface**: a node as the source
   or the target of `medioConvert` and of the Python and R packages.
@@ -318,6 +428,10 @@ program.
 
 - libmedio does not answer queries of other nodes (the role of an archive),
   and has no worklist, storage commitment, print or other services.
+- A server serves one association at a time, and takes the storage SOP
+  classes of the standard only (no private ones) in the transfer syntaxes
+  libmedio reads. It keeps no list of what it has received beyond the last
+  association: the directory is the record.
 - Images are not de-identified when they are sent: what leaves the program is
   the responsibility of the application.
 - A file in implicit VR little endian is not converted to explicit VR for a

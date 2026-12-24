@@ -59,6 +59,41 @@ CDicomMessage CDicomMessage::storeRequest(quint8 context, quint16 messageId, con
   return message;
 }
 
+CDicomMessage CDicomMessage::echoResponse(quint8 context, quint16 messageId, quint16 status)
+{
+  CDicomMessage message;
+  message.contextId = context;
+  message.command.insert(CDicomDataSet::Element(DicomCommand::AffectedSOPClassUID, "UI", DicomSopClass::Verification));
+  message.command.setUnsigned(DicomCommand::CommandField, DicomCommand::CEchoRSP);
+  message.command.setUnsigned(DicomCommand::MessageIDBeingRespondedTo, messageId);
+  message.command.setUnsigned(DicomCommand::CommandDataSetType, DicomCommand::NoDataSet);
+  message.command.setUnsigned(DicomCommand::Status, status);
+  return message;
+}
+
+CDicomMessage CDicomMessage::storeResponse(quint8 context, quint16 messageId, const QByteArray& sopClassUID,
+                                           const QByteArray& sopInstanceUID, quint16 status)
+{
+  CDicomMessage message;
+  message.contextId = context;
+  message.command.insert(CDicomDataSet::Element(DicomCommand::AffectedSOPClassUID, "UI", sopClassUID));
+  message.command.setUnsigned(DicomCommand::CommandField, DicomCommand::CStoreRSP);
+  message.command.setUnsigned(DicomCommand::MessageIDBeingRespondedTo, messageId);
+  message.command.setUnsigned(DicomCommand::CommandDataSetType, DicomCommand::NoDataSet);
+  message.command.setUnsigned(DicomCommand::Status, status);
+  message.command.insert(CDicomDataSet::Element(DicomCommand::AffectedSOPInstanceUID, "UI", sopInstanceUID));
+  return message;
+}
+
+QByteArray CDicomMessage::uid(quint32 tag) const
+{
+  const CDicomDataSet::Element* element = command.find(tag);
+  QByteArray value = element != NULL ? element->value : QByteArray();
+  while(value.endsWith('\0') || value.endsWith(' '))
+    value.chop(1);
+  return value;
+}
+
 bool CDicomMessage::number(quint32 tag, quint16& value) const
 {
   const CDicomDataSet::Element* element = command.find(tag);

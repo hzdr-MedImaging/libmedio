@@ -57,6 +57,12 @@ namespace DicomCommand {
   const quint16 WithDataSet = 0x0001;
 
   const quint16 StatusSuccess = 0x0000;
+  //! statuses a provider of the Storage service answers with (PS3.4 B.2.3), and general ones
+  const quint16 StatusOutOfResources = 0xA700;
+  const quint16 StatusDataSetDoesNotMatch = 0xA900;
+  const quint16 StatusCannotUnderstand = 0xC000;
+  const quint16 StatusSOPClassNotSupported = 0x0122;
+  const quint16 StatusUnrecognizedOperation = 0x0211;
 }
 
 //! UIDs of SOP classes (PS3.6 annex A)
@@ -87,6 +93,15 @@ class CDicomMessage
     //!        instance (e.g. an image): its command set, the data set is the instance
     static CDicomMessage storeRequest(quint8 contextId, quint16 messageId, const QByteArray& sopClassUID,
                                       const QByteArray& sopInstanceUID);
+
+    //! @brief the responses of the C-ECHO and C-STORE services, with their status
+    static CDicomMessage echoResponse(quint8 contextId, quint16 messageId, quint16 status);
+    static CDicomMessage storeResponse(quint8 contextId, quint16 messageId, const QByteArray& sopClassUID,
+                                       const QByteArray& sopInstanceUID, quint16 status);
+
+    //! @brief the UID of an element of the command set, without its padding; empty if
+    //!        there is none
+    QByteArray uid(quint32 tag) const;
 
     //! @brief the value of an element of the command set with one 16 bit number (US)
     //! @return false (value not changed) if the command set has no such element or its

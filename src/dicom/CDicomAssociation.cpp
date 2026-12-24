@@ -45,13 +45,22 @@ CDicomAssociation::CDicomAssociation()
     m_implementationClassUID(CDicomInstance::implementationClassUID()),
     m_implementationVersionName(CDicomInstance::implementationVersionName()),
     m_peerMaxLength(0),
-    m_dataContext(0)
+    m_bAcceptor(false),
+    m_bReleased(false),
+    m_bDataSetWritten(true),
+    m_dataSetLength(0),
+    m_dataContext(0),
+    m_readContext(0)
 {
 }
 
 CDicomAssociation::~CDicomAssociation()
 {
-  abort();
+  // (a request that was read and not answered is aborted too)
+  if(m_state == Indicated)
+    abortBy(0, 0);
+  else
+    abort();
 }
 
 void CDicomAssociation::setCallingAETitle(const QByteArray& title)
@@ -148,6 +157,21 @@ bool CDicomAssociation::isEstablished() const
   return m_state == Established;
 }
 
+bool CDicomAssociation::wasReleased() const
+{
+  return m_bReleased;
+}
+
+bool CDicomAssociation::dataSetWritten() const
+{
+  return m_bDataSetWritten;
+}
+
+qint64 CDicomAssociation::dataSetLength() const
+{
+  return m_dataSetLength;
+}
+
 QList<CDicomAssociation::Context> CDicomAssociation::contexts() const
 {
   return m_contexts;
@@ -200,6 +224,7 @@ void CDicomAssociation::closeDevice()
   m_values.clear();
   m_dataContext = 0;
   m_dataBuffer.clear();
+  m_readContext = 0;
   if(m_pDevice != NULL && m_pDevice->isOpen())
     m_pDevice->close();
 }
@@ -438,6 +463,182 @@ bool CDicomAssociation::request(QIODevice* device)
   return result;
 }
 
+//---------------------------------------------------------------------------------------------
+// the acceptor
+
+bool CDicomAssociation::indicate(QIODevice* device)
+{
+  ENTER();
+  bool result = false;
+
+  if(m_state != Idle || m_pDevice != NULL) {
+    m_error = QString("the association was requested before");
+    RETURN(result);
+    return result;
+  }
+  if(device == NULL || device->isOpen() == false || device->isReadable() == false || device->isWritable() == false) {
+    m_error = QString("there is no connection to the peer");
+    RETURN(result);
+    return result;
+  }
+  m_pDevice = device;
+  m_bAcceptor = true;
+  m_contexts.clear();
+
+  quint8 type = 0;
+  QByteArray pdu;
+  QString problem;
+  DicomPdu::Associate rq;
+  if(readPdu(type, pdu) == false) {
+    // (no request in time: the connection is closed without a word, AA-2)
+    if(m_state != Closed)
+      closeDevice();
+  } else if(type != DicomPdu::AssociateRQ) {
+    // (AA-1)
+    m_error = QString("the peer sent %1 instead of the request of an association").arg(DicomPdu::typeName(type));
+    abortBy(0, 0);
+  } else if(DicomPdu::decodeAssociate(pdu, rq, problem) == false) {
+    m_error = QString("the request of the peer cannot be read: %1").arg(problem);
+    writePdu(DicomPdu::encodeReject(DicomPdu::Reject()));
+    closeDevice();
+    m_error = QString("the request of the peer cannot be read: %1").arg(problem);
+  } else if((rq.protocolVersion & 1) == 0) {
+    // (AE-6)
+    DicomPdu::Reject reject;
+    reject.source = 2;
+    reject.reason = 2;
+    writePdu(DicomPdu::encodeReject(reject));
+    closeDevice();
+    m_error = QString("the peer does not use version 1 of the DICOM Upper Layer protocol (protocol version 0x%1)")
+              .arg(rq.protocolVersion, 4, 16, QChar('0'));
+  } else if(rq.applicationContext != DicomPdu::ApplicationContext) {
+    DicomPdu::Reject reject;
+    reject.source = 1;
+    reject.reason = 2;
+    writePdu(DicomPdu::encodeReject(reject));
+    closeDevice();
+    m_error = QString("the peer requests the application context %1, which is not the one of DICOM")
+              .arg(QString::fromLatin1(rq.applicationContext));
+  } else if(rq.hasMaxLength && rq.maxLength != 0 && rq.maxLength < MinPeerMaxLength) {
+    m_error = QString("the peer receives PDUs of at most %1 bytes, which is too little").arg(rq.maxLength);
+    writePdu(DicomPdu::encodeReject(DicomPdu::Reject()));
+    closeDevice();
+    m_error = QString("the peer receives PDUs of at most %1 bytes, which is too little").arg(rq.maxLength);
+  } else {
+    m_callingAETitle = rq.callingAETitle;
+    m_calledAETitle = rq.calledAETitle;
+    foreach(const DicomPdu::PresentationContext& proposed, rq.contexts) {
+      Context context;
+      context.id = proposed.id;
+      context.abstractSyntax = proposed.abstractSyntax;
+      context.transferSyntaxes = proposed.transferSyntaxes;
+      context.result = DicomPdu::PresentationContext::AbstractSyntaxNotSupported;
+      m_contexts.append(context);
+    }
+    m_peerMaxLength = rq.hasMaxLength ? rq.maxLength : 0;
+    m_peerImplementationClassUID = rq.implementationClassUID;
+    m_peerImplementationVersionName = rq.implementationVersionName;
+    m_state = Indicated;
+    m_error = QString();
+    result = true;
+  }
+
+  RETURN(result);
+  return result;
+}
+
+bool CDicomAssociation::acceptContext(quint8 id, const QByteArray& transferSyntax)
+{
+  if(m_state != Indicated)
+    return false;
+  for(int i=0; i < m_contexts.size(); i++) {
+    if(m_contexts[i].id == id && m_contexts[i].transferSyntaxes.contains(transferSyntax)) {
+      m_contexts[i].accepted = true;
+      m_contexts[i].result = DicomPdu::PresentationContext::Accepted;
+      m_contexts[i].transferSyntax = transferSyntax;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CDicomAssociation::rejectContext(quint8 id, quint8 result)
+{
+  if(m_state != Indicated || result == DicomPdu::PresentationContext::Accepted)
+    return false;
+  for(int i=0; i < m_contexts.size(); i++) {
+    if(m_contexts[i].id == id) {
+      m_contexts[i].accepted = false;
+      m_contexts[i].result = result;
+      m_contexts[i].transferSyntax.clear();
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CDicomAssociation::acknowledge()
+{
+  ENTER();
+  bool result = false;
+
+  if(m_state != Indicated) {
+    m_error = QString("there is no request of an association to answer");
+    RETURN(result);
+    return result;
+  }
+
+  // the AE titles are those of the request (PS3.8 table 9-17)
+  DicomPdu::Associate ac;
+  ac.calledAETitle = m_calledAETitle.isEmpty() ? QByteArray(" ") : m_calledAETitle;
+  ac.callingAETitle = m_callingAETitle.isEmpty() ? QByteArray(" ") : m_callingAETitle;
+  ac.applicationContext = DicomPdu::ApplicationContext;
+  foreach(const Context& context, m_contexts) {
+    DicomPdu::PresentationContext answer;
+    answer.id = context.id;
+    answer.result = context.result;
+    // (the transfer syntax of a context that is rejected has no meaning: the first one proposed)
+    answer.transferSyntaxes << (context.accepted ? context.transferSyntax : context.transferSyntaxes.first());
+    ac.contexts.append(answer);
+  }
+  ac.hasMaxLength = true;
+  ac.maxLength = m_maxLength;
+  ac.implementationClassUID = m_implementationClassUID;
+  ac.implementationVersionName = m_implementationVersionName;
+
+  const QByteArray encoded = DicomPdu::encodeAssociate(DicomPdu::AssociateAC, ac);
+  if(encoded.isEmpty()) {
+    m_error = QString("the request of the association cannot be answered: an AE title or a UID is not valid");
+    abortBy(2, DicomPdu::AbortInfo::NotSpecified);
+  } else if(writePdu(encoded) == false) {
+    closeDevice();
+  } else {
+    m_state = Established;
+    m_error = QString();
+    result = true;
+  }
+
+  RETURN(result);
+  return result;
+}
+
+bool CDicomAssociation::reject(quint8 result, quint8 source, quint8 reason)
+{
+  if(m_state != Indicated) {
+    m_error = QString("there is no request of an association to answer");
+    return false;
+  }
+  DicomPdu::Reject rj;
+  rj.result = result;
+  rj.source = source;
+  rj.reason = reason;
+  const bool written = writePdu(DicomPdu::encodeReject(rj));
+  const QString error = m_error;
+  closeDevice();
+  m_error = written ? QString() : error;
+  return written;
+}
+
 int CDicomAssociation::fragmentSize() const
 {
   quint32 limit = MaxSentLength;
@@ -566,103 +767,92 @@ bool CDicomAssociation::send(const CDicomMessage& message)
   return result;
 }
 
-bool CDicomAssociation::receive(CDicomMessage& message)
+// The next presentation data value of the peer, of those read already or of the next
+// P-DATA-TF PDU. False if there is none: the association has ended then, one way or
+// the other.
+bool CDicomAssociation::nextValue(DicomPdu::Value& value)
 {
-  ENTER();
-  bool result = false;
-  bool done = false;
-
-  message = CDicomMessage();
-  if(m_state != Established) {
-    m_error = QString("the association is not established");
-    done = true;
-  }
-
-  QByteArray command;
-  bool hasCommand = false;
-  while(done == false) {
-    // the fragments read so far
-    while(done == false && m_values.isEmpty() == false) {
-      const DicomPdu::Value value = m_values.takeFirst();
-      const Context* found = context(value.contextId);
-      if(found == NULL || found->accepted == false) {
-        fail(DicomPdu::AbortInfo::InvalidPduParameter,
-             QString("the peer sent data in the presentation context %1, which is not accepted").arg(value.contextId));
-        done = true;
-      } else if(message.contextId != 0 && value.contextId != message.contextId) {
-        fail(DicomPdu::AbortInfo::UnexpectedPduParameter,
-             QString("the peer sent the fragments of a message in the presentation contexts %1 and %2")
-             .arg(message.contextId).arg(value.contextId));
-        done = true;
-      } else if(value.command == hasCommand) {
-        fail(DicomPdu::AbortInfo::UnexpectedPduParameter,
-             hasCommand ? QString("the peer sent a command in the data set of a message")
-                        : QString("the peer sent a data set without a command"));
-        done = true;
-      } else if(hasCommand == false) {
-        message.contextId = value.contextId;
-        if(command.size() > MaxCommandLength - value.data.size()) {
-          fail(DicomPdu::AbortInfo::InvalidPduParameter,
-               QString("the peer sent a command of more than %1 bytes").arg(MaxCommandLength + 0));
-          done = true;
-        } else {
-          command.append(value.data);
-          if(value.last) {
-            QString problem;
-            if(message.decodeCommand(command, problem) == false) {
-              fail(DicomPdu::AbortInfo::InvalidPduParameter, problem);
-              done = true;
-            } else {
-              hasCommand = true;
-              if(message.hasDataSet() == false) {
-                result = true;
-                done = true;
-              }
-            }
-          }
-        }
-      } else {
-        if(message.dataSet.size() > MaxDataSetLength - value.data.size()) {
-          fail(DicomPdu::AbortInfo::InvalidPduParameter,
-               QString("the peer sent a data set of more than %1 bytes").arg(MaxDataSetLength + 0));
-          done = true;
-        } else {
-          message.dataSet.append(value.data);
-          if(value.last) {
-            result = true;
-            done = true;
-          }
-        }
-      }
-    }
-    if(done)
-      break;
-
+  while(m_values.isEmpty()) {
     quint8 type = 0;
     QByteArray pdu;
     if(readPdu(type, pdu) == false) {
-      // no message: abort, unless the PDU itself aborted the association already
+      // nothing: abort, unless the PDU itself aborted the association already
       if(m_state != Closed)
         abortBy(0, 0);
-      done = true;
-    } else if(type == DicomPdu::DataTF) {
+      return false;
+    }
+    if(type == DicomPdu::DataTF) {
       QString problem;
       QList<DicomPdu::Value> values;
-      if(DicomPdu::decodeData(pdu, values, problem) == false) {
-        fail(DicomPdu::AbortInfo::InvalidPduParameter, QString("the peer sent data that cannot be read: %1").arg(problem));
-        done = true;
-      } else {
-        m_values.append(values);
-      }
+      if(DicomPdu::decodeData(pdu, values, problem) == false)
+        return fail(DicomPdu::AbortInfo::InvalidPduParameter, QString("the peer sent data that cannot be read: %1").arg(problem));
+      m_values.append(values);
     } else if(type == DicomPdu::ReleaseRQ) {
       // the peer releases the association (AR-2, AR-4)
-      writePdu(DicomPdu::encodeReleaseRP());
+      m_bReleased = writePdu(DicomPdu::encodeReleaseRP());
       closeDevice();
       m_error = QString("the peer released the association");
-      done = true;
+      return false;
     } else {
-      closedBy(type, pdu);
-      done = true;
+      return closedBy(type, pdu);
+    }
+  }
+
+  value = m_values.takeFirst();
+  const Context* found = context(value.contextId);
+  if(found == NULL || found->accepted == false)
+    return fail(DicomPdu::AbortInfo::InvalidPduParameter,
+                QString("the peer sent data in the presentation context %1, which is not accepted").arg(value.contextId));
+  return true;
+}
+
+bool CDicomAssociation::receiveCommand(CDicomMessage& message)
+{
+  ENTER();
+  bool result = false;
+
+  message = CDicomMessage();
+  m_bDataSetWritten = true;
+  m_dataSetLength = 0;
+
+  if(m_state != Established) {
+    m_error = QString("the association is not established");
+  } else if(m_readContext != 0) {
+    m_error = QString("the data set of the message read before is not read yet");
+  } else {
+    QByteArray command;
+    quint8 contextId = 0;
+    DicomPdu::Value value;
+    bool done = false;
+    while(done == false && nextValue(value)) {
+      if(contextId != 0 && value.contextId != contextId) {
+        fail(DicomPdu::AbortInfo::UnexpectedPduParameter,
+             QString("the peer sent the fragments of a message in the presentation contexts %1 and %2")
+             .arg(contextId).arg(value.contextId));
+        done = true;
+      } else if(value.command == false) {
+        fail(DicomPdu::AbortInfo::UnexpectedPduParameter, QString("the peer sent a data set without a command"));
+        done = true;
+      } else if(command.size() > MaxCommandLength - value.data.size()) {
+        fail(DicomPdu::AbortInfo::InvalidPduParameter,
+             QString("the peer sent a command of more than %1 bytes").arg(MaxCommandLength + 0));
+        done = true;
+      } else {
+        contextId = value.contextId;
+        command.append(value.data);
+        if(value.last) {
+          QString problem;
+          if(message.decodeCommand(command, problem) == false) {
+            fail(DicomPdu::AbortInfo::InvalidPduParameter, problem);
+          } else {
+            message.contextId = contextId;
+            if(message.hasDataSet())
+              m_readContext = contextId;
+            result = true;
+          }
+          done = true;
+        }
+      }
     }
   }
 
@@ -670,6 +860,68 @@ bool CDicomAssociation::receive(CDicomMessage& message)
     message = CDicomMessage();
 
   RETURN(result);
+  return result;
+}
+
+bool CDicomAssociation::receiveDataSet(QByteArray* data, QIODevice* device)
+{
+  ENTER();
+  bool result = false;
+
+  if(data != NULL)
+    data->clear();
+  m_bDataSetWritten = true;
+  m_dataSetLength = 0;
+
+  if(m_state != Established || m_readContext == 0) {
+    m_error = QString("there is no data set to read");
+  } else {
+    const quint8 contextId = m_readContext;
+    m_readContext = 0;
+    DicomPdu::Value value;
+    bool done = false;
+    while(done == false && nextValue(value)) {
+      if(value.contextId != contextId) {
+        fail(DicomPdu::AbortInfo::UnexpectedPduParameter,
+             QString("the peer sent the fragments of a message in the presentation contexts %1 and %2")
+             .arg(contextId).arg(value.contextId));
+        done = true;
+      } else if(value.command) {
+        fail(DicomPdu::AbortInfo::UnexpectedPduParameter, QString("the peer sent a command in the data set of a message"));
+        done = true;
+      } else if(data != NULL && data->size() > MaxDataSetLength - value.data.size()) {
+        fail(DicomPdu::AbortInfo::InvalidPduParameter,
+             QString("the peer sent a data set of more than %1 bytes").arg(MaxDataSetLength + 0));
+        done = true;
+      } else {
+        m_dataSetLength += value.data.size();
+        if(data != NULL)
+          data->append(value.data);
+        // (what cannot be written is read all the same: the message is to be answered)
+        if(device != NULL && m_bDataSetWritten && device->write(value.data) != value.data.size())
+          m_bDataSetWritten = false;
+        if(value.last) {
+          result = true;
+          done = true;
+        }
+      }
+    }
+  }
+
+  if(result == false && data != NULL)
+    data->clear();
+
+  RETURN(result);
+  return result;
+}
+
+bool CDicomAssociation::receive(CDicomMessage& message, QIODevice* dataSet)
+{
+  bool result = receiveCommand(message);
+  if(result && message.hasDataSet())
+    result = receiveDataSet(dataSet == NULL ? &message.dataSet : NULL, dataSet);
+  if(result == false)
+    message = CDicomMessage();
   return result;
 }
 
@@ -688,6 +940,7 @@ bool CDicomAssociation::release()
     closeDevice();
   } else {
     bool done = false;
+    bool collision = false;
     while(done == false) {
       quint8 type = 0;
       QByteArray pdu;
@@ -699,16 +952,20 @@ bool CDicomAssociation::release()
         }
         done = true;
       } else if(type == DicomPdu::ReleaseRP) {
+        result = (collision == false) || writePdu(DicomPdu::encodeReleaseRP());
+        const QString problem = m_error;
         closeDevice();
-        m_error = QString();
-        result = true;
+        m_error = result ? QString() : problem;
         done = true;
       } else if(type == DicomPdu::DataTF) {
         // data the peer sent before it read the request (AR-6)
       } else if(type == DicomPdu::ReleaseRQ) {
-        // both released at the same time: the requestor of the association confirms
-        // first and awaits the confirmation of the acceptor (AR-8, AR-9)
-        if(writePdu(DicomPdu::encodeReleaseRP()) == false) {
+        // Both released at the same time (AR-8): the requestor of the association
+        // confirms first and awaits the confirmation of the acceptor (AR-9); the
+        // acceptor awaits the confirmation of the requestor and then confirms (AR-10, AR-4).
+        if(m_bAcceptor) {
+          collision = true;
+        } else if(writePdu(DicomPdu::encodeReleaseRP()) == false) {
           closeDevice();
           done = true;
         }

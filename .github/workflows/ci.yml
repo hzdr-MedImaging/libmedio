@@ -239,7 +239,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $APT_PACKAGES minc-tools
+          sudo apt-get install -y --no-install-recommends $APT_PACKAGES minc-tools dcmtk
           python -m pip install --upgrade pip
           python -m pip install nanobind pytest numpy nibabel pydicom h5py SimpleITK highdicom \
                                 pynetdicom pylibjpeg pylibjpeg-libjpeg
@@ -296,9 +296,10 @@ jobs:
         env:
           CXX: g++
 
-      # the network client against an independent implementation: nodes of pynetdicom on
-      # the loopback interface verify, accept and store what medioDicom sends
-      - name: Send files to nodes of pynetdicom with medioDicom
+      # the network client and server against independent implementations: nodes of
+      # pynetdicom on the loopback interface verify, accept and store what medioDicom
+      # sends, and pynetdicom and the programs of DCMTK send what medioDicom receives
+      - name: Exchange files with pynetdicom and DCMTK with medioDicom
         run: python -I testsuite/tools/medioDicomInterop.py "$PETLIB/bin/medioDicom"
 
       # the CMake package (find_package(libmedio), shared and static target) and the

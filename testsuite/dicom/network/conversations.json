@@ -2422,6 +2422,71 @@
   ]
  },
  "generator": "pynetdicom 3.0.4, pydicom 3.0.2",
+ "instances": {
+  "explicit-le.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.3",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.1",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.2",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  },
+  "implicit-le.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.3",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.1",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.2",
+   "transfer_syntax_uid": "1.2.840.10008.1.2"
+  },
+  "rle.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.3",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.1",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.2",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.5"
+  },
+  "series/ct-tilted/slice1.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.2",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.2.5",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2"
+  },
+  "series/intercepts/IM1.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.5",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.5.1",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  },
+  "series/jpeg-lossless-8bit/image.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.25",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.25.1",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.4.57"
+  },
+  "series/jpeg-lossless-frames/a.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.24",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.1",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.24.1",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.4.57"
+  },
+  "series/jpeg-lossless/mr1.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.23",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.23.1",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.4.70"
+  },
+  "utf8.dcm": {
+   "series_instance_uid": "",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.10",
+   "study_instance_uid": "",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  }
+ },
  "stored_files": {
   "store": [
    "explicit-le.dcm"

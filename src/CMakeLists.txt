@@ -93,6 +93,7 @@ set(PUBLIC_HEADER ${CMAKE_CURRENT_SOURCE_DIR}/CMedIO.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomMainHeader.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomNode.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomClient.h
+                  ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomServer.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/micropet/CConcordeMainHeader.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/micropet/CConcordeMainHeaderSinogram.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/micropet/CConcordeMainHeaderImage.h

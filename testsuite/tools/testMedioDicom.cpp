@@ -34,6 +34,7 @@
 #include <QTemporaryDir>
 
 #include "CDicomClient.h"
+#include "CDicomNode.h"
 #include "CDicomPdu.h"
 
 #include "DicomPeer.h"
@@ -87,6 +88,7 @@ class TestMedioDicom : public QObject
     void echo();
     void send();
     void timeout();
+    void receive();
     void withoutSupport();
 
   private:
@@ -140,8 +142,8 @@ void TestMedioDicom::usage()
 {
   Result result = run(QStringList() << "--help");
   QCOMPARE(result.exitCode, 0);
-  QVERIFY2(result.out.contains("echo [options] <node>") && result.out.contains("send [options] <node> <path>..."),
-           qPrintable(result.out));
+  QVERIFY2(result.out.contains("echo [options] <node>") && result.out.contains("send [options] <node> <path>...") &&
+           result.out.contains("receive [options] <directory>"), qPrintable(result.out));
   QVERIFY(result.out.contains("--aetitle") && result.out.contains("--timeout"));
   QVERIFY(result.out.contains(CDicomClient::hasSupport() ? "(this one was)." : "(this one was not)."));
   QVERIFY(result.err.isEmpty());
@@ -161,7 +163,7 @@ void TestMedioDicom::arguments()
   QList<Case> cases;
   Case c;
   c.arguments = QStringList() << "find" << "PACS@127.0.0.1";
-  c.error = "Error: unknown command 'find' (echo, send)\n";
+  c.error = "Error: unknown command 'find' (echo, send, receive)\n";
   cases.append(c);
   c.arguments = QStringList() << "echo";
   c.error = "Error: echo needs a node (<AE title>@<host>[:<port>])\n";
@@ -189,6 +191,29 @@ void TestMedioDicom::arguments()
     c.error = "Error: --timeout needs a number of seconds (more than 0, at most 86400)\n";
     cases.append(c);
   }
+  c.arguments = QStringList() << "receive";
+  c.error = "Error: receive needs the directory to store the files in\n";
+  cases.append(c);
+  c.arguments = QStringList() << "receive" << "a" << "b";
+  c.error = "Error: receive needs the directory to store the files in\n";
+  cases.append(c);
+  foreach(const QString& port, QStringList() << "65536" << "-1" << "dicom") {
+    c.arguments = QStringList() << "receive" << "--port" << port << "directory";
+    c.error = "Error: --port needs a port from 0 to 65535\n";
+    cases.append(c);
+  }
+  c.arguments = QStringList() << "receive" << "directory" << "-p";
+  c.error = "Error: -p needs a port from 0 to 65535\n";
+  cases.append(c);
+  c.arguments = QStringList() << "receive" << "directory" << "--from";
+  c.error = "Error: --from needs an AE title\n";
+  cases.append(c);
+  c.arguments = QStringList() << "receive" << "directory" << "--address";
+  c.error = "Error: --address needs an address\n";
+  cases.append(c);
+  c.arguments = QStringList() << "receive" << "-a" << "A\\B" << "directory";
+  c.error = "Error: 'A\\B' cannot be an AE title: it has a character that is not allowed (position 2)\n";
+  cases.append(c);
   c.arguments = QStringList() << "echo" << "PACS@127.0.0.1" << "-t";
   c.error = "Error: -t needs a number of seconds (more than 0, at most 86400)\n";
   cases.append(c);
@@ -370,6 +395,84 @@ void TestMedioDicom::timeout()
 #endif
 }
 
+// the program as a receiver: it stores what the client of libmedio sends
+void TestMedioDicom::receive()
+{
+#ifndef MEDIO_HAVE_NETWORK
+  QSKIP("built without network support");
+#else
+  const QString program = QString(MEDIO_TOOL_DIR) + "/medioDicom-" MEDIO_TOOL_VERSION MEDIO_TOOL_SUFFIX;
+  const QString series = dataFile("series/pet-oblique");
+
+  // 0: a series is received; 1: the node is not one of those that are accepted
+  for(int c=0; c < 2; c++) {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QStringList arguments = QStringList() << "receive" << "--once" << "-v" << "--port" << "0" << "--address" << "127.0.0.1"
+                                          << "--aetitle" << "STORE";
+    if(c == 1)
+      arguments << "--from" << "SOMEONE-ELSE" << "--from" << "ANOTHER";
+    arguments << directory.filePath("in");
+
+    QProcess process;
+    process.start(program, arguments);
+    QVERIFY(process.waitForStarted(30000));
+    // the first line names the port
+    QByteArray line;
+    while(line.endsWith('\n') == false && process.waitForReadyRead(30000))
+      line += process.readAllStandardOutput();
+    const QString first = QString::fromLocal8Bit(line).section('\n', 0, 0).trimmed();
+    QVERIFY2(first.startsWith("STORE listens at the port "), qPrintable(first));
+    const quint16 port = static_cast<quint16>(first.section(' ', -1).toUInt());
+    QVERIFY(port != 0);
+
+    CDicomClient client("WORKSTATION");
+    const bool sent = client.send(CDicomNode("STORE", "127.0.0.1", port), series);
+    QVERIFY(process.waitForFinished(30000));
+    const QString out = QString::fromLocal8Bit(line + process.readAllStandardOutput()).replace("\r\n", "\n");
+    const QString err = withoutTrace(QString::fromLocal8Bit(process.readAllStandardError()).replace("\r\n", "\n"));
+
+    QStringList stored;
+    foreach(const QString& study, QDir(directory.filePath("in")).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+      foreach(const QString& seriesName, QDir(directory.filePath("in/" + study)).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+        foreach(const QString& file, QDir(directory.filePath("in/" + study + "/" + seriesName)).entryList(QDir::Files))
+          stored.append(directory.filePath("in/" + study + "/" + seriesName + "/" + file));
+    }
+    if(c == 0) {
+      QVERIFY2(sent, qPrintable(client.error()));
+      QCOMPARE(process.exitCode(), 0);
+      QCOMPARE(err, QString());
+      QCOMPARE(stored.size(), 8);
+      QCOMPARE(out.count("stored: "), 8);
+      foreach(const QString& file, stored)
+        QVERIFY2(out.contains("stored: " + file + "\n"), qPrintable(file));
+      QVERIFY2(out.endsWith("WORKSTATION has sent 8 files\n"), qPrintable(out));
+    } else {
+      QVERIFY(sent == false);
+      QVERIFY2(client.error().endsWith("the association was rejected permanently: calling AE title not recognized"),
+               qPrintable(client.error()));
+      QCOMPARE(process.exitCode(), 1);
+      QCOMPARE(err, QString("Error: the association of WORKSTATION was rejected: its AE title is none of those that are accepted\n"));
+      QVERIFY(stored.isEmpty());
+      QCOMPARE(out, first + "\n");
+    }
+  }
+
+  // a port that is taken, and a directory that cannot be made
+  QTcpServer taken;
+  QVERIFY(taken.listen(QHostAddress::LocalHost, 0));
+  QTemporaryDir directory;
+  Result result = run(QStringList() << "receive" << "-p" << QString::number(taken.serverPort()) << "--address" << "127.0.0.1"
+                                    << directory.path());
+  QCOMPARE(result.exitCode, 1);
+  QVERIFY2(result.err.startsWith(QString("Error: cannot listen at the port %1: ").arg(taken.serverPort())), qPrintable(result.err));
+  QVERIFY(QFile::copy(dataFile("not-dicom.bin"), directory.filePath("file")));
+  result = run(QStringList() << "receive" << "-p" << "0" << directory.filePath("file/below"));
+  QCOMPARE(result.exitCode, 1);
+  QCOMPARE(result.err, QString("Error: the directory %1 cannot be created\n").arg(directory.filePath("file/below")));
+#endif
+}
+
 void TestMedioDicom::withoutSupport()
 {
 #ifdef MEDIO_HAVE_NETWORK
@@ -379,6 +482,10 @@ void TestMedioDicom::withoutSupport()
   QCOMPARE(result.exitCode, 1);
   QCOMPARE(result.err, QString("Error: this build of libmedio has no network support\n"));
   result = run(QStringList() << "send" << "PACS@127.0.0.1" << dataFile("explicit-le.dcm"));
+  QCOMPARE(result.exitCode, 1);
+  QCOMPARE(result.err, QString("Error: this build of libmedio has no network support\n"));
+  QTemporaryDir directory;
+  result = run(QStringList() << "receive" << directory.path());
   QCOMPARE(result.exitCode, 1);
   QCOMPARE(result.err, QString("Error: this build of libmedio has no network support\n"));
 #endif

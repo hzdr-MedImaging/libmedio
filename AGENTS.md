@@ -14,8 +14,8 @@ reconstructions; written as STIR writes images), Siemens Concorde microPET and
 DICOM image series (written: PET, CT and MR images, as single images or as one
 multi-frame image, also compressed with RLE Lossless, see docs/dicom.md). It also
 converts complete images between ECAT7/Philips and NIfTI (`CNIFTIConverter`), and
-talks the network protocol of DICOM (verifying a node and sending files to it, see
-docs/dicom-network.md).
+talks the network protocol of DICOM (verifying a node, sending files to it and
+receiving files from nodes, see docs/dicom-network.md).
 
 - Licensed under Apache-2.0. Python bindings (`pmedio`, nanobind) live in `python/`,
   the R package (`Rmedio`, Rcpp) in `r/`.
@@ -45,20 +45,22 @@ src/                       # the library
                            # and writer (CDicomSeriesWriter, PET, CT and MR images: a file per slice or one multi-frame
                            # image, also with RLE Lossless; CDicomClassic: the elements of single CT and MR images
                            # for those of the Enhanced objects); also used by the DICOM extension of NIfTI
-                           # network (see docs/dicom-network.md): nodes and the client (CDicomNode, CDicomClient: C-ECHO,
-                           # C-STORE); private: the PDUs of the Upper Layer protocol (CDicomPdu.h), associations
-                           # (CDicomAssociation, on any QIODevice), messages (CDicomMessage) and sending files
-                           # (CDicomStorageUser, CDicomStorageFile); the sockets need the optional module Qt5Network
-                           # (CMake option MEDIO_WITH_NETWORK)
+                           # network (see docs/dicom-network.md): nodes, the client and the server (CDicomNode,
+                           # CDicomClient, CDicomServer: C-ECHO, C-STORE); private: the PDUs of the Upper Layer protocol
+                           # (CDicomPdu.h), associations of a requestor and an acceptor (CDicomAssociation, on any
+                           # QIODevice), messages (CDicomMessage), sending files (CDicomStorageUser, CDicomStorageFile)
+                           # and receiving them (CDicomStorageProvider); the sockets need the optional module
+                           # Qt5Network (CMake option MEDIO_WITH_NETWORK)
   philips/                 # Philips PET formats
   micropet/                # Siemens Concorde microPET
   helpers/                 # shared utilities
   include/                 # bswap.h, config.h.in and the extension-less public stubs (stubs/)
 examples/                  # command line tools (medioConvert with the names ecat2nifti, ecat2hdf5, ...; medioDicom: the
-                           # DICOM network client; img2ecat, ecatutil, ...)
+                           # DICOM network client and server; img2ecat, ecatutil, ...)
 testsuite/                 # QtTest/CTest test suite
   data/                    # test datasets in several formats + expected values (see data/README.md)
-  common/MedIOTestData.h   # enumerates the test data for data-driven tests (DicomPeer.h: the node of the network tests)
+  common/MedIOTestData.h   # enumerates the test data for data-driven tests (DicomPeer.h, DicomScript.h: the peers of
+                           # the network tests, at a port of the loopback interface and without a network)
   ecat/, nifti/, philips/  # tests per format; nifti/data holds synthetic NIfTI fixtures
   matrix/, attributes/     # format independent matrix access and attributes (CMedIOVolume, CMedIOHeaderDictionary),
                            # conversions between all writable formats (testConversions), the access rights of
@@ -74,8 +76,8 @@ testsuite/                 # QtTest/CTest test suite
                            # pixel data; reading and writing series
                            # (data/: synthetic files and series made with pydicom; dicom_section.py: the elements of
                            # a series as JSON with pydicom, the reference of the section "DICOM" of the attributes);
-                           # the network protocol, with and without network support (network/: the PDUs of
-                           # conversations of two application entities of pynetdicom)
+                           # the network protocol from both sides, with and without network support (network/:
+                           # the PDUs of conversations of two application entities of pynetdicom)
 python/                    # Python bindings and their tests
 r/                         # R package Rmedio (bundles src/ via r/tools/vendor.sh, see r/README.md)
 conda.recipe/              # conda recipes for conda-forge (libmedio; pmedio, r-rmedio in python/, r/conda.recipe), build-local.sh
@@ -151,7 +153,7 @@ Run the checks that match the files you touched:
 | --- | --- |
 | Library, examples, tests (C++) | build in Release **and** Debug (`-DCMAKE_BUILD_TYPE=Debug` compiles the `D()` debug output) and run `ctest --test-dir build --output-on-failure` |
 | `src/hdf5/`, the HDF5 build option | additionally build and test with `-DMEDIO_WITH_HDF5=ON` and with `-DMEDIO_WITH_HDF5=OFF` |
-| The network protocol and its services (`CDicomPdu`, `CDicomAssociation`, `CDicomMessage`, `CDicomStorage*`, `CDicomClient`), `medioDicom`, the network build option | additionally build and test with `-DMEDIO_WITH_NETWORK=ON` and with `-DMEDIO_WITH_NETWORK=OFF`, and run `python3 testsuite/tools/medioDicomInterop.py <build>/bin/medioDicom-<version>` (pynetdicom, pydicom with numpy, pylibjpeg with pylibjpeg-libjpeg; it uses the loopback interface) |
+| The network protocol and its services (`CDicomPdu`, `CDicomAssociation`, `CDicomMessage`, `CDicomStorage*`, `CDicomClient`, `CDicomServer`), `medioDicom`, the network build option | additionally build and test with `-DMEDIO_WITH_NETWORK=ON` and with `-DMEDIO_WITH_NETWORK=OFF`, and run `python3 testsuite/tools/medioDicomInterop.py <build>/bin/medioDicom-<version>` (pynetdicom, pydicom with numpy, pylibjpeg with pylibjpeg-libjpeg, and the programs of DCMTK if they are installed; it uses the loopback interface) |
 | Public headers, install rules | `cmake --install build` and build a small program against the installed headers only, also with the CMake package and pkg-config file (`conda.recipe/test`, see the CI step "Use the installed CMake package and pkg-config file") |
 | `python/` or API used by it | build the bindings (`cmake -S python ...`, see `ci.yml`) and run `pytest python/tests`; they are compiled with `-Werror` |
 | Python interface (functions, arguments, return types of `python/src`) | the type stubs are generated from the module: give signatures that would only say `object` with `nb::sig`, extend `python/tests/typing/usage.py` and run `mypy --strict python/tests/typing/usage.py` with the installed package |

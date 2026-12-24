@@ -1101,9 +1101,10 @@ The sections above describe the details.
 
 - **Network.** Series are read from and written to directories and files.
   The files of a series can be sent to a node of the network
-  (`CDicomClient::send()`, `medioDicom send`, see
-  [dicom-network.md](dicom-network.md)); receiving images and retrieving them
-  from an archive are open points there.
+  (`CDicomClient::send()`, `medioDicom send`) and received from nodes into
+  the directories of their series (`CDicomServer`, `medioDicom receive`), see
+  [dicom-network.md](dicom-network.md); retrieving images from an archive is
+  an open point there.
 
 **Limits** (not planned):
 
