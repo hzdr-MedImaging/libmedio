@@ -192,6 +192,13 @@ class CDicomInstance
     //! @brief the data set without pixel data
     const CDicomDataSet& dataSet() const;
 
+    //! @brief offset of the data set in the file: behind its file meta information
+    qint64 dataSetOffset() const;
+    //! @brief the whole data set of the file read as it is encoded there, with its pixel
+    //!        data; a deflated data set uncompressed
+    //! @return false if it cannot be read or does not fit the memory; error() gives the reason
+    bool readEncodedDataSet(QByteArray& data);
+
     //! @brief the pixel data element of the data set: Pixel Data (7FE0,0010), Float Pixel
     //!        Data (7FE0,0008) or Double Float Pixel Data (7FE0,0009); 0 if it has none
     quint32 pixelTag() const;

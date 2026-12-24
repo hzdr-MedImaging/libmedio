@@ -53,3 +53,29 @@ add_test(NAME medioConvert
          COMMAND testMedioConvert
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
+
+# medioDicom: its arguments in every build, the network over the loopback interface in
+# builds with network support
+add_executable(testMedioDicom testMedioDicom.cpp)
+add_dependencies(testMedioDicom medioDicom)
+target_include_directories(testMedioDicom PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../common)
+target_compile_definitions(testMedioDicom PRIVATE __MEDIO_PRIVATE__
+                                                  MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../dicom/data"
+                                                  MEDIO_DICOM_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../dicom/network"
+                                                  MEDIO_TOOL_DIR="$<TARGET_FILE_DIR:medioDicom>"
+                                                  MEDIO_TOOL_VERSION="${PROJECT_VERSION}"
+                                                  MEDIO_TOOL_SUFFIX="${CMAKE_EXECUTABLE_SUFFIX}")
+target_link_libraries(testMedioDicom Qt5::Core
+                                     Qt5::Test
+                                     ZLIB::ZLIB
+                                     ${CMAKE_PROJECT_NAME}-static
+                                     ${RTDEBUG_STATIC_LIB}
+)
+if(MEDIO_HAVE_NETWORK)
+  target_compile_definitions(testMedioDicom PRIVATE MEDIO_HAVE_NETWORK)
+  target_link_libraries(testMedioDicom Qt5::Network)
+endif()
+add_test(NAME medioDicom
+         COMMAND testMedioDicom
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)

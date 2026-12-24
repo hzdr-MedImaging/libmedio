@@ -241,7 +241,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $APT_PACKAGES minc-tools
           python -m pip install --upgrade pip
-          python -m pip install nanobind pytest numpy nibabel pydicom h5py SimpleITK highdicom
+          python -m pip install nanobind pytest numpy nibabel pydicom h5py SimpleITK highdicom \
+                                pynetdicom pylibjpeg pylibjpeg-libjpeg
           echo "PETLIB=$RUNNER_TEMP/petlib" >> "$GITHUB_ENV"
 
       - name: Build librtdebug ${{ env.RTDEBUG_VERSION }}
@@ -294,6 +295,11 @@ jobs:
           done
         env:
           CXX: g++
+
+      # the network client against an independent implementation: nodes of pynetdicom on
+      # the loopback interface verify, accept and store what medioDicom sends
+      - name: Send files to nodes of pynetdicom with medioDicom
+        run: python -I testsuite/tools/medioDicomInterop.py "$PETLIB/bin/medioDicom"
 
       # the CMake package (find_package(libmedio), shared and static target) and the
       # pkg-config file (medio.pc) of the installation, with the test program of the

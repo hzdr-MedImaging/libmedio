@@ -14,7 +14,8 @@ reconstructions; written as STIR writes images), Siemens Concorde microPET and
 DICOM image series (written: PET, CT and MR images, as single images or as one
 multi-frame image, also compressed with RLE Lossless, see docs/dicom.md). It also
 converts complete images between ECAT7/Philips and NIfTI (`CNIFTIConverter`), and
-talks the network protocol of DICOM (C-ECHO so far, see docs/dicom-network.md).
+talks the network protocol of DICOM (verifying a node and sending files to it, see
+docs/dicom-network.md).
 
 - Licensed under Apache-2.0. Python bindings (`pmedio`, nanobind) live in `python/`,
   the R package (`Rmedio`, Rcpp) in `r/`.
@@ -44,23 +45,26 @@ src/                       # the library
                            # and writer (CDicomSeriesWriter, PET, CT and MR images: a file per slice or one multi-frame
                            # image, also with RLE Lossless; CDicomClassic: the elements of single CT and MR images
                            # for those of the Enhanced objects); also used by the DICOM extension of NIfTI
-                           # network (see docs/dicom-network.md): nodes and the client (CDicomNode, CDicomClient: C-ECHO);
-                           # private: the PDUs of the Upper Layer protocol (CDicomPdu.h), associations
-                           # (CDicomAssociation, on any QIODevice) and messages (CDicomMessage); the sockets need the
-                           # optional module Qt5Network (CMake option MEDIO_WITH_NETWORK)
+                           # network (see docs/dicom-network.md): nodes and the client (CDicomNode, CDicomClient: C-ECHO,
+                           # C-STORE); private: the PDUs of the Upper Layer protocol (CDicomPdu.h), associations
+                           # (CDicomAssociation, on any QIODevice), messages (CDicomMessage) and sending files
+                           # (CDicomStorageUser, CDicomStorageFile); the sockets need the optional module Qt5Network
+                           # (CMake option MEDIO_WITH_NETWORK)
   philips/                 # Philips PET formats
   micropet/                # Siemens Concorde microPET
   helpers/                 # shared utilities
   include/                 # bswap.h, config.h.in and the extension-less public stubs (stubs/)
-examples/                  # command line tools (medioConvert with the names ecat2nifti, ecat2hdf5, ...; img2ecat, ecatutil, ...)
+examples/                  # command line tools (medioConvert with the names ecat2nifti, ecat2hdf5, ...; medioDicom: the
+                           # DICOM network client; img2ecat, ecatutil, ...)
 testsuite/                 # QtTest/CTest test suite
   data/                    # test datasets in several formats + expected values (see data/README.md)
-  common/MedIOTestData.h   # enumerates the test data for data-driven tests
+  common/MedIOTestData.h   # enumerates the test data for data-driven tests (DicomPeer.h: the node of the network tests)
   ecat/, nifti/, philips/  # tests per format; nifti/data holds synthetic NIfTI fixtures
   matrix/, attributes/     # format independent matrix access and attributes (CMedIOVolume, CMedIOHeaderDictionary),
                            # conversions between all writable formats (testConversions), the access rights of
                            # written files and directories (testFileModes)
-  tools/                   # the command line tools (medioConvert and its names <source>2<target>, e.g. ecat2nifti)
+  tools/                   # the command line tools (medioConvert and its names <source>2<target>, e.g. ecat2nifti;
+                           # medioDicom, also against nodes of pynetdicom: medioDicomInterop.py)
   interfile/               # Interfile header syntax, image layout, reading the test datasets and writing,
                            # sinograms (data/: planes of a compressed sinogram and their values)
   hdf5/                    # identification, reading and writing of HDF5 files, with and without HDF5 support
@@ -147,7 +151,7 @@ Run the checks that match the files you touched:
 | --- | --- |
 | Library, examples, tests (C++) | build in Release **and** Debug (`-DCMAKE_BUILD_TYPE=Debug` compiles the `D()` debug output) and run `ctest --test-dir build --output-on-failure` |
 | `src/hdf5/`, the HDF5 build option | additionally build and test with `-DMEDIO_WITH_HDF5=ON` and with `-DMEDIO_WITH_HDF5=OFF` |
-| The network protocol (`CDicomPdu`, `CDicomAssociation`, `CDicomMessage`, `CDicomClient`), the network build option | additionally build and test with `-DMEDIO_WITH_NETWORK=ON` and with `-DMEDIO_WITH_NETWORK=OFF` |
+| The network protocol and its services (`CDicomPdu`, `CDicomAssociation`, `CDicomMessage`, `CDicomStorage*`, `CDicomClient`), `medioDicom`, the network build option | additionally build and test with `-DMEDIO_WITH_NETWORK=ON` and with `-DMEDIO_WITH_NETWORK=OFF`, and run `python3 testsuite/tools/medioDicomInterop.py <build>/bin/medioDicom-<version>` (pynetdicom, pydicom with numpy, pylibjpeg with pylibjpeg-libjpeg; it uses the loopback interface) |
 | Public headers, install rules | `cmake --install build` and build a small program against the installed headers only, also with the CMake package and pkg-config file (`conda.recipe/test`, see the CI step "Use the installed CMake package and pkg-config file") |
 | `python/` or API used by it | build the bindings (`cmake -S python ...`, see `ci.yml`) and run `pytest python/tests`; they are compiled with `-Werror` |
 | Python interface (functions, arguments, return types of `python/src`) | the type stubs are generated from the module: give signatures that would only say `object` with `nb::sig`, extend `python/tests/typing/usage.py` and run `mypy --strict python/tests/typing/usage.py` with the installed package |
@@ -158,7 +162,7 @@ Run the checks that match the files you touched:
 | `testsuite/interfile/data/` | made with `make_sinogram_fixture.py` from the files of a sinogram, which are not in the repository: do not change the files; with the original files, regenerate into a temporary directory and compare byte by byte |
 | `testsuite/attributes/data/` | regenerate with `generate_dictionary.py` into a temporary directory and compare byte by byte |
 | `testsuite/dicom/data/` | regenerate with `generate_fixtures.py` (pydicom, numpy, pylibjpeg with pylibjpeg-libjpeg) into a temporary directory and compare byte by byte, also the series in `series/` (the bytes of the files `deflated.dcm`, also the one in `series/enhanced-mr-echoes/`, depend on the zlib library: there `expected.json` and `series.json` have to be identical and the tests have to pass with the regenerated files) |
-| `testsuite/dicom/network/` | regenerate with `generate_fixtures.py` (pynetdicom; it uses the loopback interface) into a temporary directory and compare byte by byte |
+| `testsuite/dicom/network/` | regenerate with `generate_fixtures.py` (pynetdicom, pylibjpeg with pylibjpeg-libjpeg; it uses the loopback interface and sends files of `testsuite/dicom/data`) into a temporary directory and compare byte by byte |
 | `src/dicom/CDicomDictionaryData.h`, the version of pydicom of the CI | `python3 scripts/generate_dicom_dictionary.py --check` |
 | `testsuite/hdf5/data/` | regenerate with `generate_fixtures.py` (h5py; `itk/generate_fixtures.py`: h5py and SimpleITK; `minc/generate_fixtures.py`: the MINC tools, h5py and nibabel) into a temporary directory: `expected.json` has to be identical, and the tests have to pass with the regenerated files (`-DMEDIO_WITH_HDF5=ON`) |
 | `conda.recipe/`, `python/conda.recipe/`, `r/conda.recipe/`, `conda-packages.yml`, versions | `conda.recipe/build-local.sh <librtdebug checkout>` (rattler-build, `conda-forge-pinning`); the workflow `conda-packages.yml` builds and tests them in the pull request. `PKG_VERSION`, the recipes, `python/pyproject.toml` and `r/DESCRIPTION` have the same version |

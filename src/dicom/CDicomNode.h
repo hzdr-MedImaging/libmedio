@@ -71,6 +71,13 @@ class CDicomNode
     //! @brief the node as text: "PACS@pacs.example.org:104" (an IPv6 address in brackets)
     QString toString() const;
 
+    //! @brief the node of a text "<AE title>@<host>" or "<AE title>@<host>:<port>", as
+    //!        toString() gives it; without port the node has the DefaultPort. An IPv6
+    //!        address with a port is given in brackets ("PACS@[2001:db8::1]:11112").
+    //! @param ok set to false if the text is no such text (the node returned is not
+    //!        valid then), to true otherwise
+    static CDicomNode fromString(const QString& text, bool* ok = NULL);
+
   private:
     CDicomNodePrivate* m_pData;
 };

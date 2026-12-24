@@ -45,6 +45,20 @@ CDicomMessage CDicomMessage::echoRequest(quint8 context, quint16 messageId)
   return message;
 }
 
+CDicomMessage CDicomMessage::storeRequest(quint8 context, quint16 messageId, const QByteArray& sopClassUID,
+                                          const QByteArray& sopInstanceUID)
+{
+  CDicomMessage message;
+  message.contextId = context;
+  message.command.insert(CDicomDataSet::Element(DicomCommand::AffectedSOPClassUID, "UI", sopClassUID));
+  message.command.setUnsigned(DicomCommand::CommandField, DicomCommand::CStoreRQ);
+  message.command.setUnsigned(DicomCommand::MessageID, messageId);
+  message.command.setUnsigned(DicomCommand::Priority, DicomCommand::PriorityMedium);
+  message.command.setUnsigned(DicomCommand::CommandDataSetType, DicomCommand::WithDataSet);
+  message.command.insert(CDicomDataSet::Element(DicomCommand::AffectedSOPInstanceUID, "UI", sopInstanceUID));
+  return message;
+}
+
 bool CDicomMessage::number(quint32 tag, quint16& value) const
 {
   const CDicomDataSet::Element* element = command.find(tag);
@@ -154,4 +168,29 @@ QString CDicomMessage::statusText(quint16 status)
     default:     text = "status"; break;
   }
   return QString("%1 (0x%2)").arg(text).arg(status, 4, 16, QChar('0'));
+}
+
+QString CDicomMessage::storeStatusText(quint16 status)
+{
+  QString text;
+  if((status & 0xFF00) == 0xA700)
+    text = "refused: out of resources";
+  else if((status & 0xFF00) == 0xA900)
+    text = "error: the data set does not match the SOP class";
+  else if((status & 0xF000) == 0xC000)
+    text = "error: cannot understand";
+  else if(status == 0xB000)
+    text = "warning: coercion of data elements";
+  else if(status == 0xB007)
+    text = "warning: the data set does not match the SOP class";
+  else if(status == 0xB006)
+    text = "warning: elements discarded";
+  else
+    return statusText(status);
+  return QString("%1 (0x%2)").arg(text).arg(status, 4, 16, QChar('0'));
+}
+
+bool CDicomMessage::isStoreWarning(quint16 status)
+{
+  return status == 0xB000 || status == 0xB007 || status == 0xB006;
 }

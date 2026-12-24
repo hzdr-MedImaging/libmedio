@@ -23,13 +23,18 @@ entities, for the tests of the network protocol of libmedio
 
     python3 generate_fixtures.py [output directory]     # default: this directory
 
-Needs pynetdicom with pydicom (the versions the CI installs, see
+Needs pynetdicom with pydicom, and pylibjpeg with pylibjpeg-libjpeg, with which
+pydicom decodes JPEG Lossless (the versions the CI installs, see
 .github/workflows/ci.yml). Both application entities of a conversation are those of
 pynetdicom, which talk to each other over the loopback interface (127.0.0.1, a free
 port): what the requestor of the association sends and receives is recorded, and
 decoded again with pynetdicom. Nothing leaves the machine, and no patient data is
 involved: all values are made up. Regenerated with the same versions the file is
 identical.
+
+The files sent with C-STORE are those of ../data (see its generate_fixtures.py);
+"stored_files" of conversations.json names the files of a conversation in the order
+they were sent.
 
 A conversation of conversations.json has the PDUs in the order of their exchange:
 "from" (requestor or acceptor of the association), "type", "hex" (the bytes of the
@@ -44,8 +49,8 @@ PDU) and "fields", what pynetdicom reads from the PDU:
   P-DATA-TF             the presentation data values: context ID, command or data set,
                         last fragment, number of bytes; for the last fragment of a
                         command the elements of the whole command set ("command_set"), and
-                        for the last fragment of a data set its elements and its length
-                        ("data_set", "data_set_length")
+                        for the last fragment of a data set its length
+                        ("data_set_length") and, for C-FIND, its elements ("data_set")
 
 The conversations:
   echo             C-ECHO: association, request, response with the status success, release
@@ -59,6 +64,28 @@ The conversations:
                    selection and other sub-items of the user information; released
   find             C-FIND with small PDUs: the command sets and data sets of the request
                    and of three responses are sent in several fragments
+
+C-STORE; the requestor proposes for a file the presentation contexts libmedio proposes
+(the transfer syntax of the file, and explicit and implicit VR little endian for files
+that can be converted), with the priority medium:
+  store            explicit-le.dcm to an acceptor that takes explicit VR little endian:
+                   the data set as it is in the file
+  store-implicit   explicit-le.dcm to an acceptor that takes implicit VR only, with PDUs
+                   of 256 bytes: pynetdicom converts the data set
+  store-rle        rle.dcm to an acceptor that takes RLE Lossless: as it is in the file
+  store-decoded    rle.dcm to an acceptor that takes explicit VR little endian only:
+                   pydicom decompresses the pixel data
+  store-jpeg       series/jpeg-lossless/mr1.dcm, decompressed by pydicom (explicit VR)
+  store-jpeg-8bit  series/jpeg-lossless-8bit/image.dcm, decompressed by pydicom, to an
+                   acceptor that takes implicit VR only
+  store-jpeg-frames  series/jpeg-lossless-frames/a.dcm, a multi-frame image, decompressed
+                   by pydicom, with PDUs of 512 bytes
+  store-series     files of two SOP classes and transfer syntaxes over one association:
+                   the acceptor answers with the statuses success, two warnings and
+                   "out of resources", after which the requestor sends no more files
+                   (the last file of the list is not sent)
+  store-refused    the acceptor does not support the SOP class of the file: the
+                   presentation context is rejected and the association released
 """
 
 import json
@@ -69,6 +96,7 @@ from io import BytesIO
 
 import pydicom
 import pynetdicom
+from pydicom import dcmread
 from pydicom.dataset import Dataset
 from pydicom.uid import (ExplicitVRBigEndian, ExplicitVRLittleEndian, ImplicitVRLittleEndian, JPEG2000Lossless,
                          RLELossless)
@@ -80,6 +108,9 @@ from pynetdicom.pdu_primitives import (AsynchronousOperationsWindowNegotiation, 
                                        UserIdentityNegotiation)
 from pynetdicom.sop_class import (CTImageStorage, MRImageStorage, PositronEmissionTomographyImageStorage,
                                   StudyRootQueryRetrieveInformationModelFind, Verification)
+
+# the DICOM files of the tests of the file reader
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, 'data')
 
 # made-up UIDs (below the root of pydicom) and names of the two implementations
 REQUESTOR_UID = '1.2.826.0.1.3680043.8.498.77.1'
@@ -142,10 +173,11 @@ def associate_fields(pdu, request):
 class Recorder:
     """Records the PDUs an association sends and receives."""
 
-    def __init__(self):
+    def __init__(self, decode_data_sets):
         self.pdus = []
         self.command = b''
         self.data_set = b''
+        self.decode_data_sets = decode_data_sets
 
     def handlers(self):
         return [(evt.EVT_DATA_SENT, self.record, ['requestor']), (evt.EVT_DATA_RECV, self.record, ['acceptor'])]
@@ -177,7 +209,8 @@ class Recorder:
                 else:
                     self.data_set += fragment
                     if value['last']:
-                        value['data_set'] = elements(self.data_set)
+                        if self.decode_data_sets:
+                            value['data_set'] = elements(self.data_set)
                         value['data_set_length'] = len(self.data_set)
                         self.data_set = b''
                 values.append(value)
@@ -203,14 +236,14 @@ def application_entity(title, uid, version, max_pdu):
     return ae
 
 
-def converse(scp, handlers, requested, action, called='ACCEPTOR', max_pdu=16384, ext_neg=None):
+def converse(scp, handlers, requested, action, called='ACCEPTOR', max_pdu=16384, ext_neg=None, decode_data_sets=False):
     """A conversation: the PDUs of the association a requestor makes with the acceptor scp."""
     server = scp.start_server(('127.0.0.1', 0), block=False, evt_handlers=handlers)
     try:
         scu = application_entity('REQUESTOR', REQUESTOR_UID, REQUESTOR_VERSION, max_pdu)
         for abstract_syntax, transfer_syntaxes in requested:
             scu.add_requested_context(abstract_syntax, transfer_syntaxes)
-        recorder = Recorder()
+        recorder = Recorder(decode_data_sets)
         assoc = scu.associate('127.0.0.1', server.server_address[1], ae_title=called, max_pdu=max_pdu,
                               ext_neg=ext_neg, evt_handlers=recorder.handlers())
         if assoc.is_established:
@@ -316,8 +349,94 @@ def make_conversations():
 
     model = [(StudyRootQueryRetrieveInformationModelFind, [ImplicitVRLittleEndian])]
     conversations['find'] = converse(acceptor(model, max_pdu=64), [(evt.EVT_C_FIND, on_find)], model, find,
-                                     max_pdu=64)
+                                     max_pdu=64, decode_data_sets=True)
     return conversations
+
+
+# the statuses of C-STORE with which a node has stored the instance
+STORED = (0x0000, 0xB000, 0xB006, 0xB007)
+
+
+def decompressed(ds):
+    """The data set with its pixel data decompressed by pydicom, as the same SOP instance."""
+    ds.decompress(generate_instance_uid=False)
+    return ds
+
+
+def store(files, prepare=None):
+    """Sends files until the acceptor does not store one, then releases the association."""
+    def action(assoc):
+        for name in files:
+            ds = dcmread(os.path.join(DATA, *name.split('/')))
+            if prepare is not None:
+                ds = prepare(ds)
+            status = assoc.send_c_store(ds, msg_id=files.index(name) + 1, priority=0)
+            if 'Status' not in status or status.Status not in STORED:
+                break
+        if assoc.is_established:
+            assoc.release()
+    return action
+
+
+def store_handler(statuses):
+    """Answers the C-STORE requests with the statuses of a list, one after the other."""
+    answers = list(statuses)
+
+    def on_store(event):
+        return answers.pop(0)
+    return [(evt.EVT_C_STORE, on_store)]
+
+
+def make_store_conversations():
+    native = [ExplicitVRLittleEndian, ImplicitVRLittleEndian]
+    pet = PositronEmissionTomographyImageStorage
+    conversations = {}
+    files = {}
+
+    def add(name, supported, requested, names, statuses=None, prepare=None, max_pdu=16384, sent=None):
+        handlers = store_handler(statuses if statuses is not None else [0x0000] * len(names))
+        conversations[name] = converse(acceptor(supported, max_pdu=max_pdu), handlers, requested,
+                                       store(names if sent is None else sent, prepare), max_pdu=max_pdu)
+        files[name] = names
+
+    add('store', [(pet, native)], [(pet, native)], ['explicit-le.dcm'])
+    add('store-implicit', [(pet, [ImplicitVRLittleEndian])], [(pet, native)], ['explicit-le.dcm'], max_pdu=256)
+    add('store-rle', [(pet, [RLELossless] + native)], [(pet, [RLELossless]), (pet, native)], ['rle.dcm'])
+    add('store-decoded', [(pet, [ExplicitVRLittleEndian])], [(pet, [RLELossless]), (pet, native)], ['rle.dcm'],
+        prepare=decompressed)
+
+    name = 'series/jpeg-lossless/mr1.dcm'
+    syntax = dcmread(os.path.join(DATA, *name.split('/')), stop_before_pixels=True).file_meta.TransferSyntaxUID
+    add('store-jpeg', [(MRImageStorage, [ExplicitVRLittleEndian])], [(MRImageStorage, [syntax]), (MRImageStorage, native)],
+        [name], prepare=decompressed)
+
+    name = 'series/jpeg-lossless-8bit/image.dcm'
+    ds = dcmread(os.path.join(DATA, *name.split('/')), stop_before_pixels=True)
+    add('store-jpeg-8bit', [(ds.SOPClassUID, [ImplicitVRLittleEndian])],
+        [(ds.SOPClassUID, [ds.file_meta.TransferSyntaxUID]), (ds.SOPClassUID, native)], [name], prepare=decompressed)
+
+    name = 'series/jpeg-lossless-frames/a.dcm'
+    ds = dcmread(os.path.join(DATA, *name.split('/')), stop_before_pixels=True)
+    add('store-jpeg-frames', [(ds.SOPClassUID, [ExplicitVRLittleEndian])],
+        [(ds.SOPClassUID, [ds.file_meta.TransferSyntaxUID]), (ds.SOPClassUID, native)], [name], prepare=decompressed,
+        max_pdu=512)
+
+    # Two SOP classes and two transfer syntaxes each, in the order of the files. The
+    # acceptor takes for every context the first transfer syntax proposed. The fourth
+    # file is not stored, the fifth one not sent any more.
+    names = ['series/intercepts/IM1.dcm', 'series/ct-tilted/slice1.dcm', 'explicit-le.dcm', 'utf8.dcm',
+             'implicit-le.dcm']
+    requested = [(CTImageStorage, native), (CTImageStorage, [ImplicitVRLittleEndian]),
+                 (pet, native), (pet, [ImplicitVRLittleEndian])]
+    add('store-series', [(CTImageStorage, native), (pet, native)], requested, names,
+        statuses=[0x0000, 0xB000, 0xB007, 0xA700])
+
+    # (pynetdicom would abort the association for the lack of an accepted context: the
+    # file is not given to it)
+    conversations['store-refused'] = converse(acceptor([(CTImageStorage, native)]), [], [(pet, native)],
+                                              lambda assoc: assoc.release())
+    files['store-refused'] = ['explicit-le.dcm']
+    return conversations, files
 
 
 def main():
@@ -325,8 +444,10 @@ def main():
     os.makedirs(out, exist_ok=True)
 
     conversations = make_conversations()
+    stores, stored_files = make_store_conversations()
+    conversations.update(stores)
     expected = {'generator': 'pynetdicom %s, pydicom %s' % (pynetdicom.__version__, pydicom.__version__),
-                'conversations': conversations}
+                'conversations': conversations, 'stored_files': stored_files}
     with open(os.path.join(out, 'conversations.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(expected, f, indent=1, ensure_ascii=False, sort_keys=True)
         f.write('\n')

@@ -1100,9 +1100,10 @@ The sections above describe the details.
   image itself (see [One file: a multi-frame image](#one-file-a-multi-frame-image)).
 
 - **Network.** Series are read from and written to directories and files.
-  libmedio talks the network protocol of DICOM, and verifies a node with it
-  (C-ECHO); sending and receiving images are open points of
-  [dicom-network.md](dicom-network.md#limits-and-open-points).
+  The files of a series can be sent to a node of the network
+  (`CDicomClient::send()`, `medioDicom send`, see
+  [dicom-network.md](dicom-network.md)); receiving images and retrieving them
+  from an archive are open points there.
 
 **Limits** (not planned):
 

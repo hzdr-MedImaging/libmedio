@@ -44,7 +44,8 @@ CDicomAssociation::CDicomAssociation()
     m_maxLength(DefaultMaxLength),
     m_implementationClassUID(CDicomInstance::implementationClassUID()),
     m_implementationVersionName(CDicomInstance::implementationVersionName()),
-    m_peerMaxLength(0)
+    m_peerMaxLength(0),
+    m_dataContext(0)
 {
 }
 
@@ -197,6 +198,8 @@ void CDicomAssociation::closeDevice()
 {
   m_state = Closed;
   m_values.clear();
+  m_dataContext = 0;
+  m_dataBuffer.clear();
   if(m_pDevice != NULL && m_pDevice->isOpen())
     m_pDevice->close();
 }
@@ -435,14 +438,18 @@ bool CDicomAssociation::request(QIODevice* device)
   return result;
 }
 
-bool CDicomAssociation::sendFragments(quint8 contextId, bool command, const QByteArray& data)
+int CDicomAssociation::fragmentSize() const
 {
   quint32 limit = MaxSentLength;
   if(m_peerMaxLength != 0 && m_peerMaxLength < limit)
     limit = m_peerMaxLength;
-  // (fragments have an even number of bytes)
-  const int size = static_cast<int>((limit - DicomPdu::ValueHeaderSize) & ~static_cast<quint32>(1));
+  // (fragments have an even number of bytes, PS3.8 annex E)
+  return static_cast<int>((limit - DicomPdu::ValueHeaderSize) & ~static_cast<quint32>(1));
+}
 
+bool CDicomAssociation::sendFragments(quint8 contextId, bool command, const QByteArray& data)
+{
+  const int size = fragmentSize();
   int pos = 0;
   do {
     DicomPdu::Value value;
@@ -457,6 +464,80 @@ bool CDicomAssociation::sendFragments(quint8 contextId, bool command, const QByt
   return true;
 }
 
+bool CDicomAssociation::sendCommand(const CDicomMessage& message)
+{
+  ENTER();
+  bool result = false;
+
+  const Context* found = context(message.contextId);
+  if(m_state != Established) {
+    m_error = QString("the association is not established");
+  } else if(m_dataContext != 0) {
+    m_error = QString("the data set of the message sent before is not complete");
+  } else if(found == NULL || found->accepted == false) {
+    m_error = QString("the message has no accepted presentation context (ID %1)").arg(message.contextId);
+  } else if(message.commandField() == 0) {
+    m_error = QString("the message has no command");
+  } else if(message.hasDataSet() == false) {
+    m_error = QString("the Command Data Set Type of the message does not fit its data set");
+  } else if(sendFragments(message.contextId, true, message.encodeCommand()) == false) {
+    closeDevice();
+  } else {
+    m_dataContext = message.contextId;
+    m_dataBuffer.clear();
+    result = true;
+  }
+
+  RETURN(result);
+  return result;
+}
+
+bool CDicomAssociation::sendData(const QByteArray& data)
+{
+  if(m_state != Established || m_dataContext == 0) {
+    m_error = QString("no data set is being sent");
+    return false;
+  }
+
+  // Fragments that are full are sent; the last bytes wait for endData(), which
+  // sends them as the last fragment.
+  m_dataBuffer.append(data);
+  const int size = fragmentSize();
+  int pos = 0;
+  while(m_dataBuffer.size() - pos > size) {
+    DicomPdu::Value value;
+    value.contextId = m_dataContext;
+    value.data = m_dataBuffer.mid(pos, size);
+    pos += size;
+    if(writePdu(DicomPdu::encodeData(QList<DicomPdu::Value>() << value)) == false) {
+      closeDevice();
+      return false;
+    }
+  }
+  m_dataBuffer.remove(0, pos);
+  return true;
+}
+
+bool CDicomAssociation::endData()
+{
+  if(m_state != Established || m_dataContext == 0) {
+    m_error = QString("no data set is being sent");
+    return false;
+  }
+
+  DicomPdu::Value value;
+  value.contextId = m_dataContext;
+  value.last = true;
+  value.data = m_dataBuffer;
+  m_dataContext = 0;
+  m_dataBuffer.clear();
+  if(writePdu(DicomPdu::encodeData(QList<DicomPdu::Value>() << value)) == false) {
+    closeDevice();
+    return false;
+  }
+  return true;
+}
+
 bool CDicomAssociation::send(const CDicomMessage& message)
 {
   ENTER();
@@ -465,14 +546,17 @@ bool CDicomAssociation::send(const CDicomMessage& message)
   const Context* found = context(message.contextId);
   if(m_state != Established) {
     m_error = QString("the association is not established");
+  } else if(m_dataContext != 0) {
+    m_error = QString("the data set of the message sent before is not complete");
   } else if(found == NULL || found->accepted == false) {
     m_error = QString("the message has no accepted presentation context (ID %1)").arg(message.contextId);
   } else if(message.commandField() == 0) {
     m_error = QString("the message has no command");
   } else if(message.hasDataSet() != (message.dataSet.isEmpty() == false)) {
     m_error = QString("the Command Data Set Type of the message does not fit its data set");
-  } else if(sendFragments(message.contextId, true, message.encodeCommand()) == false ||
-            (message.hasDataSet() && sendFragments(message.contextId, false, message.dataSet) == false)) {
+  } else if(message.hasDataSet()) {
+    result = sendCommand(message) && sendData(message.dataSet) && endData();
+  } else if(sendFragments(message.contextId, true, message.encodeCommand()) == false) {
     closeDevice();
   } else {
     result = true;

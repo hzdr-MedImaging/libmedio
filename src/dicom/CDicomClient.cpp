@@ -25,6 +25,11 @@
 #include "CDicomAssociation.h"
 #include "CDicomInstance.h"
 #include "CDicomMessage.h"
+#include "CDicomStorageFile.h"
+#include "CDicomStorageUser.h"
+
+#include <QDir>
+#include <QFileInfo>
 
 #ifdef MEDIO_HAVE_NETWORK
 #include <QTcpSocket>
@@ -41,12 +46,32 @@ class CDicomClientPrivate
 
     // checks the client and the node; false with the error
     bool check(const CDicomNode& node);
+#ifdef MEDIO_HAVE_NETWORK
+    // connects to a node; false with the problem
+    bool connect(QTcpSocket& socket, const CDicomNode& node, QString& problem) const;
+#endif
+    // sends the files; false with the error
+    bool store(const CDicomNode& node, const QStringList& fileNames);
 
     QString aeTitle;
     int timeout;
     QString error;
     quint16 messageId;   // of the message sent last
+    QStringList sent;
+    QStringList warnings;
 };
+
+#ifdef MEDIO_HAVE_NETWORK
+namespace {
+
+// the next message ID: 1 to 65535
+quint16 nextMessageId(quint16 id)
+{
+  return static_cast<quint16>(id == 0xFFFF ? 1 : id + 1);
+}
+
+} // namespace
+#endif
 
 bool CDicomClientPrivate::check(const CDicomNode& node)
 {
@@ -64,6 +89,68 @@ bool CDicomClientPrivate::check(const CDicomNode& node)
     return false;
   }
   return true;
+}
+
+#ifdef MEDIO_HAVE_NETWORK
+bool CDicomClientPrivate::connect(QTcpSocket& socket, const CDicomNode& node, QString& problem) const
+{
+  socket.connectToHost(node.host(), node.port());
+  if(socket.waitForConnected(timeout) == false) {
+    if(socket.error() == QAbstractSocket::SocketTimeoutError)
+      problem = QString("no connection within %1 s").arg(timeout / 1000.0);
+    else
+      problem = QString("cannot connect: %1").arg(socket.errorString());
+    socket.abort();
+    return false;
+  }
+  // the PDUs are sent as they are written
+  socket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
+  return true;
+}
+#endif
+
+bool CDicomClientPrivate::store(const CDicomNode& node, const QStringList& fileNames)
+{
+  ENTER();
+  bool result = false;
+
+  // the files are read first: nothing is connected if one of them cannot be sent
+  QString problem;
+  CDicomStorageUser storage;
+  if(storage.setFiles(fileNames, problem) == false) {
+    error = problem;
+    RETURN(result);
+    return result;
+  }
+  if(check(node) == false) {
+    RETURN(result);
+    return result;
+  }
+
+#ifdef MEDIO_HAVE_NETWORK
+  QTcpSocket socket;
+  if(connect(socket, node, problem)) {
+    CDicomAssociation association;
+    association.setCallingAETitle(aeTitle.toLatin1());
+    association.setCalledAETitle(node.aeTitle().toLatin1());
+    association.setTimeout(timeout);
+    storage.addContexts(association);
+    if(association.request(&socket) == false)
+      problem = association.error();
+    else
+      result = storage.send(association, problem);
+    sent = storage.sent();
+    warnings = storage.warnings();
+    socket.abort();
+  }
+  if(result == false)
+    error = QString("%1: %2").arg(node.toString(), problem);
+#else
+  Q_UNUSED(node);
+#endif
+
+  RETURN(result);
+  return result;
 }
 
 CDicomClient::CDicomClient(const QString& aeTitle)
@@ -112,6 +199,69 @@ QString CDicomClient::error() const
   return m_pData->error;
 }
 
+QStringList CDicomClient::sentFiles() const
+{
+  return m_pData->sent;
+}
+
+QStringList CDicomClient::warnings() const
+{
+  return m_pData->warnings;
+}
+
+bool CDicomClient::send(const CDicomNode& node, const QString& path)
+{
+  ENTER();
+  bool result = false;
+
+  m_pData->error = QString();
+  m_pData->sent.clear();
+  m_pData->warnings.clear();
+
+  const QFileInfo info(path);
+  QStringList fileNames;
+  if(info.isDir()) {
+    // The DICOM files of the directory, without a DICOMDIR. A DICOM file that cannot
+    // be read is not left out: it would be missing at the node without a word.
+    foreach(const QFileInfo& entry, QDir(path).entryInfoList(QDir::Files, QDir::Name)) {
+      const QString fileName = entry.filePath();
+      if(CDicomInstance::isDicomFile(fileName) == false)
+        continue;
+      QString problem;
+      CDicomStorageFile file;
+      if(file.read(fileName, problem) && file.sopClassUID() == CDicomStorageFile::MediaStorageDirectory)
+        continue;
+      fileNames.append(fileName);
+    }
+    if(fileNames.isEmpty())
+      m_pData->error = QString("%1: the directory has no DICOM files to send").arg(path);
+  } else if(info.exists() == false) {
+    m_pData->error = QString("%1: there is no such file or directory").arg(path);
+  } else {
+    fileNames.append(path);
+  }
+
+  if(m_pData->error.isEmpty())
+    result = m_pData->store(node, fileNames);
+
+  RETURN(result);
+  return result;
+}
+
+bool CDicomClient::send(const CDicomNode& node, const QStringList& fileNames)
+{
+  ENTER();
+  bool result = false;
+
+  m_pData->error = QString();
+  m_pData->sent.clear();
+  m_pData->warnings.clear();
+  result = m_pData->store(node, fileNames);
+
+  RETURN(result);
+  return result;
+}
+
 bool CDicomClient::echo(const CDicomNode& node)
 {
   ENTER();
@@ -126,17 +276,7 @@ bool CDicomClient::echo(const CDicomNode& node)
 #ifdef MEDIO_HAVE_NETWORK
   QString problem;
   QTcpSocket socket;
-  socket.connectToHost(node.host(), node.port());
-  if(socket.waitForConnected(m_pData->timeout) == false) {
-    if(socket.error() == QAbstractSocket::SocketTimeoutError)
-      problem = QString("no connection within %1 s").arg(m_pData->timeout / 1000.0);
-    else
-      problem = QString("cannot connect: %1").arg(socket.errorString());
-    socket.abort();
-  } else {
-    // the PDUs are sent as they are written
-    socket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
-
+  if(m_pData->connect(socket, node, problem)) {
     CDicomAssociation association;
     association.setCallingAETitle(m_pData->aeTitle.toLatin1());
     association.setCalledAETitle(node.aeTitle().toLatin1());
@@ -150,7 +290,7 @@ bool CDicomClient::echo(const CDicomNode& node)
                 .arg(DicomPdu::PresentationContext::resultText(association.context(context)->result));
       association.release();
     } else {
-      m_pData->messageId = static_cast<quint16>(m_pData->messageId == 0xFFFF ? 1 : m_pData->messageId + 1);
+      m_pData->messageId = nextMessageId(m_pData->messageId);
       CDicomMessage response;
       quint16 value = 0;
       if(association.send(CDicomMessage::echoRequest(context, m_pData->messageId)) == false ||

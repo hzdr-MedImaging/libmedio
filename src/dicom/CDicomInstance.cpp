@@ -658,6 +658,44 @@ qint64 CDicomInstance::pixelOffset() const
   return m_pixelOffset;
 }
 
+qint64 CDicomInstance::dataSetOffset() const
+{
+  return m_dataSetOffset;
+}
+
+bool CDicomInstance::readEncodedDataSet(QByteArray& data)
+{
+  ENTER();
+  bool result = false;
+  data.clear();
+  m_error.clear();
+
+  QFile file(m_fileName);
+  if(file.open(QIODevice::ReadOnly) == false) {
+    m_error = QString("the file cannot be opened: %1").arg(file.errorString());
+  } else if(file.size() - m_dataSetOffset > MedIOLimits::MaxByteArraySize) {
+    m_error = "the data set is too large";
+  } else if(file.seek(m_dataSetOffset) == false) {
+    m_error = "the file cannot be read";
+  } else {
+    const QByteArray encoded = file.readAll();
+    if(encoded.size() != file.size() - m_dataSetOffset) {
+      m_error = "the file cannot be read";
+    } else if(m_syntax.deflated == false) {
+      data = encoded;
+      result = true;
+    } else if(inflateDataSet(encoded, data)) {
+      result = true;
+    } else {
+      data.clear();
+      m_error = "the deflated data set cannot be uncompressed";
+    }
+  }
+
+  RETURN(result);
+  return result;
+}
+
 int CDicomInstance::fragments() const
 {
   return m_fragments.size();

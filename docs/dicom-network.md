@@ -6,8 +6,9 @@ the sockets of Qt and without a further library. This document describes what
 this version does, what it sends and what it understands. The files of DICOM
 are described in [dicom.md](dicom.md).
 
-This version has the protocol itself and the first service, the verification
-of the communication with a node (C-ECHO). Sending and receiving images and
+This version has the protocol itself and two services: the verification of
+the communication with a node (C-ECHO) and sending DICOM files to a node
+(C-STORE), in C++ and on the command line (`medioDicom`). Receiving images and
 querying an archive build on it and are not there yet, see
 [Limits and open points](#limits-and-open-points).
 
@@ -48,6 +49,104 @@ Otherwise `error()` says, with the node, what happened:
 The methods return when the operation is done or has failed. They need no
 event loop and no threads; `setTimeout()` sets how long the client waits for
 the connection and for every answer (30 s unless set).
+
+## Sending files
+
+`send()` sends DICOM files to a node with the Storage service (C-STORE): a
+file, the DICOM files of a directory, or a list of files.
+
+```cpp
+CDicomNode pacs("PACS", "pacs.example.org", 104);
+CDicomClient client("LIBMEDIO");
+
+if(client.send(pacs, "/data/out/series") == false)     // the directory of a series
+  qWarning() << client.error();
+qDebug() << client.sentFiles().size() << "files stored";
+```
+
+A typical use is the series `CDicomFile` has written (see
+[dicom.md](dicom.md#writing-series)): its directory is sent as it is.
+
+- **A directory** stands for its DICOM files in the order of their names. Its
+  sub directories are not searched, and a `DICOMDIR` and files that are no
+  DICOM files are left out; a DICOM file that cannot be read is an error, so
+  that no image is missing at the node without a word. **Files that are
+  named** have to be DICOM files.
+- **All files are read first.** Nothing is connected if one of them cannot be
+  sent. Then one association is requested, with presentation contexts for the
+  SOP classes and transfer syntaxes of the files.
+- **No file is sent if the node does not take one of them**: if it does not
+  accept the SOP class of a file, or no transfer syntax the file can be sent
+  in, the association is released and `error()` names the file.
+- **The files are sent one after the other**, and the node confirms each.
+  Sending stops at the first file the node does not store; `error()` gives its
+  status, e.g. `refused: out of resources (0xa700)`.
+- **What a node has stored stays there.** DICOM has no way to take an image
+  back, so a failure can leave a part of the files at the node:
+  `sentFiles()` gives the files the node confirmed, also after a failure, and
+  `error()` says how many they are. Sending the same files again is harmless
+  for a node that replaces or ignores an instance it already has.
+- `warnings()` gives the files the node stored with a warning status, e.g.
+  `warning: coercion of data elements (0xb000)`.
+
+The instance that is sent is the data set of the file, without its file meta
+information.
+
+### Transfer syntaxes
+
+A file is sent **as it is** wherever the node allows it: for the SOP class of
+the file libmedio proposes the transfer syntax of the file, and the bytes of
+its data set are sent unchanged. This also holds for pixel data of a
+compression libmedio does not decode (e.g. JPEG 2000).
+
+Where the node does not take the transfer syntax of the file, the data set is
+converted:
+
+| The file | is proposed as | and sent |
+| --- | --- | --- |
+| implicit VR little endian | implicit VR little endian | as it is (the default transfer syntax, which every node has to take) |
+| explicit VR little endian | explicit, implicit VR little endian | as it is, or converted to implicit VR |
+| explicit VR big endian, deflated explicit VR little endian | explicit, implicit VR little endian | converted: these two are not sent as such |
+| RLE Lossless, JPEG Lossless (grey scale images libmedio decodes, see [dicom.md](dicom.md#compressed-pixel-data)) | its transfer syntax; explicit, implicit VR little endian | as it is, or with the frames decompressed |
+| another compression | its transfer syntax | as it is; a node that does not take it gets no file |
+
+- A data set that is converted is decoded and encoded again (sequences and
+  items with their lengths), which needs it in the memory; a file that is
+  sent as it is, or decompressed, is read piece by piece, whatever its size.
+- In implicit VR the value representations of the elements are not sent: the
+  node takes them from its data dictionary, and private elements become
+  unknown (`UN`) there. That is the nature of that transfer syntax.
+- Decompressed pixel data is `OW` for values of 16 bits and `OB` for bytes; the
+  offset tables of the compressed frames are left out, as are elements behind
+  the compressed pixel data.
+
+## On the command line
+
+`medioDicom` is the client as a program:
+
+```bash
+medioDicom echo PACS@pacs.example.org:104
+medioDicom send PACS@pacs.example.org:104 /data/out/series
+medioDicom send --aetitle WORKSTATION -v PACS@pacs.example.org image1.dcm image2.dcm
+```
+
+A node is given as `<AE title>@<host>[:<port>]` (port 104 unless given; an
+IPv6 address with a port stands in brackets, `PACS@[2001:db8::1]:104`).
+
+| Option | |
+| --- | --- |
+| `-a`, `--aetitle <title>` | the AE title of the program (default `LIBMEDIO`) |
+| `-t`, `--timeout <seconds>` | how long to wait for the connection and for every answer (default 30) |
+| `-v`, `--verbose` | name every file the node has stored |
+| `-q`, `--quiet` | print errors only |
+| `-h`, `--help` | the help |
+
+`echo` prints `PACS@pacs.example.org:104 answered`. `send` takes files and
+directories: the files named one after the other are sent over one
+association, a directory over one of its own, with the rules above. It prints
+how many files the node has stored, warnings and errors on the standard error
+output. The exit code is 0 if the node answered, or stored every file, and 1
+otherwise.
 
 ### AE titles, hosts and ports
 
@@ -93,10 +192,12 @@ implementation, for this version of libmedio.
 | | |
 | --- | --- |
 | Role | service class user (SCU): libmedio requests associations and accepts none |
-| SOP class | Verification (`1.2.840.10008.1.1`) |
-| Transfer syntax proposed | Implicit VR Little Endian (`1.2.840.10008.1.2`) |
+| SOP classes | Verification (`1.2.840.10008.1.1`); Storage: the SOP class of every file that is sent, whatever it is (libmedio has no list of storage SOP classes) |
+| Transfer syntaxes proposed | Verification: Implicit VR Little Endian (`1.2.840.10008.1.2`); Storage: see [Transfer syntaxes](#transfer-syntaxes) |
 | Application context | DICOM application context name (`1.2.840.10008.3.1.1.1`) |
-| Associations | one per operation, with one presentation context; requested, used and released one after the other |
+| Associations | one per operation (a verification, the files of a `send()`); requested, used and released one after the other |
+| Presentation contexts | Verification: one; Storage: one for every combination of SOP class and proposed transfer syntaxes of the files, at most 128 |
+| C-STORE | priority medium; message IDs from 1 in every association; statuses: success, the warnings `B000`, `B006`, `B007` (the instance is stored), everything else is a failure |
 | Largest PDU received | 16384 bytes are announced (maximum length sub-item) |
 | Largest PDU sent | the maximum length the node announces, at most 131072 bytes; fragments have an even number of bytes |
 | Implementation class UID | `2.25.92037326356538344172636027520177309733` |
@@ -122,9 +223,10 @@ The protocol, as far as a requestor of associations needs it:
   aborted.
 - **Messages** (PS3.7). The command set is encoded in implicit VR little
   endian with its group length, and sent as fragments that fit the maximum
-  length of the node, like a data set that follows it. Messages received are
-  put together from their fragments, however the node distributes them over
-  its PDUs.
+  length of the node, like a data set that follows it; the data set of a file
+  is sent as it is read, without holding it in the memory. Messages received
+  are put together from their fragments, however the node distributes them
+  over its PDUs.
 - **Aborting.** Whatever the protocol does not allow aborts the association
   with an A-ABORT of the service provider and its reason (unexpected or
   unrecognized PDU, invalid PDU parameter value): a PDU that is not allowed
@@ -150,10 +252,12 @@ that are there, and
 
 | Class | |
 | --- | --- |
-| `CDicomNode` | public: AE title, host and port of an application entity; `isValid()`, `isValidAETitle()`, `toString()` |
-| `CDicomClient` | public: the application entity of the program; `echo()`, `error()`, `setTimeout()`, `hasSupport()` |
-| `CDicomAssociation` | private: an association on a connection that is made (any `QIODevice`): `request()`, `send()`, `receive()`, `release()`, `abort()` |
+| `CDicomNode` | public: AE title, host and port of an application entity; `isValid()`, `isValidAETitle()`, `toString()`, `fromString()` |
+| `CDicomClient` | public: the application entity of the program; `echo()`, `send()`, `sentFiles()`, `warnings()`, `error()`, `setTimeout()`, `hasSupport()` |
+| `CDicomAssociation` | private: an association on a connection that is made (any `QIODevice`): `request()`, `send()`, `sendCommand()`, `sendData()`, `endData()`, `receive()`, `release()`, `abort()` |
 | `CDicomMessage` | private: a message, its command set and its data set |
+| `CDicomStorageUser` | private: sends files over an association (C-STORE): the presentation contexts they need, the requests and the responses |
+| `CDicomStorageFile` | private: a file as an instance to send: its SOP class, the transfer syntaxes to propose, and its data set as it is, converted or decompressed |
 | `DicomPdu` (`CDicomPdu.h`) | private: encoding and decoding of the PDUs |
 
 ## Test data
@@ -165,9 +269,13 @@ them: C-ECHO with the statuses success and refused, an association the
 acceptor aborts, associations rejected for their AE titles, a presentation
 context that is rejected, a negotiation with several presentation contexts,
 role selection and other sub-items, and a C-FIND with PDUs of 64 bytes, whose
-messages come in several fragments. `generate_fixtures.py` of that directory
-makes the file; it runs both application entities on the loopback interface,
-so nothing leaves the machine.
+messages come in several fragments. For C-STORE it has files of
+`testsuite/dicom/data` as pynetdicom sent them: as they are, converted to
+implicit VR, decompressed by pydicom (RLE Lossless, JPEG Lossless with 16 and
+8 bits and with several frames), and several files of two SOP classes over
+one association, of which the acceptor stores some with a warning and refuses
+one. `generate_fixtures.py` of that directory makes the file; it runs both
+application entities on the loopback interface, so nothing leaves the machine.
 
 The tests (`testsuite/dicom/testDicomNetwork.cpp`) decode every PDU and
 compare it with what pynetdicom read, and encode it again to the same bytes.
@@ -179,12 +287,26 @@ test that answers with the PDUs of the conversations. The tests for what the
 protocol does not allow, for nodes that do not answer and for connections that
 break use the same means.
 
+Files are sent in the same way: libmedio has to propose the presentation
+contexts and to send the command sets and data sets pynetdicom sent, in the
+same fragments. The files in explicit VR big endian and with a deflated data
+set hold the data set of the file in explicit VR little endian, so they have to
+be sent as that file is. `testsuite/tools/testMedioDicom.cpp` tests the
+program `medioDicom` against the same acceptor.
+
+`testsuite/tools/medioDicomInterop.py` is the test with real nodes: it starts
+nodes of pynetdicom on the loopback interface, lets `medioDicom` verify them
+and send them the files of `testsuite/dicom/data` (every transfer syntax and
+compression of the fixtures, single and multi-frame images), to nodes that
+take the transfer syntax of the file, explicit VR only and implicit VR only,
+and compares what the nodes stored with what pydicom reads from the files:
+every element and the values of the pixels. The CI runs it with the installed
+program.
+
 ## Limits and open points
 
 **Open points** (the services that build on this protocol):
 
-- **Sending images** (Storage service, C-STORE): the files of a series, as
-  libmedio writes them, to a node.
 - **Receiving images** (Storage service as provider), which a retrieval with
   C-MOVE needs as well.
 - **Querying and retrieving** (C-FIND, C-GET, C-MOVE).
@@ -198,5 +320,8 @@ break use the same means.
   and has no worklist, storage commitment, print or other services.
 - Images are not de-identified when they are sent: what leaves the program is
   the responsibility of the application.
+- A file in implicit VR little endian is not converted to explicit VR for a
+  node that does not take the default transfer syntax, and no storage
+  commitment is requested for the files that were sent.
 - DICOMweb (PS3.18), the transfer of DICOM over HTTP, is another protocol and
   not a part of this.

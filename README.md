@@ -203,8 +203,9 @@ the library, `OFF` builds without it; the default `AUTO` uses it if it is found
 (not when cross-compiling).
 
 Network support is optional in the same way (`-DMEDIO_WITH_NETWORK=AUTO|ON|OFF`):
-with the module Qt5Network libmedio talks the network protocol of DICOM and
-verifies a node with it (`CDicomClient::echo()`, see
+with the module Qt5Network libmedio talks the network protocol of DICOM: it
+verifies a node and sends DICOM files to it (`CDicomClient::echo()` and
+`send()`, the program `medioDicom`, see
 [docs/dicom-network.md](docs/dicom-network.md)). `CDicomClient::hasSupport()` and
 `libmedio_HAS_NETWORK` of the CMake package tell whether a build has it.
 
@@ -281,7 +282,7 @@ local build with `make conda`). Details:
 - [Format independent header attributes](docs/header-attributes.md)
 - [Conversion to and from NIfTI](docs/nifti.md): command line tools, metadata, JSON and DICOM extensions
 - [DICOM](docs/dicom.md): reading image series, writing PET, CT and MR series (a file per slice, or one multi-frame image)
-- [DICOM network](docs/dicom-network.md): the network protocol of DICOM, verifying a node (C-ECHO)
+- [DICOM network](docs/dicom-network.md): the network protocol of DICOM, verifying a node (C-ECHO) and sending files to it (C-STORE), `medioDicom`
 - [Python: pmedio](docs/python.md): `load()`/`save()`, `open()`/`create()`, nibabel, the legacy ECAT7 interface
 - [R: Rmedio](r/README.md)
 - The public headers in `src/` document the C++ API in detail, e.g.

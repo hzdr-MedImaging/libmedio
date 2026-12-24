@@ -36,17 +36,25 @@ namespace DicomCommand {
   const quint32 CommandField = 0x00000100;                // (0000,0100) US
   const quint32 MessageID = 0x00000110;                   // (0000,0110) US
   const quint32 MessageIDBeingRespondedTo = 0x00000120;   // (0000,0120) US
+  const quint32 Priority = 0x00000700;                    // (0000,0700) US
   const quint32 CommandDataSetType = 0x00000800;          // (0000,0800) US
   const quint32 Status = 0x00000900;                      // (0000,0900) US
+  const quint32 AffectedSOPInstanceUID = 0x00001000;      // (0000,1000) UI
 
   //! values of the Command Field; a response has the bit 0x8000 of its request
+  const quint16 CStoreRQ = 0x0001;
+  const quint16 CStoreRSP = 0x8001;
   const quint16 CEchoRQ = 0x0030;
   const quint16 CEchoRSP = 0x8030;
 
+  //! the value of Priority libmedio sends: medium
+  const quint16 PriorityMedium = 0x0000;
+
   //! the value of the Command Data Set Type of a message without data set
   const quint16 NoDataSet = 0x0101;
-  //! a value of the Command Data Set Type of a message with data set
-  const quint16 WithDataSet = 0x0000;
+  //! the value of the Command Data Set Type libmedio gives a message with data set (any
+  //! other value than NoDataSet says so)
+  const quint16 WithDataSet = 0x0001;
 
   const quint16 StatusSuccess = 0x0000;
 }
@@ -75,6 +83,11 @@ class CDicomMessage
     //!        communication with an application entity
     static CDicomMessage echoRequest(quint8 contextId, quint16 messageId);
 
+    //! @brief the request of the C-STORE service (PS3.7 9.3.1), which stores a SOP
+    //!        instance (e.g. an image): its command set, the data set is the instance
+    static CDicomMessage storeRequest(quint8 contextId, quint16 messageId, const QByteArray& sopClassUID,
+                                      const QByteArray& sopInstanceUID);
+
     //! @brief the value of an element of the command set with one 16 bit number (US)
     //! @return false (value not changed) if the command set has no such element or its
     //!         value is not one number of 16 bits
@@ -98,6 +111,12 @@ class CDicomMessage
     //! @brief what a general status of a response says (PS3.7 annex C), e.g. "refused:
     //!        SOP class not supported (0x0122)"
     static QString statusText(quint16 status);
+
+    //! @brief what the status of a C-STORE response says (PS3.4 B.2.3), e.g. "refused:
+    //!        out of resources (0xa700)"; the general ones as statusText()
+    static QString storeStatusText(quint16 status);
+    //! @brief true for the statuses of C-STORE that are warnings: the instance was stored
+    static bool isStoreWarning(quint16 status);
 
     quint8 contextId;        //!< ID of the presentation context of the message
     CDicomDataSet command;   //!< the command set without its group length

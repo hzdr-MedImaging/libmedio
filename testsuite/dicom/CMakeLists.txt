@@ -79,7 +79,9 @@ add_test(NAME dicom_writer
 # the network protocol: PDUs, messages and associations in every build, the client over
 # the loopback interface in builds with network support
 add_executable(testDicomNetwork testDicomNetwork.cpp)
-target_compile_definitions(testDicomNetwork PRIVATE MEDIO_DICOM_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/network")
+target_include_directories(testDicomNetwork PRIVATE ${CMAKE_SOURCE_DIR}/testsuite/common)
+target_compile_definitions(testDicomNetwork PRIVATE MEDIO_DICOM_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/network"
+                                                    MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 target_link_libraries(testDicomNetwork Qt5::Core
                                        Qt5::Test
                                        ZLIB::ZLIB

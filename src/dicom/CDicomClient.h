@@ -25,6 +25,7 @@
 #define CDICOMCLIENT_H
 
 #include <QString>
+#include <QStringList>
 
 #ifndef __MEDIO_PRIVATE__
 #include <CDicomNode>
@@ -47,6 +48,8 @@ class CDicomClientPrivate;
 //! The services of this version:
 //! - echo(): the Verification service (C-ECHO), which tells whether a node answers as a
 //!   DICOM application entity and accepts the client.
+//! - send(): the Storage service (C-STORE), which sends DICOM files to a node, e.g. the
+//!   series CDicomFile has written.
 //!
 //! Network support is an optional feature of the build (CMake option
 //! MEDIO_WITH_NETWORK, the module Qt5Network): hasSupport() tells whether this build
@@ -90,6 +93,36 @@ class CDicomClient
     //!         association or the Verification SOP class, does not answer in time or
     //!         answers with another status; error() says what happened.
     bool echo(const CDicomNode& node);
+
+    //! @brief send DICOM files to a node (C-STORE): a file, or the DICOM files of a
+    //!        directory (in the order of their names; its sub directories are not
+    //!        searched, a DICOMDIR and files that are no DICOM files are left out; a
+    //!        DICOM file that cannot be read is an error)
+    //!
+    //! All files are read first: nothing is connected if one of them cannot be sent.
+    //! Then one association is requested with presentation contexts for the SOP classes
+    //! and transfer syntaxes of the files. If the node does not accept the SOP class of
+    //! a file in a transfer syntax the file can be sent in, no file is sent. The files
+    //! are sent one after the other: in their transfer syntax if the node accepts it,
+    //! otherwise converted to explicit or implicit VR little endian (see
+    //! docs/dicom-network.md). Sending stops at the first file the node does not store.
+    //!
+    //! What a node has stored cannot be taken back: sentFiles() gives the files the node
+    //! confirmed, also after a failure.
+    //! @return true if the node confirmed every file (warnings() gives the files it stored
+    //!         with a warning). false if a file cannot be read or sent, the node cannot
+    //!         be reached, rejects the association or a SOP class, or does not store a
+    //!         file; error() says what happened.
+    bool send(const CDicomNode& node, const QString& path);
+    //! @brief send the DICOM files of a list to a node, in its order (see above; a file
+    //!        of the list that is no DICOM file or a DICOMDIR is an error)
+    bool send(const CDicomNode& node, const QStringList& fileNames);
+
+    //! @brief the files the node confirmed in the last send(), in the order they were sent
+    QStringList sentFiles() const;
+    //! @brief the files of the last send() the node stored with a warning, each as "file
+    //!        name: what the status says"
+    QStringList warnings() const;
 
     //! @brief why the last operation failed, with the node; empty if it did not
     QString error() const;

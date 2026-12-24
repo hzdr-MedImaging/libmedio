@@ -159,6 +159,16 @@ class CDicomAssociation
     //!         reason (no accepted context, no command set), the association is closed
     bool send(const CDicomMessage& message);
 
+    //! @brief send a message whose data set is given piece by piece, e.g. as it is read
+    //!        from a file: sendCommand() sends the command set of a message that
+    //!        announces a data set, sendData() takes the next bytes of the data set
+    //!        (and sends those that fill fragments), endData() sends the rest as the
+    //!        last fragment. Nothing else is sent in between.
+    //! @return false if that cannot be done or sent, as send()
+    bool sendCommand(const CDicomMessage& message);
+    bool sendData(const QByteArray& data);
+    bool endData();
+
     //! @brief read the next message of the peer
     //! @return false if none was read: the peer did not answer, aborted or released the
     //!         association, the connection was lost or what was read is no message. The
@@ -186,6 +196,8 @@ class CDicomAssociation
     bool readBytes(qint64 count, QByteArray& data);
     bool readPdu(quint8& type, QByteArray& pdu);
     bool sendFragments(quint8 contextId, bool command, const QByteArray& data);
+    // the most bytes of a fragment sent to the peer
+    int fragmentSize() const;
     // send an A-ABORT and close the connection; the error stays as it is
     void abortBy(quint8 source, quint8 reason);
     // abort as service provider, with the error; returns false
@@ -208,6 +220,8 @@ class CDicomAssociation
     QByteArray m_peerImplementationClassUID;
     QByteArray m_peerImplementationVersionName;
     QList<DicomPdu::Value> m_values;   //!< presentation data values read that belong to the next message
+    quint8 m_dataContext;              //!< presentation context of the data set that is being sent, 0 if none is
+    QByteArray m_dataBuffer;           //!< ... and its bytes that are not sent yet
 };
 
 #endif // CDICOMASSOCIATION_H

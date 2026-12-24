@@ -37,12 +37,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTemporaryDir>
+#include <QtEndian>
 
 #ifdef MEDIO_HAVE_NETWORK
-#include <QSemaphore>
 #include <QTcpServer>
-#include <QTcpSocket>
-#include <QThread>
 #endif
 
 #include "CDicomAssociation.h"
@@ -52,6 +51,10 @@
 #include "CDicomMessage.h"
 #include "CDicomNode.h"
 #include "CDicomPdu.h"
+#include "CDicomStorageFile.h"
+#include "CDicomStorageUser.h"
+
+#include "DicomPeer.h"
 
 namespace {
 
@@ -194,131 +197,6 @@ class ScriptedDevice : public QIODevice
     QStringList m_problems;
 };
 
-#ifdef MEDIO_HAVE_NETWORK
-//---------------------------------------------------------------------------------------------
-// The acceptor of an association at a port of the loopback interface, in a thread: it
-// reads the PDUs of the requestor and answers with those of a script.
-class Peer : public QThread
-{
-  public:
-    Peer() : m_port(0), m_closeAtOnce(false), m_chunk(1 << 20) { }
-    ~Peer() { wait(); }
-
-    //! the next PDU is one of the requestor, of this type
-    void expect(DicomPdu::Type type) { m_steps.append(Step(true, type, QByteArray())); }
-    //! the next PDU is this one of the acceptor
-    void answer(const QByteArray& pdu) { m_steps.append(Step(false, DicomPdu::Abort, pdu)); }
-    //! close the connection as soon as it is made
-    void closeAtOnce() { m_closeAtOnce = true; }
-    //! send the answers in pieces of this size
-    void setChunkSize(int bytes) { m_chunk = bytes; }
-
-    //! start to listen; returns the port, 0 if that failed
-    quint16 listen()
-    {
-      start();
-      m_ready.acquire();
-      return m_port;
-    }
-
-    //! the PDUs read, those behind the script included (after the thread has ended)
-    QList<QByteArray> received() const { return m_received; }
-    QStringList problems() const { return m_problems; }
-
-  protected:
-    void run()
-    {
-      QTcpServer server;
-      if(server.listen(QHostAddress::LocalHost, 0) == false) {
-        m_problems.append(QString("cannot listen: %1").arg(server.errorString()));
-        m_ready.release();
-        return;
-      }
-      m_port = server.serverPort();
-      m_ready.release();
-
-      if(server.waitForNewConnection(20000) == false) {
-        m_problems.append("no connection was made");
-        return;
-      }
-      QTcpSocket* socket = server.nextPendingConnection();
-      if(m_closeAtOnce) {
-        socket->close();
-        return;
-      }
-
-      foreach(const Step& step, m_steps) {
-        if(step.fromRequestor) {
-          QByteArray pdu;
-          if(readPdu(socket, pdu, 20000) == false) {
-            m_problems.append(QString("no %1 was read").arg(DicomPdu::typeName(step.type)));
-            break;
-          }
-          m_received.append(pdu);
-          if(static_cast<quint8>(pdu[0]) != step.type) {
-            m_problems.append(QString("%1 instead of %2").arg(DicomPdu::typeName(static_cast<quint8>(pdu[0])),
-                                                             DicomPdu::typeName(step.type)));
-            break;
-          }
-        } else {
-          for(int pos=0; pos < step.pdu.size(); pos += m_chunk) {
-            socket->write(step.pdu.mid(pos, m_chunk));
-            socket->waitForBytesWritten(20000);
-            if(m_chunk < step.pdu.size())
-              msleep(1);
-          }
-        }
-      }
-
-      // what the requestor sends until it closes the connection
-      QByteArray pdu;
-      while(readPdu(socket, pdu, 20000))
-        m_received.append(pdu);
-      socket->close();
-    }
-
-  private:
-    struct Step {
-      Step(bool r, DicomPdu::Type t, const QByteArray& p) : fromRequestor(r), type(t), pdu(p) { }
-      bool fromRequestor;
-      DicomPdu::Type type;
-      QByteArray pdu;
-    };
-
-    static bool readBytes(QTcpSocket* socket, int count, QByteArray& data, int msecs)
-    {
-      data.clear();
-      while(data.size() < count) {
-        if(socket->bytesAvailable() <= 0 && socket->waitForReadyRead(msecs) == false)
-          return false;
-        data.append(socket->read(count - data.size()));
-      }
-      return true;
-    }
-
-    static bool readPdu(QTcpSocket* socket, QByteArray& pdu, int msecs)
-    {
-      QByteArray header;
-      QByteArray body;
-      quint8 type = 0;
-      quint32 length = 0;
-      if(readBytes(socket, DicomPdu::HeaderSize, header, msecs) == false ||
-         DicomPdu::decodeHeader(header, type, length) == false || length > 1000000 ||
-         readBytes(socket, static_cast<int>(length), body, msecs) == false)
-        return false;
-      pdu = header + body;
-      return true;
-    }
-
-    QList<Step> m_steps;
-    quint16 m_port;
-    QSemaphore m_ready;
-    bool m_closeAtOnce;
-    int m_chunk;
-    QList<QByteArray> m_received;
-    QStringList m_problems;
-};
-#endif // MEDIO_HAVE_NETWORK
 
 } // namespace
 
@@ -365,6 +243,19 @@ class TestDicomNetwork : public QObject
     void noAnswer();
     void maximumLength();
     void notEstablished();
+    void dataInPieces();
+
+    // sending files
+    void storeMessages();
+    void storageFiles();
+    void storeConversations_data();
+    void storeConversations();
+    void storeConverted_data();
+    void storeConverted();
+    void storeAsItIs();
+    void storeRefused();
+    void storeFailures();
+    void storageUserFiles();
 
     // nodes and the client
     void nodes();
@@ -373,6 +264,8 @@ class TestDicomNetwork : public QObject
     void clientEcho();
     void clientFailures();
     void clientTimeout();
+    void clientSend();
+    void clientSendFailures();
     void clientWithoutSupport();
 
   private:
@@ -390,12 +283,20 @@ class TestDicomNetwork : public QObject
     QList<Sent> messages(const QString& name, const QString& from) const;
     // compares the command set of a message and its data set with those of pynetdicom
     QStringList compareMessage(const CDicomMessage& message, const Sent& expected) const;
-    // an association with the values of the requestor of a conversation
-    void configure(CDicomAssociation& association, const QString& name) const;
+    // an association with the values of the requestor of a conversation, with or
+    // without its presentation contexts
+    void configure(CDicomAssociation& association, const QString& name, bool contexts = true) const;
+    // the files of ../data
+    static QByteArray fileContent(const QString& fileName);
+    static QString dataFile(const QString& name);
+    static QByteArray dataSetOf(const QString& fileName);
+    // the files a conversation stores
+    QStringList storedFiles(const QString& name) const;
     // the script of a conversation
     void script(ScriptedDevice& device, const QString& name, int first = 0, int last = -1) const;
 
     QJsonObject m_conversations;
+    QJsonObject m_storedFiles;
 };
 
 void TestDicomNetwork::initTestCase()
@@ -403,7 +304,39 @@ void TestDicomNetwork::initTestCase()
   QFile file(QString(MEDIO_DICOM_NETWORK_DIR) + "/conversations.json");
   QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.fileName()));
   m_conversations = QJsonDocument::fromJson(file.readAll()).object().value("conversations").toObject();
-  QCOMPARE(m_conversations.size(), 8);
+  QCOMPARE(m_conversations.size(), 17);
+  m_storedFiles = QJsonDocument::fromJson(fileContent(file.fileName())).object().value("stored_files").toObject();
+  QCOMPARE(m_storedFiles.size(), 9);
+}
+
+QByteArray TestDicomNetwork::fileContent(const QString& fileName)
+{
+  QFile file(fileName);
+  return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+QString TestDicomNetwork::dataFile(const QString& name)
+{
+  return QString(MEDIO_DICOM_FIXTURE_DIR) + "/" + name;
+}
+
+QStringList TestDicomNetwork::storedFiles(const QString& name) const
+{
+  QStringList files;
+  foreach(const QJsonValue& value, m_storedFiles.value(name).toArray())
+    files.append(dataFile(value.toString()));
+  return files;
+}
+
+// the data set of a DICOM file with file meta information, as it is in the file
+QByteArray TestDicomNetwork::dataSetOf(const QString& fileName)
+{
+  const QByteArray bytes = fileContent(fileName);
+  if(bytes.mid(128, 4) != "DICM")
+    return QByteArray();
+  // (the length of the file meta information is the value of its first element)
+  const quint32 metaLength = qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(bytes.constData() + 140));
+  return bytes.mid(144 + static_cast<int>(metaLength));
 }
 
 QJsonArray TestDicomNetwork::conversation(const QString& name) const
@@ -421,7 +354,7 @@ QJsonObject TestDicomNetwork::fields(const QString& name, int index) const
   return conversation(name).at(index).toObject().value("fields").toObject();
 }
 
-void TestDicomNetwork::configure(CDicomAssociation& association, const QString& name) const
+void TestDicomNetwork::configure(CDicomAssociation& association, const QString& name, bool contexts) const
 {
   const QJsonObject rq = fields(name, 0);
   association.setCallingAETitle(rq.value("calling_ae_title").toString().toLatin1());
@@ -429,6 +362,8 @@ void TestDicomNetwork::configure(CDicomAssociation& association, const QString& 
   association.setImplementation(rq.value("implementation_class_uid").toString().toLatin1(),
                                 rq.value("implementation_version_name").toString().toLatin1());
   association.setMaxLength(static_cast<quint32>(rq.value("maximum_length").toDouble()));
+  if(contexts == false)
+    return;
   foreach(const QJsonValue& value, rq.value("presentation_contexts").toArray()) {
     const QJsonObject context = value.toObject();
     QList<QByteArray> syntaxes;
@@ -477,7 +412,7 @@ void TestDicomNetwork::pduHeader()
       count++;
     }
   }
-  QCOMPARE(count, 47);
+  QCOMPARE(count, 121);
   QCOMPARE(DicomPdu::typeName(0x08), QString("PDU of type 0x08"));
 }
 
@@ -610,8 +545,8 @@ void TestDicomNetwork::otherPdus()
     }
   }
   QCOMPARE(rejects, 2);
-  QCOMPARE(aborts, 2);
-  QCOMPARE(releases, 8);
+  QCOMPARE(aborts, 3);
+  QCOMPARE(releases, 24);
 }
 
 // P-DATA-TF
@@ -641,8 +576,7 @@ void TestDicomNetwork::dataPdus()
       count++;
     }
   }
-  // echo: 2, echo-refused: 2, echo-aborted: 1, find: 4 + 12
-  QCOMPARE(count, 21);
+  QCOMPARE(count, 60);
 
   // several values in a PDU
   QList<DicomPdu::Value> values;
@@ -963,6 +897,9 @@ QStringList TestDicomNetwork::compareMessage(const CDicomMessage& message, const
   if(message.dataSet != expected.dataSet || message.dataSet.size() != expected.dataSetLength)
     errors.append(QString("a data set of %1 bytes instead of %2").arg(message.dataSet.size()).arg(expected.dataSetLength));
 
+  // (the elements of the data sets of C-FIND, which are in implicit VR)
+  if(expected.dataSetElements.isEmpty())
+    return errors;
   CDicomDataSet::DecodeOptions options;
   options.vr = CDicomDataSet::ImplicitVR;
   CDicomDataSet dataSet;
@@ -998,8 +935,7 @@ void TestDicomNetwork::commandSets()
       }
     }
   }
-  // echo: 2, echo-refused: 2, echo-aborted: 1, find: 1 + 3
-  QCOMPARE(count, 9);
+  QCOMPARE(count, 31);
 
   // the request of C-ECHO
   const CDicomMessage request = CDicomMessage::echoRequest(1, 1);
@@ -2020,6 +1956,728 @@ void TestDicomNetwork::notEstablished()
   }
 }
 
+// a data set that is given piece by piece is sent in the same fragments as one that is
+// given at once
+void TestDicomNetwork::dataInPieces()
+{
+  QString error;
+  DicomPdu::Associate ac;
+  QVERIFY(DicomPdu::decodeAssociate(pdu("echo", 1), ac, error));
+  ac.maxLength = 64 + DicomPdu::ValueHeaderSize;      // fragments of 64 bytes
+
+  // 0 bytes: one empty fragment; 64 and 128: full fragments, the last one too
+  const int sizes[] = { 0, 2, 64, 66, 128, 500 };
+  for(unsigned c=0; c < sizeof(sizes) / sizeof(sizes[0]); c++) {
+    QByteArray dataSet(sizes[c], Qt::Uninitialized);
+    for(int i=0; i < dataSet.size(); i++)
+      dataSet[i] = static_cast<char>(i * 13 + 5);
+    CDicomMessage message = CDicomMessage::storeRequest(1, 1, "1.2.3", "1.2.3.4");
+
+    QList<QList<QByteArray> > written;
+    // at once (which needs a data set), in pieces of 1, 7, 64 and 1000 bytes
+    const int pieces[] = { 0, 1, 7, 64, 1000 };
+    for(unsigned p=0; p < sizeof(pieces) / sizeof(pieces[0]); p++) {
+      if(pieces[p] == 0 && dataSet.isEmpty())
+        continue;
+      ScriptedDevice device;
+      script(device, "echo", 0, 0);
+      device.acceptor(DicomPdu::encodeAssociate(DicomPdu::AssociateAC, ac));
+      device.requestorRest();
+      CDicomAssociation association;
+      configure(association, "echo");
+      QVERIFY(association.request(&device));
+
+      if(pieces[p] == 0) {
+        message.dataSet = dataSet;
+        QVERIFY2(association.send(message), qPrintable(association.error()));
+        message.dataSet.clear();
+      } else {
+        QVERIFY2(association.sendCommand(message), qPrintable(association.error()));
+        for(int pos=0; pos < dataSet.size(); pos += pieces[p])
+          QVERIFY(association.sendData(dataSet.mid(pos, pieces[p])));
+        QVERIFY(association.endData());
+      }
+      written.append(device.captured());
+      association.abort();
+    }
+    for(int w=1; w < written.size(); w++)
+      QCOMPARE(written[w], written[0]);
+
+    // the fragments of the command set, then those of the data set
+    const QList<QByteArray>& pdus = written[0];
+    QList<DicomPdu::Value> values;
+    QByteArray command;
+    QByteArray sent;
+    int fragments = 0;
+    for(int i=0; i < pdus.size(); i++) {
+      QVERIFY(DicomPdu::decodeData(pdus[i], values, error));
+      QCOMPARE(values.size(), 1);
+      if(values[0].command) {
+        QCOMPARE(fragments, 0);
+        command.append(values[0].data);
+        continue;
+      }
+      QCOMPARE(values[0].last, i == pdus.size() - 1);
+      QCOMPARE(values[0].data.size(), values[0].last ? sizes[c] - 64 * fragments : 64);
+      sent.append(values[0].data);
+      fragments++;
+    }
+    QCOMPARE(command.toHex(), message.encodeCommand().toHex());
+    QVERIFY(sent == dataSet);
+    QCOMPARE(fragments, qMax(1, (sizes[c] + 63) / 64));
+  }
+
+  // what cannot be done
+  ScriptedDevice device;
+  script(device, "echo", 0, 1);
+  device.requestorRest();
+  CDicomAssociation association;
+  configure(association, "echo");
+  QVERIFY(association.sendData("ab") == false);
+  QCOMPARE(association.error(), QString("no data set is being sent"));
+  QVERIFY(association.request(&device));
+  QVERIFY(association.sendData("ab") == false);
+  QVERIFY(association.endData() == false);
+  QCOMPARE(association.error(), QString("no data set is being sent"));
+  // (a message without data set is sent with send())
+  QVERIFY(association.sendCommand(CDicomMessage::echoRequest(1, 1)) == false);
+  QCOMPARE(association.error(), QString("the Command Data Set Type of the message does not fit its data set"));
+  QVERIFY(association.sendCommand(CDicomMessage::storeRequest(3, 1, "1.2.3", "1.2.3.4")) == false);
+  QCOMPARE(association.error(), QString("the message has no accepted presentation context (ID 3)"));
+  QVERIFY(association.sendCommand(CDicomMessage()) == false);
+
+  const CDicomMessage store = CDicomMessage::storeRequest(1, 1, "1.2.3", "1.2.3.4");
+  QVERIFY(association.sendCommand(store));
+  QVERIFY(association.sendData("ab"));
+  // nothing else while the data set is not complete
+  QVERIFY(association.sendCommand(store) == false);
+  QCOMPARE(association.error(), QString("the data set of the message sent before is not complete"));
+  QVERIFY(association.send(CDicomMessage::echoRequest(1, 2)) == false);
+  QCOMPARE(association.error(), QString("the data set of the message sent before is not complete"));
+  QVERIFY(association.isEstablished());
+  QVERIFY(association.endData());
+  QVERIFY(association.send(CDicomMessage::echoRequest(1, 2)));
+  // the command set and the data set of the first message, the command set of the second one
+  QCOMPARE(device.captured().size(), 3);
+  association.abort();
+}
+
+//---------------------------------------------------------------------------------------------
+// sending files
+
+// the command set of a C-STORE request, and what the statuses of its response say
+void TestDicomNetwork::storeMessages()
+{
+  // the request pynetdicom sent for explicit-le.dcm
+  const Sent sent = messages("store", "requestor").first();
+  const CDicomMessage request = CDicomMessage::storeRequest(1, 1, "1.2.840.10008.5.1.4.1.1.128", "1.2.826.0.1.3680043.8.498.1");
+  QCOMPARE(request.encodeCommand().toHex(), sent.command.toHex());
+  QCOMPARE(int(request.commandField()), int(DicomCommand::CStoreRQ));
+  QVERIFY(request.hasDataSet());
+  quint16 value = 9;
+  QVERIFY(request.number(DicomCommand::Priority, value));
+  QCOMPARE(int(value), 0);
+
+  // PS3.4 B.2.3
+  QCOMPARE(CDicomMessage::storeStatusText(0x0000), QString("success (0x0000)"));
+  QCOMPARE(CDicomMessage::storeStatusText(0xA700), QString("refused: out of resources (0xa700)"));
+  QCOMPARE(CDicomMessage::storeStatusText(0xA7FF), QString("refused: out of resources (0xa7ff)"));
+  QCOMPARE(CDicomMessage::storeStatusText(0xA900), QString("error: the data set does not match the SOP class (0xa900)"));
+  QCOMPARE(CDicomMessage::storeStatusText(0xA9AB), QString("error: the data set does not match the SOP class (0xa9ab)"));
+  QCOMPARE(CDicomMessage::storeStatusText(0xC000), QString("error: cannot understand (0xc000)"));
+  QCOMPARE(CDicomMessage::storeStatusText(0xCFFF), QString("error: cannot understand (0xcfff)"));
+  QCOMPARE(CDicomMessage::storeStatusText(0xB000), QString("warning: coercion of data elements (0xb000)"));
+  QCOMPARE(CDicomMessage::storeStatusText(0xB007), QString("warning: the data set does not match the SOP class (0xb007)"));
+  QCOMPARE(CDicomMessage::storeStatusText(0xB006), QString("warning: elements discarded (0xb006)"));
+  // (the general statuses)
+  QCOMPARE(CDicomMessage::storeStatusText(0x0122), QString("refused: SOP class not supported (0x0122)"));
+  QCOMPARE(CDicomMessage::storeStatusText(0x0124), QString("refused: not authorized (0x0124)"));
+  QCOMPARE(CDicomMessage::storeStatusText(0xB001), QString("status (0xb001)"));
+
+  QVERIFY(CDicomMessage::isStoreWarning(0xB000) && CDicomMessage::isStoreWarning(0xB007) && CDicomMessage::isStoreWarning(0xB006));
+  QVERIFY(CDicomMessage::isStoreWarning(0x0000) == false);
+  QVERIFY(CDicomMessage::isStoreWarning(0xB001) == false);
+  QVERIFY(CDicomMessage::isStoreWarning(0xA700) == false);
+  QVERIFY(CDicomMessage::isStoreWarning(0xC000) == false);
+}
+
+// what is read of a file to send, and the presentation contexts proposed for it
+void TestDicomNetwork::storageFiles()
+{
+  const QByteArray pet("1.2.840.10008.5.1.4.1.1.128");
+  const QList<QByteArray> native = QList<QByteArray>() << "1.2.840.10008.1.2.1" << "1.2.840.10008.1.2";
+  const QList<QByteArray> implicitOnly = QList<QByteArray>() << "1.2.840.10008.1.2";
+  typedef QList<QList<QByteArray> > Proposals;
+  QString error;
+
+  struct Case { const char* name; const char* sopClass; const char* syntax; bool convertible; int proposals; };
+  const Case cases[] = {
+    { "explicit-le.dcm", "1.2.840.10008.5.1.4.1.1.128", "1.2.840.10008.1.2.1", true, 1 },
+    { "implicit-le.dcm", "1.2.840.10008.5.1.4.1.1.128", "1.2.840.10008.1.2", true, 1 },
+    { "explicit-be.dcm", "1.2.840.10008.5.1.4.1.1.128", "1.2.840.10008.1.2.2", true, 1 },
+    { "deflated.dcm", "1.2.840.10008.5.1.4.1.1.128", "1.2.840.10008.1.2.1.99", true, 1 },
+    // compressed pixel data libmedio decodes: also explicit and implicit VR
+    { "rle.dcm", "1.2.840.10008.5.1.4.1.1.128", "1.2.840.10008.1.2.5", true, 2 },
+    { "series/jpeg-lossless/mr1.dcm", "1.2.840.10008.5.1.4.1.1.4", "1.2.840.10008.1.2.4.70", true, 2 },
+    { "series/jpeg-lossless-8bit/image.dcm", "1.2.840.10008.5.1.4.1.1.7", "1.2.840.10008.1.2.4.57", true, 2 },
+    { "series/jpeg-lossless-frames/a.dcm", "1.2.840.10008.5.1.4.1.1.4.1", "1.2.840.10008.1.2.4.57", true, 2 },
+    // ... and pixel data it does not: as it is only
+    { "jpeg2000.dcm", "1.2.840.10008.5.1.4.1.1.128", "1.2.840.10008.1.2.4.90", false, 1 },
+    // a data set without file meta information
+    { "no-preamble.dcm", "1.2.840.10008.5.1.4.1.1.128", "1.2.840.10008.1.2", true, 1 },
+    { "series/intercepts/IM1.dcm", "1.2.840.10008.5.1.4.1.1.2", "1.2.840.10008.1.2.1", true, 1 },
+  };
+  for(unsigned c=0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+    CDicomStorageFile file;
+    QVERIFY2(file.read(dataFile(cases[c].name), error), qPrintable(QString("%1: %2").arg(cases[c].name, error)));
+    QCOMPARE(file.fileName(), dataFile(cases[c].name));
+    QCOMPARE(file.sopClassUID(), QByteArray(cases[c].sopClass));
+    QCOMPARE(file.transferSyntax().uid, QByteArray(cases[c].syntax));
+    QCOMPARE(file.isConvertible(), cases[c].convertible);
+    QVERIFY(file.sopInstanceUID().isEmpty() == false);
+
+    const Proposals proposals = file.proposals();
+    QCOMPARE(proposals.size(), cases[c].proposals);
+    if(file.transferSyntax().encapsulated) {
+      // the transfer syntax of the file first, alone
+      QCOMPARE(proposals[0], QList<QByteArray>() << QByteArray(cases[c].syntax));
+      if(proposals.size() == 2)
+        QCOMPARE(proposals[1], native);
+    } else if(file.transferSyntax().uid == "1.2.840.10008.1.2") {
+      QCOMPARE(proposals[0], implicitOnly);
+    } else {
+      // (big endian and deflated data sets are sent in little endian)
+      QCOMPARE(proposals[0], native);
+    }
+  }
+
+  CDicomStorageFile file;
+  QVERIFY(file.read(dataFile("explicit-le.dcm"), error));
+  QCOMPARE(file.sopInstanceUID(), QByteArray("1.2.826.0.1.3680043.8.498.1"));
+
+  // files that are no instances to store
+  QVERIFY(file.read(dataFile("not-dicom.bin"), error) == false);
+  QCOMPARE(error, QString("the file is no DICOM file"));
+  QVERIFY(file.read(dataFile("truncated.dcm"), error) == false);
+  QVERIFY(file.read(dataFile("no-such-file.dcm"), error) == false);
+  QVERIFY2(error.startsWith("the file cannot be opened"), qPrintable(error));
+  // (a DICOMDIR is read; the storage user refuses it)
+  QVERIFY(file.read(dataFile("series/media/DICOMDIR"), error));
+  QCOMPARE(file.sopClassUID(), QByteArray(CDicomStorageFile::MediaStorageDirectory));
+
+  // A file without SOP Instance UID, and one without SOP Class UID: data sets without
+  // file meta information, which would repeat the UIDs.
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  CDicomInstance instance;
+  QVERIFY(instance.read(dataFile("explicit-le.dcm")));
+  const quint32 tags[] = { 0x00080018, 0x00080016 };
+  for(int c=0; c < 3; c++) {
+    CDicomDataSet dataSet = instance.dataSet();
+    if(c < 2)
+      dataSet.remove(tags[c]);
+    const QString name = directory.filePath(QString("data-set-%1.dcm").arg(c));
+    QFile written(name);
+    QVERIFY(written.open(QIODevice::WriteOnly));
+    written.write(dataSet.encode());
+    written.close();
+    if(c == 0) {
+      QVERIFY(file.read(name, error) == false);
+      QCOMPARE(error, QString("the file has no SOP Instance UID"));
+    } else if(c == 1) {
+      QVERIFY(file.read(name, error) == false);
+      QCOMPARE(error, QString("the file has no SOP Class UID"));
+    } else {
+      // (with both, the data set is an instance)
+      QVERIFY2(file.read(name, error), qPrintable(error));
+      QCOMPARE(file.sopInstanceUID(), QByteArray("1.2.826.0.1.3680043.8.498.1"));
+    }
+  }
+}
+
+void TestDicomNetwork::storeConversations_data()
+{
+  QTest::addColumn<QString>("name");
+  QTest::addColumn<int>("chunk");
+  QTest::addColumn<bool>("stored");
+
+  QTest::newRow("store") << "store" << 1000000 << true;
+  QTest::newRow("store, 5 bytes") << "store" << 5 << true;
+  QTest::newRow("store-implicit") << "store-implicit" << 1000000 << true;
+  QTest::newRow("store-rle") << "store-rle" << 1000000 << true;
+  QTest::newRow("store-decoded") << "store-decoded" << 1000000 << true;
+  QTest::newRow("store-jpeg") << "store-jpeg" << 1000000 << true;
+  QTest::newRow("store-jpeg-8bit") << "store-jpeg-8bit" << 1000000 << true;
+  QTest::newRow("store-jpeg-frames") << "store-jpeg-frames" << 1000000 << true;
+  QTest::newRow("store-series") << "store-series" << 1000000 << false;
+  QTest::newRow("store-series, 11 bytes") << "store-series" << 11 << false;
+}
+
+// Files are sent as pynetdicom sent them: the presentation contexts proposed, the
+// command sets and the data sets, which are those of the files, converted to the
+// transfer syntax the acceptor took or decompressed as pydicom converts and
+// decompresses them, in the same fragments.
+void TestDicomNetwork::storeConversations()
+{
+  QFETCH(QString, name);
+  QFETCH(int, chunk);
+  QFETCH(bool, stored);
+
+  const QStringList files = storedFiles(name);
+  QVERIFY(files.isEmpty() == false);
+
+  ScriptedDevice device;
+  device.setChunkSize(chunk);
+  script(device, name);
+
+  QString error;
+  CDicomStorageUser user;
+  QVERIFY2(user.setFiles(files, error), qPrintable(error));
+  CDicomAssociation association;
+  configure(association, name, false);
+  user.addContexts(association);
+  QVERIFY2(association.request(&device), qPrintable(association.error()));
+
+  const bool result = user.send(association, error);
+  QVERIFY2(device.problems().isEmpty(), qPrintable(device.problems().join("\n")));
+  QVERIFY(device.isFinished());
+  QVERIFY(device.wasClosed());
+  QVERIFY(association.isEstablished() == false);
+
+  if(stored) {
+    QVERIFY2(result, qPrintable(error));
+    QCOMPARE(user.sent(), files);
+    QVERIFY(user.warnings().isEmpty());
+  } else {
+    // store-series: the acceptor stores three files, two of them with a warning, and
+    // refuses the fourth one; the fifth one is not sent
+    QVERIFY(result == false);
+    QCOMPARE(error, QString("the node did not store %1: refused: out of resources (0xa700); 3 of 5 files were stored before")
+                    .arg(files[3]));
+    QCOMPARE(user.sent(), files.mid(0, 3));
+    QCOMPARE(user.warnings(), QStringList()
+             << QString("%1: warning: coercion of data elements (0xb000)").arg(files[1])
+             << QString("%1: warning: the data set does not match the SOP class (0xb007)").arg(files[2]));
+  }
+}
+
+void TestDicomNetwork::storeConverted_data()
+{
+  QTest::addColumn<QString>("file");
+  QTest::addColumn<QString>("conversation");
+  QTest::addColumn<bool>("sameRequest");
+
+  // The files hold the data set of explicit-le.dcm (see ../data/generate_fixtures.py):
+  // in explicit and in implicit VR little endian they are sent like that file. The
+  // file in implicit VR is only proposed, and sent, as it is.
+  QTest::newRow("big endian, explicit") << "explicit-be.dcm" << "store" << true;
+  QTest::newRow("big endian, implicit") << "explicit-be.dcm" << "store-implicit" << true;
+  QTest::newRow("deflated, explicit") << "deflated.dcm" << "store" << true;
+  QTest::newRow("deflated, implicit") << "deflated.dcm" << "store-implicit" << true;
+  QTest::newRow("implicit") << "implicit-le.dcm" << "store-implicit" << false;
+  // compressed with RLE Lossless, to an acceptor that takes implicit VR only
+  QTest::newRow("RLE, implicit") << "rle.dcm" << "store-implicit" << false;
+}
+
+void TestDicomNetwork::storeConverted()
+{
+  QFETCH(QString, file);
+  QFETCH(QString, conversation);
+  QFETCH(bool, sameRequest);
+
+  QString error;
+  CDicomStorageUser user;
+  QVERIFY2(user.setFiles(QStringList() << dataFile(file), error), qPrintable(error));
+  CDicomAssociation association;
+  configure(association, conversation, false);
+  user.addContexts(association);
+
+  ScriptedDevice device;
+  if(sameRequest) {
+    script(device, conversation);
+  } else {
+    // (other presentation contexts than those of the conversation are proposed)
+    device.requestorAny();
+    if(association.contexts().size() == 1) {
+      script(device, conversation, 1);
+    } else {
+      // two contexts: the acceptor rejects the first one and takes the second one,
+      // which then is the one of the messages of the conversation
+      DicomPdu::Associate ac;
+      QVERIFY(DicomPdu::decodeAssociate(pdu(conversation, 1), ac, error));
+      DicomPdu::PresentationContext rejected;
+      rejected.id = 1;
+      rejected.result = DicomPdu::PresentationContext::TransferSyntaxesNotSupported;
+      ac.contexts[0].id = 3;
+      ac.contexts.prepend(rejected);
+      device.acceptor(DicomPdu::encodeAssociate(DicomPdu::AssociateAC, ac));
+      const QJsonArray pdus = this->conversation(conversation);
+      for(int i=2; i < pdus.size(); i++) {
+        QByteArray bytes = pdu(conversation, i);
+        // (the presentation context ID of the values of a P-DATA-TF PDU)
+        if(static_cast<quint8>(bytes[0]) == DicomPdu::DataTF)
+          bytes[10] = 3;
+        if(pdus.at(i).toObject().value("from").toString() == "requestor")
+          device.requestor(bytes);
+        else
+          device.acceptor(bytes);
+      }
+    }
+  }
+
+  QVERIFY2(association.request(&device), qPrintable(association.error()));
+  QVERIFY2(user.send(association, error), qPrintable(error));
+  QVERIFY2(device.problems().isEmpty(), qPrintable(device.problems().join("\n")));
+  QVERIFY(device.isFinished());
+  QCOMPARE(user.sent(), QStringList() << dataFile(file));
+}
+
+// a file whose transfer syntax the acceptor takes is sent as it is, whatever it holds:
+// pixel data of a compression libmedio does not decode, sequences of undefined
+// length, elements behind the pixel data
+void TestDicomNetwork::storeAsItIs()
+{
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  // (explicit-le.dcm with an element behind its pixel data)
+  const QString trailing = directory.filePath("trailing.dcm");
+  {
+    QFile file(trailing);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(fileContent(dataFile("explicit-le.dcm")));
+    file.write(QByteArray::fromHex("fcfffcff4f42000004000000" "00000000"));    // Data Set Trailing Padding
+  }
+
+  const QStringList files = QStringList() << dataFile("jpeg2000.dcm") << dataFile("undefined-length.dcm") << trailing
+                                          << dataFile("unknown-sequence.dcm");
+  foreach(const QString& fileName, files) {
+    QString error;
+    CDicomStorageUser user;
+    QVERIFY2(user.setFiles(QStringList() << fileName, error), qPrintable(error));
+    CDicomAssociation association;
+    configure(association, "store", false);
+    user.addContexts(association);
+    const QList<CDicomAssociation::Context> contexts = association.contexts();
+    QCOMPARE(contexts.size(), 1);
+
+    // the acceptor takes the first transfer syntax proposed
+    DicomPdu::Associate ac;
+    QVERIFY(DicomPdu::decodeAssociate(pdu("store", 1), ac, error));
+    ac.contexts[0].transferSyntaxes[0] = contexts[0].transferSyntaxes[0];
+
+    ScriptedDevice device;
+    device.requestorAny();
+    device.acceptor(DicomPdu::encodeAssociate(DicomPdu::AssociateAC, ac));
+    device.requestorAny();     // the command set
+    device.requestorAny();     // the data set
+    device.acceptor(pdu("store", 4));
+    script(device, "store", 5);
+
+    QVERIFY2(association.request(&device), qPrintable(association.error()));
+    QVERIFY2(user.send(association, error), qPrintable(error));
+    QVERIFY2(device.problems().isEmpty(), qPrintable(device.problems().join("\n")));
+    QVERIFY(device.isFinished());
+
+    QList<DicomPdu::Value> values;
+    QVERIFY(DicomPdu::decodeData(device.captured().at(2), values, error));
+    QCOMPARE(values.size(), 1);
+    QVERIFY(values[0].command == false && values[0].last);
+    const QByteArray expected = dataSetOf(fileName);
+    QVERIFY(expected.isEmpty() == false);
+    QCOMPARE(values[0].data.size(), expected.size());
+    QVERIFY(values[0].data == expected);
+  }
+
+  // in implicit VR the file with the element behind its pixel data is converted, with
+  // that element: the data set pynetdicom made of explicit-le.dcm, and the element
+  {
+    QString error;
+    CDicomStorageUser user;
+    QVERIFY(user.setFiles(QStringList() << trailing, error));
+    CDicomAssociation association;
+    configure(association, "store-implicit", false);
+    user.addContexts(association);
+    ScriptedDevice device;
+    script(device, "store-implicit", 0, 2);
+    device.requestorRest();
+    QVERIFY(association.request(&device));
+    // (the response is not there: sending ends with a lost connection)
+    QVERIFY(user.send(association, error) == false);
+
+    QByteArray sent;
+    foreach(const QByteArray& bytes, device.captured()) {
+      QList<DicomPdu::Value> values;
+      QVERIFY(DicomPdu::decodeData(bytes, values, error));
+      if(values[0].command == false)
+        sent.append(values[0].data);
+      if(values[0].last)
+        break;
+    }
+    QCOMPARE(sent.toHex(), (dataSetOf(dataFile("implicit-le.dcm")) + QByteArray::fromHex("fcfffcff04000000" "00000000")).toHex());
+  }
+}
+
+// the acceptor does not take the SOP class of a file, or no transfer syntax the file
+// can be sent in: no file is sent, the association is released
+void TestDicomNetwork::storeRefused()
+{
+  // the SOP class
+  {
+    ScriptedDevice device;
+    script(device, "store-refused", 0, 1);
+    device.requestor(DicomPdu::encodeReleaseRQ());
+    device.acceptor(DicomPdu::encodeReleaseRP());
+
+    QString error;
+    CDicomStorageUser user;
+    QVERIFY(user.setFiles(storedFiles("store-refused"), error));
+    CDicomAssociation association;
+    configure(association, "store-refused", false);
+    user.addContexts(association);
+    QVERIFY2(association.request(&device), qPrintable(association.error()));
+    QVERIFY(user.send(association, error) == false);
+    QCOMPARE(error, QString("the node does not accept the SOP class 1.2.840.10008.5.1.4.1.1.128 of %1 "
+                            "(abstract syntax not supported)").arg(dataFile("explicit-le.dcm")));
+    QVERIFY(user.sent().isEmpty());
+    QVERIFY(device.isFinished());
+    QVERIFY(device.wasClosed());
+    QVERIFY2(device.problems().isEmpty(), qPrintable(device.problems().join("\n")));
+  }
+
+  // Two files of a SOP class: one in explicit VR, which the acceptor takes, and one
+  // with JPEG 2000, which it does not take and libmedio cannot decompress. The first
+  // file is not sent either.
+  {
+    const QStringList files = QStringList() << dataFile("explicit-le.dcm") << dataFile("jpeg2000.dcm");
+    QString error;
+    CDicomStorageUser user;
+    QVERIFY(user.setFiles(files, error));
+    CDicomAssociation association;
+    configure(association, "store", false);
+    user.addContexts(association);
+    QCOMPARE(association.contexts().size(), 2);
+    QCOMPARE(association.contexts()[1].transferSyntaxes, QList<QByteArray>() << "1.2.840.10008.1.2.4.90");
+
+    DicomPdu::Associate ac;
+    QVERIFY(DicomPdu::decodeAssociate(pdu("store", 1), ac, error));
+    DicomPdu::PresentationContext rejected;
+    rejected.id = 3;
+    rejected.result = DicomPdu::PresentationContext::TransferSyntaxesNotSupported;
+    ac.contexts.append(rejected);
+
+    ScriptedDevice device;
+    device.requestorAny();
+    device.acceptor(DicomPdu::encodeAssociate(DicomPdu::AssociateAC, ac));
+    device.requestor(DicomPdu::encodeReleaseRQ());
+    device.acceptor(DicomPdu::encodeReleaseRP());
+    QVERIFY(association.request(&device));
+    QVERIFY(user.send(association, error) == false);
+    QCOMPARE(error, QString("the node does not accept the SOP class 1.2.840.10008.5.1.4.1.1.128 in a transfer syntax %1 "
+                            "(JPEG 2000 Image Compression (Lossless Only)) can be sent in").arg(files[1]));
+    QVERIFY(user.sent().isEmpty());
+    QVERIFY(device.isFinished());
+    QVERIFY2(device.problems().isEmpty(), qPrintable(device.problems().join("\n")));
+  }
+}
+
+// what can go wrong while files are sent
+void TestDicomNetwork::storeFailures()
+{
+  QString error;
+  const QStringList files = storedFiles("store");
+
+  // the response answers another message, is another command, or has no status: the
+  // association is aborted
+  for(int c=0; c < 3; c++) {
+    CDicomMessage response;
+    QVERIFY(response.decodeCommand(messages("store", "acceptor").first().command, error));
+    if(c == 0)
+      response.command.setUnsigned(DicomCommand::MessageIDBeingRespondedTo, 2);
+    else if(c == 1)
+      response.command.setUnsigned(DicomCommand::CommandField, DicomCommand::CEchoRSP);
+    else
+      response.command.remove(DicomCommand::Status);
+    DicomPdu::Value value;
+    value.contextId = 1;
+    value.command = true;
+    value.last = true;
+    value.data = response.encodeCommand();
+
+    ScriptedDevice device;
+    script(device, "store", 0, 3);
+    device.acceptor(DicomPdu::encodeData(QList<DicomPdu::Value>() << value));
+    device.requestor(abortPdu(0, 0));
+
+    CDicomStorageUser user;
+    QVERIFY(user.setFiles(files, error));
+    CDicomAssociation association;
+    configure(association, "store", false);
+    user.addContexts(association);
+    QVERIFY(association.request(&device));
+    QVERIFY(user.send(association, error) == false);
+    if(c == 0)
+      QCOMPARE(error, QString("the node answered the C-STORE request of %1 with another message (Command Field 0x8001)").arg(files[0]));
+    else if(c == 1)
+      QCOMPARE(error, QString("the node answered the C-STORE request of %1 with another message (Command Field 0x8030)").arg(files[0]));
+    else
+      QCOMPARE(error, QString("the response of the node to the C-STORE request of %1 has no status").arg(files[0]));
+    QVERIFY(user.sent().isEmpty());
+    QVERIFY(device.isFinished());
+    QVERIFY(device.wasClosed());
+    QVERIFY2(device.problems().isEmpty(), qPrintable(device.problems().join("\n")));
+  }
+
+  // the acceptor aborts instead of answering; the connection is lost
+  {
+    ScriptedDevice device;
+    script(device, "store", 0, 3);
+    device.acceptor(abortPdu(2, DicomPdu::AbortInfo::NotSpecified));
+    CDicomStorageUser user;
+    QVERIFY(user.setFiles(files, error));
+    CDicomAssociation association;
+    configure(association, "store", false);
+    user.addContexts(association);
+    QVERIFY(association.request(&device));
+    QVERIFY(user.send(association, error) == false);
+    QCOMPARE(error, QString("the association was aborted by the service provider: reason not specified"));
+    QVERIFY(device.isFinished());
+    QVERIFY2(device.problems().isEmpty(), qPrintable(device.problems().join("\n")));
+  }
+  {
+    ScriptedDevice device;
+    script(device, "store", 0, 3);
+    device.requestor(abortPdu(0, 0));
+    CDicomStorageUser user;
+    QVERIFY(user.setFiles(files, error));
+    CDicomAssociation association;
+    configure(association, "store", false);
+    association.setTimeout(60000);
+    user.addContexts(association);
+    QVERIFY(association.request(&device));
+    QVERIFY(user.send(association, error) == false);
+    QVERIFY2(error.startsWith("the connection to the peer was lost"), qPrintable(error));
+    QVERIFY(device.isFinished());
+    QVERIFY2(device.problems().isEmpty(), qPrintable(device.problems().join("\n")));
+  }
+
+  // A file that is gone, or another one, when it is to be sent: the first file is
+  // stored, the association released.
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  for(int c=0; c < 2; c++) {
+    const QString copy = directory.filePath("copy.dcm");
+    QFile::remove(copy);
+    QVERIFY(QFile::copy(dataFile("explicit-le.dcm"), copy));
+    const QStringList two = QStringList() << files[0] << copy;
+
+    ScriptedDevice device;
+    script(device, "store", 0, 4);
+    device.requestor(DicomPdu::encodeReleaseRQ());
+    device.acceptor(DicomPdu::encodeReleaseRP());
+    CDicomStorageUser user;
+    QVERIFY(user.setFiles(two, error));
+    CDicomAssociation association;
+    configure(association, "store", false);
+    user.addContexts(association);
+    QCOMPARE(association.contexts().size(), 1);
+    QVERIFY(association.request(&device));
+
+    QVERIFY(QFile::remove(copy));
+    if(c == 1)
+      QVERIFY(QFile::copy(dataFile("jpeg2000.dcm"), copy));
+    QVERIFY(user.send(association, error) == false);
+    if(c == 0)
+      QVERIFY2(error.startsWith(copy + ": the file cannot be opened") && error.endsWith("; 1 of 2 files were stored before"),
+               qPrintable(error));
+    else
+      QCOMPARE(error, QString("%1: the file has changed while the files were sent; 1 of 2 files were stored before").arg(copy));
+    QCOMPARE(user.sent(), QStringList() << files[0]);
+    QVERIFY(device.isFinished());
+    QVERIFY(device.wasClosed());
+    QVERIFY2(device.problems().isEmpty(), qPrintable(device.problems().join("\n")));
+  }
+
+  // Compressed pixel data that cannot be decoded when it is sent decompressed: the
+  // command of the message is sent already, so the association is aborted. The file is
+  // rle.dcm with a number of segments its frame cannot have.
+  {
+    QByteArray bytes = fileContent(dataFile("rle.dcm"));
+    CDicomInstance instance;
+    QVERIFY(instance.read(dataFile("rle.dcm")));
+    // the header of the RLE frame: 2 segments, the first one at the offset 64 (PS3.5 annex G)
+    const int header = bytes.indexOf(QByteArray::fromHex("0200000040000000"), static_cast<int>(instance.pixelOffset()));
+    QVERIFY(header > 0);
+    bytes[header] = static_cast<char>(0xFF);
+    bytes[header + 1] = static_cast<char>(0xFF);
+    const QString broken = directory.filePath("broken.dcm");
+    QFile file(broken);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(bytes);
+    file.close();
+
+    ScriptedDevice device;
+    script(device, "store-decoded", 0, 2);
+    device.requestor(abortPdu(0, 0));
+    CDicomStorageUser user;
+    QVERIFY2(user.setFiles(QStringList() << broken, error), qPrintable(error));
+    CDicomAssociation association;
+    configure(association, "store-decoded", false);
+    user.addContexts(association);
+    QVERIFY(association.request(&device));
+    QVERIFY(user.send(association, error) == false);
+    QVERIFY2(error.startsWith(broken + ": frame 1 of the compressed pixel data cannot be decoded"), qPrintable(error));
+    QVERIFY(user.sent().isEmpty());
+    QVERIFY(device.isFinished());
+    QVERIFY(device.wasClosed());
+    QVERIFY2(device.problems().isEmpty(), qPrintable(device.problems().join("\n")));
+  }
+}
+
+// the files a storage user takes, and what it does without an association
+void TestDicomNetwork::storageUserFiles()
+{
+  QString error;
+  CDicomStorageUser user;
+  QVERIFY(user.setFiles(QStringList(), error) == false);
+  QCOMPARE(error, QString("there is no file to send"));
+  QVERIFY(user.setFiles(QStringList() << dataFile("explicit-le.dcm") << dataFile("not-dicom.bin"), error) == false);
+  QCOMPARE(error, QString("%1: the file is no DICOM file").arg(dataFile("not-dicom.bin")));
+  QVERIFY(user.setFiles(QStringList() << dataFile("series/media/DICOMDIR"), error) == false);
+  QCOMPARE(error, QString("%1: a DICOMDIR is not sent").arg(dataFile("series/media/DICOMDIR")));
+
+  // nothing is proposed after a failure
+  CDicomAssociation none;
+  user.addContexts(none);
+  QVERIFY(none.contexts().isEmpty());
+
+  // the presentation contexts of files, each once and in the order of the files
+  const QStringList files = QStringList() << dataFile("rle.dcm") << dataFile("explicit-le.dcm") << dataFile("explicit-be.dcm")
+                                          << dataFile("implicit-le.dcm") << dataFile("series/intercepts/IM1.dcm")
+                                          << dataFile("jpeg2000.dcm") << dataFile("utf8.dcm");
+  QVERIFY2(user.setFiles(files, error), qPrintable(error));
+  CDicomAssociation association;
+  user.addContexts(association);
+  const QList<CDicomAssociation::Context> contexts = association.contexts();
+  QCOMPARE(contexts.size(), 5);
+  const QByteArray pet("1.2.840.10008.5.1.4.1.1.128");
+  const QList<QByteArray> native = QList<QByteArray>() << "1.2.840.10008.1.2.1" << "1.2.840.10008.1.2";
+  QCOMPARE(contexts[0].abstractSyntax, pet);
+  QCOMPARE(contexts[0].transferSyntaxes, QList<QByteArray>() << "1.2.840.10008.1.2.5");
+  QCOMPARE(contexts[1].abstractSyntax, pet);
+  QCOMPARE(contexts[1].transferSyntaxes, native);
+  QCOMPARE(contexts[2].abstractSyntax, pet);
+  QCOMPARE(contexts[2].transferSyntaxes, QList<QByteArray>() << "1.2.840.10008.1.2");
+  QCOMPARE(contexts[3].abstractSyntax, QByteArray("1.2.840.10008.5.1.4.1.1.2"));
+  QCOMPARE(contexts[3].transferSyntaxes, native);
+  QCOMPARE(contexts[4].abstractSyntax, pet);
+  QCOMPARE(contexts[4].transferSyntaxes, QList<QByteArray>() << "1.2.840.10008.1.2.4.90");
+
+  // an association that is not established
+  QVERIFY(user.send(association, error) == false);
+  QCOMPARE(error, QString("the association is not established"));
+  QVERIFY(user.sent().isEmpty() && user.warnings().isEmpty());
+}
+
 //---------------------------------------------------------------------------------------------
 // nodes and the client
 
@@ -2078,6 +2736,50 @@ void TestDicomNetwork::nodes()
   QVERIFY(CDicomNode::isValidAETitle("PACS"));
   QVERIFY(CDicomNode::isValidAETitle("", &error) == false);
   QCOMPARE(error, QString("it is empty"));
+
+  // nodes as text
+  bool ok = false;
+  CDicomNode parsed = CDicomNode::fromString("PACS@pacs.example.org:11112", &ok);
+  QVERIFY(ok);
+  QCOMPARE(parsed.aeTitle(), QString("PACS"));
+  QCOMPARE(parsed.host(), QString("pacs.example.org"));
+  QCOMPARE(int(parsed.port()), 11112);
+  QCOMPARE(CDicomNode::fromString(parsed.toString()).toString(), parsed.toString());
+  // without port: the default
+  parsed = CDicomNode::fromString("my pacs@192.0.2.7", &ok);
+  QVERIFY(ok);
+  QCOMPARE(parsed.toString(), QString("my pacs@192.0.2.7:104"));
+  // IPv6 addresses: in brackets with a port, with or without them otherwise
+  parsed = CDicomNode::fromString("PACS@[2001:db8::1]:2762", &ok);
+  QVERIFY(ok);
+  QCOMPARE(parsed.host(), QString("2001:db8::1"));
+  QCOMPARE(int(parsed.port()), 2762);
+  QCOMPARE(CDicomNode::fromString(parsed.toString()).toString(), parsed.toString());
+  parsed = CDicomNode::fromString("PACS@[::1]", &ok);
+  QVERIFY(ok);
+  QCOMPARE(parsed.toString(), QString("PACS@[::1]:104"));
+  parsed = CDicomNode::fromString("PACS@2001:db8::1", &ok);
+  QVERIFY(ok);
+  QCOMPARE(parsed.toString(), QString("PACS@[2001:db8::1]:104"));
+  // (the host is behind the last '@')
+  parsed = CDicomNode::fromString("A@B@host:1", &ok);
+  QVERIFY(ok);
+  QCOMPARE(parsed.aeTitle(), QString("A@B"));
+  QCOMPARE(parsed.host(), QString("host"));
+  QCOMPARE(int(parsed.port()), 1);
+  QVERIFY(CDicomNode::fromString("PACS@host:65535").isValid());
+
+  const char* const invalid[] = { "", "PACS", "@host", "PACS@", "PACS@host:", "PACS@:104", "PACS@host:0", "PACS@host:65536",
+                                  "PACS@host:-1", "PACS@host:dicom", "PACS@host:104x", "SEVENTEEN-LETTERS@host", "A\\B@host",
+                                  "PACS@[::1", "PACS@[]:104", "PACS@[::1]104", "PACS@[::1]:", " @host" };
+  for(unsigned i=0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+    ok = true;
+    parsed = CDicomNode::fromString(invalid[i], &ok);
+    QVERIFY2(ok == false, invalid[i]);
+    QVERIFY(parsed.isValid() == false);
+    QVERIFY(parsed.aeTitle().isEmpty() && parsed.host().isEmpty());
+    QVERIFY(CDicomNode::fromString(invalid[i]).isValid() == false);
+  }
 }
 
 void TestDicomNetwork::client()
@@ -2320,6 +3022,226 @@ void TestDicomNetwork::clientTimeout()
 #endif
 }
 
+// files sent by the client arrive as pynetdicom sent them
+void TestDicomNetwork::clientSend()
+{
+#ifndef MEDIO_HAVE_NETWORK
+  QSKIP("built without network support");
+#else
+  // a file
+  {
+    Peer peer;
+    peer.setChunkSize(9);
+    peer.expect(DicomPdu::AssociateRQ);
+    peer.answer(pdu("store", 1));
+    peer.expect(DicomPdu::DataTF);
+    peer.expect(DicomPdu::DataTF);
+    peer.answer(pdu("store", 4));
+    peer.expect(DicomPdu::ReleaseRQ);
+    peer.answer(pdu("store", 6));
+    const quint16 port = peer.listen();
+    QVERIFY(port != 0);
+
+    const QString file = dataFile("explicit-le.dcm");
+    CDicomClient client("REQUESTOR");
+    QVERIFY2(client.send(CDicomNode("ACCEPTOR", "127.0.0.1", port), file), qPrintable(client.error()));
+    QVERIFY(client.error().isEmpty());
+    QCOMPARE(client.sentFiles(), QStringList() << file);
+    QVERIFY(client.warnings().isEmpty());
+    QVERIFY(peer.wait(30000));
+    QVERIFY2(peer.problems().isEmpty(), qPrintable(peer.problems().join("\n")));
+
+    const QList<QByteArray> received = peer.received();
+    QCOMPARE(received.size(), 4);
+    QString error;
+    DicomPdu::Associate expected;
+    QVERIFY(DicomPdu::decodeAssociate(pdu("store", 0), expected, error));
+    expected.implementationClassUID = CDicomInstance::implementationClassUID();
+    expected.implementationVersionName = CDicomInstance::implementationVersionName();
+    QCOMPARE(received[0].toHex(), DicomPdu::encodeAssociate(DicomPdu::AssociateRQ, expected).toHex());
+    QCOMPARE(received[1].toHex(), pdu("store", 2).toHex());
+    QCOMPARE(received[2].toHex(), pdu("store", 3).toHex());
+    QCOMPARE(received[3].toHex(), pdu("store", 5).toHex());
+  }
+
+  // A list of files, of which the node stores three, two of them with a warning, and
+  // refuses the fourth one. The results of the send before are gone.
+  {
+    const QStringList files = storedFiles("store-series");
+    const QJsonArray pdus = conversation("store-series");
+    Peer peer;
+    QList<QByteArray> expected;
+    for(int i=0; i < pdus.size(); i++) {
+      const QByteArray bytes = pdu("store-series", i);
+      if(pdus.at(i).toObject().value("from").toString() == "requestor") {
+        peer.expect(static_cast<DicomPdu::Type>(bytes[0]));
+        expected.append(bytes);
+      } else {
+        peer.answer(bytes);
+      }
+    }
+    const quint16 port = peer.listen();
+    QVERIFY(port != 0);
+
+    CDicomClient client("REQUESTOR");
+    QVERIFY(client.send(CDicomNode("ACCEPTOR", "127.0.0.1", 1), QStringList() << dataFile("not-dicom.bin")) == false);
+    QVERIFY(client.send(CDicomNode("ACCEPTOR", "127.0.0.1", port), files) == false);
+    QCOMPARE(client.error(), QString("ACCEPTOR@127.0.0.1:%1: the node did not store %2: refused: out of resources (0xa700); "
+                                     "3 of 5 files were stored before").arg(port).arg(files[3]));
+    QCOMPARE(client.sentFiles(), files.mid(0, 3));
+    QCOMPARE(client.warnings().size(), 2);
+    QCOMPARE(client.warnings()[0], QString("%1: warning: coercion of data elements (0xb000)").arg(files[1]));
+    QVERIFY(peer.wait(30000));
+    QVERIFY2(peer.problems().isEmpty(), qPrintable(peer.problems().join("\n")));
+
+    // (all PDUs but the request of the association, which names the implementation)
+    const QList<QByteArray> received = peer.received();
+    QCOMPARE(received.size(), expected.size());
+    for(int i=1; i < received.size(); i++)
+      QCOMPARE(received[i].toHex(), expected[i].toHex());
+  }
+
+  // A directory: its DICOM files in the order of their names, without its DICOMDIR,
+  // other files and the files of its sub directories.
+  {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(QFile::copy(dataFile("explicit-le.dcm"), directory.filePath("b.dcm")));
+    QVERIFY(QFile::copy(dataFile("implicit-le.dcm"), directory.filePath("a.dcm")));
+    QVERIFY(QFile::copy(dataFile("not-dicom.bin"), directory.filePath("notes.txt")));
+    QVERIFY(QFile::copy(dataFile("series/media/DICOMDIR"), directory.filePath("DICOMDIR")));
+    QVERIFY(QDir(directory.path()).mkdir("sub"));
+    QVERIFY(QFile::copy(dataFile("utf8.dcm"), directory.filePath("sub/c.dcm")));
+
+    // the acceptor: implicit VR for the first context (a.dcm), explicit VR for the
+    // second one (b.dcm), and the responses of the conversation for the messages 1 and 2
+    QString error;
+    DicomPdu::Associate ac;
+    QVERIFY(DicomPdu::decodeAssociate(pdu("store", 1), ac, error));
+    ac.contexts[0].transferSyntaxes[0] = "1.2.840.10008.1.2";
+    DicomPdu::PresentationContext second;
+    second.id = 3;
+    second.transferSyntaxes << "1.2.840.10008.1.2.1";
+    ac.contexts.append(second);
+    CDicomMessage response;
+    QVERIFY(response.decodeCommand(messages("store", "acceptor").first().command, error));
+    response.command.setUnsigned(DicomCommand::MessageIDBeingRespondedTo, 2);
+    DicomPdu::Value value;
+    value.contextId = 3;
+    value.command = true;
+    value.last = true;
+    value.data = response.encodeCommand();
+
+    Peer peer;
+    peer.expect(DicomPdu::AssociateRQ);
+    peer.answer(DicomPdu::encodeAssociate(DicomPdu::AssociateAC, ac));
+    peer.expect(DicomPdu::DataTF);
+    peer.expect(DicomPdu::DataTF);
+    peer.answer(pdu("store", 4));
+    peer.expect(DicomPdu::DataTF);
+    peer.expect(DicomPdu::DataTF);
+    peer.answer(DicomPdu::encodeData(QList<DicomPdu::Value>() << value));
+    peer.expect(DicomPdu::ReleaseRQ);
+    peer.answer(DicomPdu::encodeReleaseRP());
+    const quint16 port = peer.listen();
+    QVERIFY(port != 0);
+
+    CDicomClient client("REQUESTOR");
+    QVERIFY2(client.send(CDicomNode("ACCEPTOR", "127.0.0.1", port), directory.path()), qPrintable(client.error()));
+    QCOMPARE(client.sentFiles(), QStringList() << directory.filePath("a.dcm") << directory.filePath("b.dcm"));
+    QVERIFY(peer.wait(30000));
+    QVERIFY2(peer.problems().isEmpty(), qPrintable(peer.problems().join("\n")));
+
+    // the data sets that arrived: those of the files
+    const QList<QByteArray> received = peer.received();
+    QCOMPARE(received.size(), 6);
+    DicomPdu::Associate rq;
+    QVERIFY(DicomPdu::decodeAssociate(received[0], rq, error));
+    QCOMPARE(rq.contexts.size(), 2);
+    QCOMPARE(rq.contexts[0].transferSyntaxes, QList<QByteArray>() << "1.2.840.10008.1.2");
+    QCOMPARE(rq.contexts[1].transferSyntaxes, QList<QByteArray>() << "1.2.840.10008.1.2.1" << "1.2.840.10008.1.2");
+    QList<DicomPdu::Value> values;
+    QVERIFY(DicomPdu::decodeData(received[2], values, error));
+    QCOMPARE(int(values[0].contextId), 1);
+    QVERIFY(values[0].data == dataSetOf(dataFile("implicit-le.dcm")));
+    QVERIFY(DicomPdu::decodeData(received[4], values, error));
+    QCOMPARE(int(values[0].contextId), 3);
+    QVERIFY(values[0].data == dataSetOf(dataFile("explicit-le.dcm")));
+  }
+#endif
+}
+
+// what a client does not send: nothing is connected for it (the nodes of this test do
+// not exist)
+void TestDicomNetwork::clientSendFailures()
+{
+  const CDicomNode node("ACCEPTOR", "127.0.0.1", 1);
+  CDicomClient client("REQUESTOR");
+  client.setTimeout(5000);
+
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  QVERIFY(client.send(node, directory.filePath("nothing.dcm")) == false);
+  QCOMPARE(client.error(), QString("%1: there is no such file or directory").arg(directory.filePath("nothing.dcm")));
+  QVERIFY(client.send(node, directory.path()) == false);
+  QCOMPARE(client.error(), QString("%1: the directory has no DICOM files to send").arg(directory.path()));
+  QVERIFY(QFile::copy(dataFile("not-dicom.bin"), directory.filePath("notes.txt")));
+  QVERIFY(QFile::copy(dataFile("series/media/DICOMDIR"), directory.filePath("DICOMDIR")));
+  QVERIFY(client.send(node, directory.path()) == false);
+  QCOMPARE(client.error(), QString("%1: the directory has no DICOM files to send").arg(directory.path()));
+
+  // a DICOM file of a directory that cannot be read is not left out
+  QVERIFY(QFile::copy(dataFile("explicit-le.dcm"), directory.filePath("a.dcm")));
+  QVERIFY(QFile::copy(dataFile("truncated.dcm"), directory.filePath("b.dcm")));
+  QVERIFY(client.send(node, directory.path()) == false);
+  QCOMPARE(client.error(), QString("%1: the data set cannot be read").arg(directory.filePath("b.dcm")));
+  QVERIFY(QFile::remove(directory.filePath("a.dcm")) && QFile::remove(directory.filePath("b.dcm")));
+
+  // files that are named have to be DICOM files, and no DICOMDIR
+  QVERIFY(client.send(node, directory.filePath("notes.txt")) == false);
+  QCOMPARE(client.error(), QString("%1: the file is no DICOM file").arg(directory.filePath("notes.txt")));
+  QVERIFY(client.send(node, QStringList() << dataFile("explicit-le.dcm") << directory.filePath("DICOMDIR")) == false);
+  QCOMPARE(client.error(), QString("%1: a DICOMDIR is not sent").arg(directory.filePath("DICOMDIR")));
+  QVERIFY(client.send(node, QStringList()) == false);
+  QCOMPARE(client.error(), QString("there is no file to send"));
+
+  // a node or a client that is not valid
+  QVERIFY(client.send(CDicomNode("", "127.0.0.1", 104), dataFile("explicit-le.dcm")) == false);
+  QCOMPARE(client.error(), QString("'' cannot be an AE title: it is empty"));
+  CDicomClient invalid("SEVENTEEN-LETTERS");
+  QVERIFY(invalid.send(node, dataFile("explicit-le.dcm")) == false);
+  QVERIFY2(invalid.error().startsWith("'SEVENTEEN-LETTERS' cannot be the AE title of the client"), qPrintable(invalid.error()));
+  QVERIFY(client.sentFiles().isEmpty() && client.warnings().isEmpty());
+
+#ifdef MEDIO_HAVE_NETWORK
+  // nothing listens at the port
+  quint16 port = 0;
+  {
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    port = server.serverPort();
+  }
+  QVERIFY(client.send(CDicomNode("ACCEPTOR", "127.0.0.1", port), dataFile("explicit-le.dcm")) == false);
+  QVERIFY2(client.error().startsWith(QString("ACCEPTOR@127.0.0.1:%1: cannot connect: ").arg(port)), qPrintable(client.error()));
+  QVERIFY(client.sentFiles().isEmpty());
+
+  // the node does not take the SOP class: the association is released, nothing is sent
+  Peer peer;
+  peer.expect(DicomPdu::AssociateRQ);
+  peer.answer(pdu("store-refused", 1));
+  peer.expect(DicomPdu::ReleaseRQ);
+  peer.answer(DicomPdu::encodeReleaseRP());
+  port = peer.listen();
+  QVERIFY(port != 0);
+  QVERIFY(client.send(CDicomNode("ACCEPTOR", "127.0.0.1", port), dataFile("explicit-le.dcm")) == false);
+  QCOMPARE(client.error(), QString("ACCEPTOR@127.0.0.1:%1: the node does not accept the SOP class 1.2.840.10008.5.1.4.1.1.128 "
+                                   "of %2 (abstract syntax not supported)").arg(port).arg(dataFile("explicit-le.dcm")));
+  QVERIFY(peer.wait(30000));
+  QVERIFY2(peer.problems().isEmpty(), qPrintable(peer.problems().join("\n")));
+  QCOMPARE(peer.received().size(), 2);
+#endif
+}
+
 // a build without network support has the classes, and says what it lacks
 void TestDicomNetwork::clientWithoutSupport()
 {
@@ -2329,6 +3251,8 @@ void TestDicomNetwork::clientWithoutSupport()
   QVERIFY(CDicomClient::hasSupport() == false);
   CDicomClient client;
   QVERIFY(client.echo(CDicomNode("PACS", "127.0.0.1", 104)) == false);
+  QCOMPARE(client.error(), QString("this build of libmedio has no network support"));
+  QVERIFY(client.send(CDicomNode("PACS", "127.0.0.1", 104), dataFile("explicit-le.dcm")) == false);
   QCOMPARE(client.error(), QString("this build of libmedio has no network support"));
 #endif
 }

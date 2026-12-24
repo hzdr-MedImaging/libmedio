@@ -134,3 +134,51 @@ QString CDicomNode::toString() const
   const QString host = m_pData->host.contains(QChar(':')) ? QString("[%1]").arg(m_pData->host) : m_pData->host;
   return QString("%1@%2:%3").arg(m_pData->aeTitle, host).arg(m_pData->port);
 }
+
+CDicomNode CDicomNode::fromString(const QString& text, bool* ok)
+{
+  CDicomNode node;
+  bool valid = false;
+
+  // the host is behind the last '@' (which no host has)
+  const int at = text.lastIndexOf(QChar('@'));
+  if(at > 0 && at < text.size() - 1) {
+    QString host = text.mid(at + 1).trimmed();
+    QString port;
+    if(host.startsWith(QChar('['))) {
+      // an IPv6 address in brackets
+      const int end = host.indexOf(QChar(']'));
+      if(end > 1 && (end == host.size() - 1 || host[end + 1] == QChar(':'))) {
+        port = host.mid(end + 2);
+        valid = (end == host.size() - 1 || port.isEmpty() == false);
+        host = host.mid(1, end - 1);
+      }
+    } else if(host.count(QChar(':')) == 1) {
+      port = host.section(QChar(':'), 1);
+      host = host.section(QChar(':'), 0, 0);
+      valid = (host.isEmpty() == false && port.isEmpty() == false);
+    } else {
+      // a name or an IPv4 address, or an IPv6 address without port
+      valid = true;
+    }
+
+    if(valid && port.isEmpty() == false) {
+      bool isNumber = false;
+      const uint number = port.toUInt(&isNumber);
+      valid = isNumber && number >= 1 && number <= 65535;
+      if(valid)
+        node.setPort(static_cast<quint16>(number));
+    }
+    if(valid) {
+      node.setAETitle(text.left(at));
+      node.setHost(host);
+      valid = node.isValid();
+    }
+  }
+
+  if(valid == false)
+    node = CDicomNode();
+  if(ok != NULL)
+    *ok = valid;
+  return node;
+}
