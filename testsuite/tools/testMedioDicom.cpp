@@ -89,6 +89,7 @@ class TestMedioDicom : public QObject
     void send();
     void timeout();
     void receive();
+    void receiveWithTls();
     void find();
     void get();
     void withoutSupport();
@@ -149,7 +150,10 @@ void TestMedioDicom::usage()
            result.out.contains("get [options] <node> <study UID> [<series UID> [<instance UID>]] <directory>"),
            qPrintable(result.out));
   QVERIFY(result.out.contains("--aetitle") && result.out.contains("--timeout"));
-  QVERIFY(result.out.contains(CDicomClient::hasSupport() ? "(this one was)." : "(this one was not)."));
+  QVERIFY(result.out.contains("--tls") && result.out.contains("--cert") && result.out.contains("--key") &&
+          result.out.contains("--ca") && result.out.contains("--insecure") && result.out.contains("--verify-callers"));
+  QVERIFY(result.out.contains(CDicomClient::hasSupport() == false ? "(this one was not)."
+                              : CDicomTls::hasSupport() ? "(this one was, with TLS)." : "(this one was, TLS is not available)."));
   QVERIFY(result.err.isEmpty());
   QCOMPARE(run(QStringList() << "-h").out, result.out);
   QCOMPARE(run(QStringList() << "echo" << "PACS@127.0.0.1" << "--help").exitCode, 0);
@@ -171,6 +175,32 @@ void TestMedioDicom::arguments()
   cases.append(c);
   c.arguments = QStringList() << "find";
   c.error = "Error: find needs a node (<AE title>@<host>[:<port>])\n";
+  cases.append(c);
+  // the settings of TLS
+  const QString tls = QString(MEDIO_DICOM_NETWORK_DIR) + "/tls/";
+  foreach(const QString& option, QStringList() << "--cert" << "--key" << "--ca") {
+    c.arguments = QStringList() << "echo" << "PACS@127.0.0.1" << option;
+    c.error = QString("Error: %1 needs a file\n").arg(option);
+    cases.append(c);
+  }
+  c.arguments = QStringList() << "echo" << "--tls" << "--cert" << tls + "client.crt" << "PACS@127.0.0.1:1";
+  c.error = QString("Error: the certificate %1 needs its private key\n").arg(tls + "client.crt");
+  cases.append(c);
+  c.arguments = QStringList() << "echo" << "--tls" << "--key" << tls + "client.key" << "PACS@127.0.0.1:1";
+  c.error = QString("Error: the private key %1 needs its certificate\n").arg(tls + "client.key");
+  cases.append(c);
+  c.arguments = QStringList() << "echo" << "--tls" << "--ca" << tls + "nobody.crt" << "PACS@127.0.0.1:1";
+  c.error = QString("Error: the file %1 cannot be read\n").arg(tls + "nobody.crt");
+  cases.append(c);
+  c.arguments = QStringList() << "echo" << "--verify-callers" << "PACS@127.0.0.1:1";
+  c.error = "Error: --verify-callers is for receive with --tls\n";
+  cases.append(c);
+  c.arguments = QStringList() << "receive" << "--verify-callers" << "directory";
+  c.error = "Error: --verify-callers is for receive with --tls\n";
+  cases.append(c);
+  c.arguments = QStringList() << "echo" << "https://PACS@127.0.0.1";
+  c.error = "Error: 'https://PACS@127.0.0.1' is no node: give it as <AE title>@<host>[:<port>], e.g. PACS@pacs.example.org:104, "
+            "with an AE title of 1 to 16 characters and a port from 1 to 65535\n";
   cases.append(c);
   foreach(const QString& level, QStringList() << "patient" << "STUDY" << "") {
     c.arguments = QStringList() << "find" << "--level" << level << "PACS@127.0.0.1";
@@ -513,6 +543,82 @@ void TestMedioDicom::receive()
   result = run(QStringList() << "receive" << "-p" << "0" << directory.filePath("file/below"));
   QCOMPARE(result.exitCode, 1);
   QCOMPARE(result.err, QString("Error: the directory %1 cannot be created\n").arg(directory.filePath("file/below")));
+#endif
+}
+
+// receive with TLS: a client of libmedio that trusts the certificate of the program
+// sends a series; one that does not, and one without TLS, send nothing
+void TestMedioDicom::receiveWithTls()
+{
+#ifndef MEDIO_HAVE_NETWORK
+  QSKIP("built without network support");
+#else
+  if(CDicomTls::hasSupport() == false)
+    QSKIP("TLS is not available");
+  const QString program = QString(MEDIO_TOOL_DIR) + "/medioDicom-" MEDIO_TOOL_VERSION MEDIO_TOOL_SUFFIX;
+  const QString tls = QString(MEDIO_DICOM_NETWORK_DIR) + "/tls/";
+  const QString series = dataFile("series/intercepts");
+
+  // 0: the client trusts the authority; 1: it trusts another one; 2: it speaks no TLS;
+  // 3: the program accepts callers with a certificate only, which the client has; 4: has not
+  for(int c=0; c < 5; c++) {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QStringList arguments = QStringList() << "receive" << "--once" << "--port" << "0" << "--address" << "127.0.0.1" << "-a" << "STORE"
+                                          << "--tls" << "--cert" << tls + "node.crt" << "--key" << tls + "node.key";
+    if(c >= 3)
+      arguments << "--verify-callers" << "--ca" << tls + "authority.crt";
+    arguments << directory.path();
+
+    QProcess process;
+    process.start(program, arguments);
+    QVERIFY(process.waitForStarted(30000));
+    QByteArray line;
+    while(line.endsWith('\n') == false && process.waitForReadyRead(30000))
+      line += process.readAllStandardOutput();
+    const QString first = QString::fromLocal8Bit(line).section('\n', 0, 0).trimmed();
+    QVERIFY2(first.startsWith("STORE listens at the port ") && first.endsWith(" with TLS"), qPrintable(first));
+    const quint16 port = static_cast<quint16>(first.section(' ', -3, -3).toUInt());
+    QVERIFY(port != 0);
+
+    CDicomNode node("STORE", "127.0.0.1", port);
+    node.setTls(c != 2);
+    CDicomTls settings;
+    settings.setAuthoritiesFile(tls + (c == 1 ? "stranger.crt" : "authority.crt"));
+    if(c == 3)
+      settings.setCertificate(tls + "client.crt", tls + "client.key");
+    CDicomClient client("WORKSTATION");
+    client.setTimeout(20000);
+    client.setTls(settings);
+    const bool sent = client.send(node, series);
+    QVERIFY(process.waitForFinished(30000));
+    const QString out = QString::fromLocal8Bit(line + process.readAllStandardOutput()).replace("\r\n", "\n");
+    const QString err = withoutTrace(QString::fromLocal8Bit(process.readAllStandardError()).replace("\r\n", "\n"));
+
+    if(c == 0 || c == 3) {
+      QVERIFY2(sent, qPrintable(client.error()));
+      QCOMPARE(process.exitCode(), 0);
+      QCOMPARE(err, QString());
+      QCOMPARE(out, first + "\nWORKSTATION has sent 3 files\n");
+    } else {
+      QVERIFY(sent == false);
+      QVERIFY(client.sentFiles().isEmpty());
+      QCOMPARE(process.exitCode(), 1);
+      QVERIFY2(err.startsWith("Error: "), qPrintable(err));
+      QCOMPARE(out, first + "\n");
+      QCOMPARE(QDir(directory.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size(), 0);
+      if(c == 1)
+        QVERIFY2(client.error().contains("the certificate of the node is not accepted"), qPrintable(client.error()));
+      if(c == 4)
+        QVERIFY2(err.contains("the certificate of the node is not accepted"), qPrintable(err));
+    }
+  }
+
+  // TLS without what it needs
+  QTemporaryDir directory;
+  const Result result = run(QStringList() << "receive" << "--tls" << "-p" << "0" << directory.path());
+  QCOMPARE(result.exitCode, 1);
+  QCOMPARE(result.err, QString("Error: a server with TLS needs its certificate and the private key\n"));
 #endif
 }
 

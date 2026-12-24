@@ -27,6 +27,12 @@
 #include <QString>
 #include <QStringList>
 
+#ifndef __MEDIO_PRIVATE__
+#include <CDicomTls>
+#else
+#include <CDicomTls.h>
+#endif
+
 class CDicomServerPrivate;
 
 //! @class CDicomServer
@@ -51,7 +57,9 @@ class CDicomServerPrivate;
 //! Every node that reaches the port can send images, unless setCallers() and
 //! setCalledAETitleRequired() restrict that by the AE titles, which a node states
 //! itself: they keep nodes apart, they are no protection. The connections are not
-//! encrypted. Run a server only in networks where DICOM is exchanged that way.
+//! encrypted, unless the server is told to secure them with TLS (setEncrypted(),
+//! setTls()): then it can also be restricted to callers with a certificate it trusts.
+//! Run a server without TLS only in networks where DICOM is exchanged that way.
 //!
 //! Network support is an optional feature of the build (see CDicomClient): without,
 //! listen() fails with an error() that says so.
@@ -108,6 +116,17 @@ class CDicomServer
     //!        (default): all
     QStringList callers() const;
     void setCallers(const QStringList& aeTitles);
+
+    //! @brief Whether the server secures its connections with TLS (false unless set):
+    //!        then only nodes that speak TLS can connect. It needs the certificate and
+    //!        the key of setTls(). To be set before listen().
+    bool isEncrypted() const;
+    void setEncrypted(bool encrypted);
+    //! @brief What the server needs for TLS: its certificate and key, and, to accept
+    //!        only callers with a certificate it trusts (CDicomTls::VerifyPeer), the
+    //!        certificates that are trusted (see CDicomTls).
+    CDicomTls tls() const;
+    void setTls(const CDicomTls& tls);
 
     //! @brief listen at a port for the connections of nodes
     //! @param port 0: a free port, which port() gives then

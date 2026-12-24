@@ -67,7 +67,9 @@ void usage(const char* name)
        << endl
        << "Talks to a DICOM node of the network, e.g. a PACS. The node is given as" << endl
        << "<AE title>@<host>[:<port>], e.g. PACS@pacs.example.org:104; the port is 104 unless" << endl
-       << "given, and an IPv6 address with a port stands in brackets." << endl
+       << "given, and an IPv6 address with a port stands in brackets. A node that secures its" << endl
+       << "connections with TLS is given with --tls, or as dicoms://<AE title>@<host>[:<port>]" << endl
+       << "(the port is 2762 then unless given)." << endl
        << endl
        << "Commands:" << endl
        << "  echo   verify the communication with the node (C-ECHO): the node is reachable," << endl
@@ -108,6 +110,19 @@ void usage(const char* name)
        << "  -q, --quiet              print errors only" << endl
        << "  -h, --help               show this help" << endl
        << endl
+       << "Options for TLS:" << endl
+       << "      --tls                the node secures its connections with TLS; receive:" << endl
+       << "                           accept only connections with TLS (needs --cert, --key)" << endl
+       << "      --cert <file>        the certificate of this program (PEM), for nodes that ask" << endl
+       << "                           for one, for C-MOVE from a node with TLS, and for receive" << endl
+       << "      --key <file>         the private key of the certificate (PEM, not encrypted)" << endl
+       << "      --ca <file>          the certificates that are trusted (PEM): of authorities," << endl
+       << "                           or the one of the node itself (default: those of the system)" << endl
+       << "      --insecure           do not verify the certificate of the node: the connection" << endl
+       << "                           is encrypted, but the node can be anyone" << endl
+       << "      --verify-callers     receive: accept only nodes with a certificate that is" << endl
+       << "                           trusted" << endl
+       << endl
        << "Options of receive:" << endl
        << "  -p, --port <port>        the port to listen at (default: 11112; 0: a free port)." << endl
        << "                           The port 104 of DICOM needs privileges." << endl
@@ -128,14 +143,15 @@ void usage(const char* name)
        << "                           C-MOVE), get or move" << endl
        << "      --move-port <port>   the port to listen at during C-MOVE (default: 11112)" << endl
        << endl
-       << "The connections are not encrypted, and AE titles are no protection: every node" << endl
-       << "that reaches the port can send files. The exit code is 0 if the node answered the" << endl
-       << "verification, or stored every file; receive: if it ended as asked and, with --once," << endl
-       << "the node released its association; find: if the node answered the query, also" << endl
-       << "without a match; get: if everything was retrieved; otherwise 1." << endl
+       << "Without TLS the connections are not encrypted, and AE titles are no protection:" << endl
+       << "every node that reaches the port can send files. The exit code is 0 if the node" << endl
+       << "answered the verification, or stored every file; receive: if it ended as asked and," << endl
+       << "with --once, the node released its association; find: if the node answered the" << endl
+       << "query, also without a match; get: if everything was retrieved; otherwise 1." << endl
        << endl
        << "The network needs libmedio built with network support"
-       << (CDicomClient::hasSupport() ? " (this one was)." : " (this one was not).") << endl;
+       << (CDicomClient::hasSupport() ? " (this one was" : " (this one was not")
+       << (CDicomClient::hasSupport() ? (CDicomTls::hasSupport() ? ", with TLS)." : ", TLS is not available).") : ").") << endl;
 }
 
 // prints what the client stored in its last send()
@@ -171,6 +187,12 @@ int main(int argc, char* argv[])
   bool json = false;
   QString method("auto");
   uint movePort = CDicomClient::DefaultMovePort;
+  bool useTls = false;
+  QString certificateFile;
+  QString keyFile;
+  QString authoritiesFile;
+  bool insecure = false;
+  bool verifyCallers = false;
   QStringList arguments;
 
   for(int i=1; i < argc; i++) {
@@ -244,6 +266,18 @@ int main(int argc, char* argv[])
         cerr << "Error: --move-port needs a port from 1 to 65535" << endl;
         return 1;
       }
+    } else if(arg == "--tls") {
+      useTls = true;
+    } else if(arg == "--cert" || arg == "--key" || arg == "--ca") {
+      if(i + 1 >= argc) {
+        cerr << "Error: " << argv[i] << " needs a file" << endl;
+        return 1;
+      }
+      (arg == "--cert" ? certificateFile : arg == "--key" ? keyFile : authoritiesFile) = QString::fromLocal8Bit(argv[++i]);
+    } else if(arg == "--insecure") {
+      insecure = true;
+    } else if(arg == "--verify-callers") {
+      verifyCallers = true;
     } else if(arg == "--called") {
       called = true;
     } else if(arg == "--once") {
@@ -277,12 +311,31 @@ int main(int argc, char* argv[])
     return 1;
   }
 
+  // the settings of TLS: checked here, so that a file that is missing is told at once
+  CDicomTls tls;
+  tls.setCertificate(certificateFile, keyFile);
+  tls.setAuthoritiesFile(authoritiesFile);
+  if(insecure)
+    tls.setPeerVerification(CDicomTls::VerifyNone);
+  else if(verifyCallers)
+    tls.setPeerVerification(CDicomTls::VerifyPeer);
+  if(tls.isValid(&problem) == false) {
+    cerr << "Error: " << local(problem).constData() << endl;
+    return 1;
+  }
+  if(verifyCallers && (command != "receive" || useTls == false)) {
+    cerr << "Error: --verify-callers is for receive with --tls" << endl;
+    return 1;
+  }
+
   if(command == "receive") {
     if(arguments.size() != 1) {
       cerr << "Error: receive needs the directory to store the files in" << endl;
       return 1;
     }
     CDicomServer server(aeTitle);
+    server.setEncrypted(useTls);
+    server.setTls(tls);
     server.setDirectory(arguments.first());
     server.setTimeout(static_cast<int>(timeout * 1000.0 + 0.5));
     server.setCallers(callers);
@@ -295,7 +348,7 @@ int main(int argc, char* argv[])
     signal(SIGTERM, requestStop);
     // (also for programs that start this one and need the port)
     if(quiet == false)
-      cout << local(aeTitle).constData() << " listens at the port " << server.port() << endl;
+      cout << local(aeTitle).constData() << " listens at the port " << server.port() << (useTls ? " with TLS" : "") << endl;
 
     bool failed = false;
     while(stopRequested == 0) {
@@ -327,13 +380,16 @@ int main(int argc, char* argv[])
 
   bool ok = false;
   const QString nodeText = arguments.takeFirst();
-  const CDicomNode node = CDicomNode::fromString(nodeText, &ok);
+  CDicomNode node = CDicomNode::fromString(nodeText, &ok);
   if(ok == false) {
     cerr << "Error: '" << local(nodeText).constData() << "' is no node: give it as <AE title>@<host>[:<port>], e.g. "
          << "PACS@pacs.example.org:104, with an AE title of 1 to 16 characters and a port from 1 to 65535" << endl;
     return 1;
   }
+  if(useTls)
+    node.setTls(true);
   CDicomClient client(aeTitle);
+  client.setTls(tls);
   client.setTimeout(static_cast<int>(timeout * 1000.0 + 0.5));
 
   if(command == "echo") {

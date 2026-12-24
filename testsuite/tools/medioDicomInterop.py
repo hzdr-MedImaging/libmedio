@@ -47,14 +47,24 @@ UID>.dcm.
 An archive of pynetdicom with series of the fixtures answers the queries of
 "medioDicom find" (C-FIND) and the retrievals of "medioDicom get" with C-GET and with
 C-MOVE: the matches have to be the series pydicom finds in the files, and what is
-retrieved the files of the series. The exit code is 0 if all checks passed.
+retrieved the files of the series.
+
+With TLS (where the program has it) the same is done with nodes of pynetdicom that
+secure their connections with the TLS of Python, and with the certificates of
+testsuite/dicom/network/tls: which nodes the program accepts and which it does not, a
+node that asks for a certificate, sending, queries and retrievals with C-GET and with
+C-MOVE, and "medioDicom receive --tls" with a client of pynetdicom.
+
+The exit code is 0 if all checks passed.
 """
 
 import fnmatch
 import json
 import os
+import re
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -116,7 +126,7 @@ def check(condition, what):
 class Node:
     """A node of pynetdicom at a free port of the loopback interface."""
 
-    def __init__(self, transfer_syntaxes=None, statuses=None, storage=True, require_called=False):
+    def __init__(self, transfer_syntaxes=None, statuses=None, storage=True, require_called=False, ssl_context=None):
         self.stored = []
         self.statuses = list(statuses) if statuses else []
         self.ae = AE(ae_title='PYNETDICOM')
@@ -125,7 +135,8 @@ class Node:
         if storage:
             for context in AllStoragePresentationContexts:
                 self.ae.add_supported_context(context.abstract_syntax, transfer_syntaxes or NATIVE)
-        self.server = self.ae.start_server(('127.0.0.1', 0), block=False, evt_handlers=[(evt.EVT_C_STORE, self.store)])
+        self.server = self.ae.start_server(('127.0.0.1', 0), block=False, evt_handlers=[(evt.EVT_C_STORE, self.store)],
+                                           ssl_context=ssl_context)
         self.port = self.server.server_address[1]
 
     def store(self, event):
@@ -279,9 +290,10 @@ class Receiver:
     def __init__(self, tool, directory, *options):
         self.process = subprocess.Popen([tool, 'receive', '--port', '0', '--address', '127.0.0.1', '--aetitle', 'LIBMEDIO'] +
                                         list(options) + [directory], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        # the first line names the port
+        # the first line names the port ("... listens at the port <port>", with TLS: "... with TLS")
         self.first = self.process.stdout.readline().decode(errors='replace')
-        self.port = int(self.first.split()[-1])
+        found = re.search(r'at the port (\d+)', self.first)
+        self.port = int(found.group(1)) if found else 0
 
     def stop(self):
         """Ends the program as Ctrl-C does; returns its exit code and what it wrote."""
@@ -409,9 +421,10 @@ class Archive:
 
     LEVEL_KEYS = {'STUDY': 'StudyInstanceUID', 'SERIES': 'SeriesInstanceUID', 'IMAGE': 'SOPInstanceUID'}
 
-    def __init__(self, datasets, services=('find', 'get', 'move'), move_port=0):
+    def __init__(self, datasets, services=('find', 'get', 'move'), move_port=0, ssl_context=None, move_tls=None):
         self.datasets = datasets
         self.move_port = move_port
+        self.move_tls = move_tls      # how the archive connects to the destination of a C-MOVE
         self.ae = AE(ae_title='ARCHIVE')
         self.ae.add_supported_context(Verification)
         if 'find' in services:
@@ -426,7 +439,7 @@ class Archive:
             self.ae.add_supported_context(uid, NATIVE, scu_role=True, scp_role=True)
             self.ae.add_requested_context(uid, NATIVE)
         handlers = [(evt.EVT_C_FIND, self.find), (evt.EVT_C_GET, self.get), (evt.EVT_C_MOVE, self.move)]
-        self.server = self.ae.start_server(('127.0.0.1', 0), block=False, evt_handlers=handlers)
+        self.server = self.ae.start_server(('127.0.0.1', 0), block=False, evt_handlers=handlers, ssl_context=ssl_context)
         self.port = self.server.server_address[1]
 
     def name(self):
@@ -477,7 +490,10 @@ class Archive:
         if event.move_destination != 'LIBMEDIO' or not self.move_port:
             yield None, None
             return
-        yield '127.0.0.1', self.move_port
+        if self.move_tls is not None:
+            yield '127.0.0.1', self.move_port, {'tls_args': (self.move_tls, '127.0.0.1')}
+        else:
+            yield '127.0.0.1', self.move_port
         instances = self.selected(event.identifier)
         yield len(instances)
         for ds in instances:
@@ -513,8 +529,8 @@ def check_retrieved(directory, originals, what):
           % (what, sorted(found - expected), sorted(expected - found)))
 
 
-def test_archive(tool, data):
-    series_directories = ('pet-oblique', 'intercepts', 'ct-tilted', 'jpeg-lossless')
+def archive_datasets(data, series_directories=('pet-oblique', 'intercepts', 'ct-tilted', 'jpeg-lossless')):
+    """The images of an archive: those of series of the fixtures."""
     datasets = []
     for name in series_directories:
         directory = os.path.join(data, 'series', name)
@@ -524,6 +540,11 @@ def test_archive(tool, data):
             if ds.file_meta.TransferSyntaxUID.is_compressed:
                 ds.decompress(generate_instance_uid=False)
             datasets.append(ds)
+    return datasets
+
+
+def test_archive(tool, data):
+    datasets = archive_datasets(data)
     study = datasets[0].StudyInstanceUID
     by_series = {}
     for ds in datasets:
@@ -621,6 +642,178 @@ def test_archive(tool, data):
             check(code == 1 and 'offers no retrievals' in err, 'get at a node without retrievals: %r %r' % (code, err))
 
 
+def server_context(tls, name='node', key='node', callers=False):
+    """The TLS of a node of pynetdicom: its certificate, and whether it asks its callers
+    for one the authority of the tests has signed."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(os.path.join(tls, name + '.crt'), os.path.join(tls, key + '.key'))
+    if callers:
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.load_verify_locations(cafile=os.path.join(tls, 'authority.crt'))
+    return context
+
+
+def client_context(tls, certificate=None, authority='authority'):
+    """The TLS of a client of pynetdicom: what it trusts, and its certificate if it has one."""
+    context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=os.path.join(tls, authority + '.crt'))
+    if certificate:
+        context.load_cert_chain(os.path.join(tls, certificate + '.crt'), os.path.join(tls, certificate + '.key'))
+    return context
+
+
+def test_tls(tool, data):
+    code, out, err = run(tool, '--help')
+    if 'with TLS)' not in out:
+        print('the program has no TLS: not tested with TLS')
+        return
+    tls = os.path.join(os.path.dirname(os.path.abspath(data)), 'network', 'tls')
+    if not os.path.isfile(os.path.join(tls, 'authority.crt')):
+        check(False, 'the certificates of the tests in %s' % tls)
+        return
+    authority = os.path.join(tls, 'authority.crt')
+    stranger = os.path.join(tls, 'stranger.crt')
+    refused = 'the certificate of the node is not accepted'
+
+    # a node with a certificate of the authority
+    with Node(ssl_context=server_context(tls)) as node:
+        secure = 'dicoms://' + node.name()
+        code, out, err = run(tool, 'echo', '--tls', '--ca', authority, node.name())
+        check(code == 0 and out.strip() == secure + ' answered', 'TLS: echo with --tls: %r %r %r' % (code, out, err))
+        code, out, err = run(tool, 'echo', '--ca', authority, secure)
+        check(code == 0, 'TLS: echo to a node given as dicoms://: %r %r' % (code, err))
+        code, out, err = run(tool, 'echo', '--ca', authority, 'dicoms://PYNETDICOM@localhost:%d' % node.port)
+        check(code == 0, 'TLS: echo to the node by its name: %r %r' % (code, err))
+        # the authorities of the system do not know the one of the tests, nor does a stranger
+        code, out, err = run(tool, 'echo', '--tls', node.name())
+        check(code == 1 and refused in err, 'TLS: a node the system does not trust: %r %r' % (code, err))
+        code, out, err = run(tool, 'echo', '--tls', '--ca', stranger, node.name())
+        check(code == 1 and refused in err, 'TLS: a node of another authority: %r %r' % (code, err))
+        code, out, err = run(tool, 'echo', '--tls', '--insecure', node.name())
+        check(code == 0, 'TLS: echo without verification: %r %r' % (code, err))
+        # without TLS the node does not answer
+        code, out, err = run(tool, 'echo', '-t', '10', node.name())
+        check(code == 1, 'TLS: echo without TLS to a node with: %r %r' % (code, err))
+
+        # a series arrives as it does without TLS
+        directory = os.path.join(data, 'series', 'pet-oblique')
+        originals = [dcmread(os.path.join(directory, name)) for name in sorted(os.listdir(directory))]
+        code, out, err = run(tool, 'send', '--tls', '--ca', authority, node.name(), directory)
+        check(code == 0 and len(node.stored) == len(originals), 'TLS: send a series: %r %r' % (code, err))
+        for original, stored in zip(originals, node.stored):
+            compare(str(original.SOPInstanceUID), original, stored, 'sent with TLS')
+
+    # a node with a certificate for another host, and one that has signed its own
+    with Node(ssl_context=server_context(tls, name='misnamed')) as node:
+        code, out, err = run(tool, 'echo', '--tls', '--ca', authority, node.name())
+        check(code == 1 and refused in err, 'TLS: a certificate for another host: %r %r' % (code, err))
+        code, out, err = run(tool, 'echo', '--tls', '--insecure', node.name())
+        check(code == 0, 'TLS: a certificate for another host, not verified: %r %r' % (code, err))
+    with Node(ssl_context=server_context(tls, name='stranger', key='stranger')) as node:
+        code, out, err = run(tool, 'echo', '--tls', '--ca', authority, node.name())
+        check(code == 1 and refused in err, 'TLS: a certificate nobody has signed: %r %r' % (code, err))
+        code, out, err = run(tool, 'echo', '--tls', '--ca', stranger, node.name())
+        check(code == 0, 'TLS: a certificate that is trusted itself: %r %r' % (code, err))
+
+    # a node that asks its callers for a certificate
+    with Node(ssl_context=server_context(tls, callers=True)) as node:
+        code, out, err = run(tool, 'echo', '--tls', '--ca', authority, node.name())
+        check(code == 1, 'TLS: a node that asks for a certificate, without one: %r %r' % (code, err))
+        code, out, err = run(tool, 'echo', '--tls', '--ca', authority, '--cert', os.path.join(tls, 'client.crt'),
+                             '--key', os.path.join(tls, 'client.key'), node.name())
+        check(code == 0, 'TLS: a node that asks for a certificate: %r %r' % (code, err))
+        code, out, err = run(tool, 'echo', '--tls', '--ca', authority, '--cert', stranger, '--key', os.path.join(tls, 'stranger.key'),
+                             node.name())
+        check(code == 1, 'TLS: a node that asks for a certificate, with one it does not trust: %r %r' % (code, err))
+
+    # an archive with TLS: queries, C-GET, and C-MOVE, where the archive connects to the
+    # program, which then needs a certificate for this host
+    datasets = archive_datasets(data, ('intercepts', 'ct-tilted'))
+    study = datasets[0].StudyInstanceUID
+    by_series = {}
+    for ds in datasets:
+        by_series.setdefault(ds.SeriesInstanceUID, []).append(ds)
+    port = free_port()
+    with Archive(datasets, move_port=port, ssl_context=server_context(tls), move_tls=client_context(tls)) as archive:
+        options = ['--tls', '--ca', authority]
+        code, out, err = run(tool, 'find', '--json', '-l', 'series', *options, archive.name(), 'StudyInstanceUID=' + study)
+        matches = json.loads(out) if code == 0 else []
+        check(code == 0 and sorted(m.get('SeriesInstanceUID') for m in matches) == sorted(by_series),
+              'TLS: find the series: %r %r' % (code, err))
+        for uid, instances in by_series.items():
+            with tempfile.TemporaryDirectory() as directory:
+                code, out, err = run(tool, 'get', '-m', 'get', *options, archive.name(), study, uid, directory)
+                check(code == 0, 'TLS: get the series %s: %r %r' % (uid, code, err))
+                check_retrieved(directory, instances, 'TLS: get the series %s' % uid)
+            with tempfile.TemporaryDirectory() as directory:
+                code, out, err = run(tool, 'get', '-m', 'move', '--move-port', str(port), *options,
+                                     '--cert', os.path.join(tls, 'node.crt'), '--key', os.path.join(tls, 'node.key'),
+                                     archive.name(), study, uid, directory)
+                check(code == 0, 'TLS: move the series %s: %r %r' % (uid, code, err))
+                check_retrieved(directory, instances, 'TLS: move the series %s' % uid)
+        with tempfile.TemporaryDirectory() as directory:
+            code, out, err = run(tool, 'get', '-m', 'move', '--move-port', str(port), *options, archive.name(), study, directory)
+            check(code == 1 and 'needs the certificate and the key of the client' in err and not files_below(directory),
+                  'TLS: move without a certificate: %r %r' % (code, err))
+
+    # medioDicom receive with TLS: a client of pynetdicom that trusts the authority
+    node_files = ['--cert', os.path.join(tls, 'node.crt'), '--key', os.path.join(tls, 'node.key')]
+    originals = archive_datasets(data, ('intercepts',))
+    with tempfile.TemporaryDirectory() as directory:
+        receiver = Receiver(tool, directory, '--tls', *node_files)
+        check(receiver.first.strip().endswith('with TLS'), 'TLS: receive tells that it speaks TLS (%r)' % receiver.first)
+        ae = AE(ae_title='PYNETDICOM')
+        ae.add_requested_context(Verification)
+        ae.add_requested_context(originals[0].SOPClassUID, NATIVE)
+        assoc = ae.associate('127.0.0.1', receiver.port, ae_title='LIBMEDIO', tls_args=(client_context(tls), '127.0.0.1'))
+        check(assoc.is_established, 'TLS: receive: an association')
+        if assoc.is_established:
+            status = assoc.send_c_echo()
+            check('Status' in status and status.Status == 0x0000, 'TLS: receive: C-ECHO')
+            for original in originals:
+                status = assoc.send_c_store(original)
+                check('Status' in status and status.Status == 0x0000, 'TLS: receive: C-STORE (%r)' % status)
+            assoc.release()
+            check_stored = [stored_path(directory, original) for original in originals]
+            for original, path in zip(originals, check_stored):
+                check(os.path.isfile(path), 'TLS: receive: the file %s' % os.path.relpath(path, directory))
+                if os.path.isfile(path):
+                    compare(os.path.basename(path), original, dcmread(path), 'received with TLS')
+        # a client that trusts another authority, and one without TLS
+        ae = AE(ae_title='PYNETDICOM')
+        ae.add_requested_context(Verification)
+        assoc = ae.associate('127.0.0.1', receiver.port, ae_title='LIBMEDIO',
+                             tls_args=(client_context(tls, authority='stranger'), '127.0.0.1'))
+        check(not assoc.is_established, 'TLS: receive: a client that does not trust the program')
+        assoc = ae.associate('127.0.0.1', receiver.port, ae_title='LIBMEDIO')
+        check(not assoc.is_established, 'TLS: receive: a client without TLS')
+        code, out, err = receiver.stop()
+        check(code == 0, 'TLS: receive ended with the exit code %r (%r)' % (code, err))
+
+    # ... and one that accepts callers with a certificate of the authority only
+    with tempfile.TemporaryDirectory() as directory:
+        receiver = Receiver(tool, directory, '--tls', '--verify-callers', '--ca', authority, *node_files)
+        ae = AE(ae_title='PYNETDICOM')
+        ae.add_requested_context(Verification)
+        assoc = ae.associate('127.0.0.1', receiver.port, ae_title='LIBMEDIO', tls_args=(client_context(tls), '127.0.0.1'))
+        check(not assoc.is_established, 'TLS: receive: a caller without a certificate')
+        if assoc.is_established:
+            assoc.release()
+        assoc = ae.associate('127.0.0.1', receiver.port, ae_title='LIBMEDIO',
+                             tls_args=(client_context(tls, certificate='stranger'), '127.0.0.1'))
+        check(not assoc.is_established, 'TLS: receive: a caller with a certificate that is not trusted')
+        if assoc.is_established:
+            assoc.release()
+        assoc = ae.associate('127.0.0.1', receiver.port, ae_title='LIBMEDIO',
+                             tls_args=(client_context(tls, certificate='client'), '127.0.0.1'))
+        check(assoc.is_established, 'TLS: receive: a caller with a certificate of the authority')
+        if assoc.is_established:
+            status = assoc.send_c_echo()
+            check('Status' in status and status.Status == 0x0000, 'TLS: receive: C-ECHO of a caller with a certificate')
+            assoc.release()
+        code, out, err = receiver.stop()
+        check(code == 0, 'TLS: receive for callers with certificates ended with the exit code %r (%r)' % (code, err))
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -633,6 +826,7 @@ def main():
     test_series(tool, data)
     test_receive(tool, data)
     test_archive(tool, data)
+    test_tls(tool, data)
     print('%d checks, %d failed' % (checks, len(failures)))
     return 1 if failures else 0
 

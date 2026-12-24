@@ -138,3 +138,23 @@ add_test(NAME dicom_query
          COMMAND testDicomQuery
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
+
+# DICOM over TLS: the settings in every build, a client and a server over the loopback
+# interface where the network support has TLS
+add_executable(testDicomTls testDicomTls.cpp)
+target_compile_definitions(testDicomTls PRIVATE MEDIO_DICOM_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/network"
+                                                MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(testDicomTls Qt5::Core
+                                   Qt5::Test
+                                   ZLIB::ZLIB
+                                   ${CMAKE_PROJECT_NAME}-static
+                                   ${RTDEBUG_STATIC_LIB}
+)
+if(MEDIO_HAVE_NETWORK)
+  target_compile_definitions(testDicomTls PRIVATE MEDIO_HAVE_NETWORK)
+  target_link_libraries(testDicomTls Qt5::Network)
+endif()
+add_test(NAME dicom_tls
+         COMMAND testDicomTls
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)

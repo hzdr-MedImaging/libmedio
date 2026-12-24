@@ -27,6 +27,10 @@
 #include <QElapsedTimer>
 #include <QIODevice>
 
+#ifdef MEDIO_HAVE_NETWORK
+#include <QAbstractSocket>
+#endif
+
 #include <rtdebug.h>
 
 const quint32 CDicomAssociation::DefaultMaxLength;
@@ -252,8 +256,29 @@ void CDicomAssociation::closeDevice()
     m_pDevice->close();
 }
 
+namespace {
+
+// true for a socket whose connection has ended: it sends nothing any more (a socket with
+// TLS still takes what is written to it)
+bool isDisconnected(QIODevice* device)
+{
+#ifdef MEDIO_HAVE_NETWORK
+  const QAbstractSocket* socket = qobject_cast<QAbstractSocket*>(device);
+  return socket != NULL && socket->state() == QAbstractSocket::UnconnectedState;
+#else
+  Q_UNUSED(device);
+  return false;
+#endif
+}
+
+} // namespace
+
 bool CDicomAssociation::writePdu(const QByteArray& pdu)
 {
+  if(isDisconnected(m_pDevice)) {
+    m_error = QString("the connection to the peer was lost (%1)").arg(m_pDevice->errorString());
+    return false;
+  }
   qint64 written = 0;
   while(written < pdu.size()) {
     const qint64 count = m_pDevice->write(pdu.constData() + written, pdu.size() - written);
@@ -269,7 +294,7 @@ bool CDicomAssociation::writePdu(const QByteArray& pdu)
   }
   // a socket sends what it has buffered while it is waited for
   while(m_pDevice->bytesToWrite() > 0) {
-    if(m_pDevice->waitForBytesWritten(m_timeout) == false) {
+    if(isDisconnected(m_pDevice) || m_pDevice->waitForBytesWritten(m_timeout) == false) {
       m_error = QString("cannot send to the peer: %1").arg(m_pDevice->errorString());
       return false;
     }

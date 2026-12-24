@@ -185,10 +185,12 @@ Every node that reaches the port can send images. `setCallers()` restricts
 the server to nodes with certain AE titles, and
 `setCalledAETitleRequired(true)` to nodes that call the server by its own AE
 title (other associations are rejected, as archives do it). AE titles keep
-nodes apart; they are stated by the node itself and are no protection. The
-connections are not encrypted either. `listen(port, "127.0.0.1")` accepts
-nodes of the same host only. Run a server only in networks where DICOM is
-exchanged that way, and restrict the port with the firewall of the host.
+nodes apart; they are stated by the node itself and are no protection.
+Without TLS the connections are not encrypted either. `listen(port,
+"127.0.0.1")` accepts nodes of the same host only. Run a server without TLS
+only in networks where DICOM is exchanged that way, and restrict the port with
+the firewall of the host. With TLS a server can be restricted to callers with
+a certificate it trusts, see [Secured connections](#secured-connections-tls).
 
 The port registered for DICOM, 104, is below 1024 and needs privileges on
 most systems; `CDicomServer` listens at 11112 unless told otherwise.
@@ -294,6 +296,59 @@ node offers it and C-MOVE otherwise, `Get` and `Move` take one of them.
   instance`), as is one of which the node could not send everything; what
   came is stored.
 
+## Secured connections (TLS)
+
+DICOM is exchanged without encryption unless the nodes are set up for TLS
+(PS3.15 annex B). libmedio speaks TLS 1.2 or later with the TLS of Qt, in both
+roles:
+
+```cpp
+CDicomTls tls;
+tls.setAuthoritiesFile("hospital-ca.pem");        // who is trusted
+tls.setCertificate("me.crt", "me.key");           // who this application entity is
+client.setTls(tls);
+
+CDicomNode pacs = CDicomNode::fromString("dicoms://PACS@pacs.example.org:2762");
+client.echo(pacs);                                // as before, over TLS
+
+CDicomServer server("LIBMEDIO");
+server.setTls(tls);
+server.setEncrypted(true);                        // only nodes that speak TLS can connect
+server.listen(2762);
+```
+
+- **A node with TLS** is one with `CDicomNode::setTls(true)`, or one given as
+  `dicoms://<AE title>@<host>[:<port>]` (the port is 2762 then unless given,
+  the port registered for DICOM over TLS). All services of the client work
+  with such a node as with any other.
+- **The authorities** (`setAuthoritiesFile()`) are the certificates that are
+  trusted, in a PEM file: those of certificate authorities, or the
+  certificate of the peer itself if it has signed it itself. Without, the
+  certificates the system trusts are used, which rarely know the authority of
+  a hospital.
+- **The certificate and its key** (`setCertificate()`, PEM files; an
+  encrypted key with its passphrase) identify the application entity. A
+  server needs them. A client needs them for nodes that ask their callers for
+  a certificate, as many DICOM nodes do, and for retrievals with C-MOVE from a
+  node with TLS: there the node connects to the client, which then is the
+  server of that connection and listens with TLS.
+- **Who is verified** (`setPeerVerification()`): a client verifies the
+  certificate of the node and that it is one for the host it connected to;
+  a node that fails is not talked to (`the certificate of the node is not
+  accepted: ...`). A server does not ask its callers for a certificate unless
+  it is told to with `CDicomTls::VerifyPeer`: then a caller without a
+  certificate that is trusted gets no association. `VerifyNone` verifies
+  nothing: the connection is encrypted, but the peer can be anyone. It is
+  meant for tests.
+- `CDicomTls::isValid()` tells whether the files can be read as what they have
+  to be; the operations fail with the same error otherwise.
+
+TLS is part of the network support where Qt has it and finds its TLS library
+when the program runs (OpenSSL for the usual builds of Qt):
+`CDicomTls::hasSupport()` tells. Without, the connections to nodes with TLS
+and `listen()` of a server with TLS fail with an error that says so; nodes
+without TLS work as before.
+
 ## On the command line
 
 `medioDicom` is the client and the server as a program:
@@ -306,6 +361,7 @@ medioDicom receive --port 11112 /data/in
 medioDicom find PACS@pacs.example.org:104 PatientID=12345 StudyDate=20261201-
 medioDicom find --level series PACS@pacs.example.org:104 StudyInstanceUID=1.2.3 Modality=PT
 medioDicom get PACS@pacs.example.org:104 1.2.3 1.2.3.4 /data/in
+medioDicom echo --ca hospital-ca.pem dicoms://PACS@pacs.example.org:2762
 ```
 
 A node is given as `<AE title>@<host>[:<port>]` (port 104 unless given; an
@@ -377,6 +433,16 @@ retrieved.
 | `-m`, `--method <method>` | `auto` (default: C-GET if the node offers it, otherwise C-MOVE), `get` or `move` |
 | `--move-port <port>` | the port to listen at during C-MOVE (default 11112) |
 
+The options for TLS, see [Secured connections](#secured-connections-tls):
+
+| Option | |
+| --- | --- |
+| `--tls` | the node secures its connections with TLS (as a node given with `dicoms://`); `receive`: accept only connections with TLS, which needs `--cert` and `--key` |
+| `--cert <file>`, `--key <file>` | the certificate of the program and its private key (PEM, the key not encrypted) |
+| `--ca <file>` | the certificates that are trusted (PEM; default: those of the system) |
+| `--insecure` | do not verify the certificate of the node |
+| `--verify-callers` | `receive`: accept only nodes with a certificate that is trusted |
+
 ### AE titles, hosts and ports
 
 - An AE title has 1 to 16 characters without backslash and control characters
@@ -386,12 +452,11 @@ retrieved.
   not with libmedio.
 - The host is a name or an IPv4 or IPv6 address.
 - The port registered for DICOM is 104, the default of `CDicomNode`; 11112 is
-  the registered alternative. Which one a node uses is part of its
-  configuration.
+  the registered alternative, and 2762 the port registered for DICOM over
+  TLS. Which one a node uses is part of its configuration.
 
-A host name is resolved by Qt, which expects that the program has a
-`QCoreApplication` (or `QApplication`). Without one the name is resolved all
-the same, but Qt prints a warning about it once; addresses need none.
+The network needs no `QCoreApplication` and no event loop: a program without
+them, like the interpreters of Python and R, can use it as it is.
 
 ### Network support of the build
 
@@ -439,7 +504,7 @@ implementation, for this version of libmedio.
 | Implementation class UID | `2.25.92037326356538344172636027520177309733` |
 | Implementation version name | `LIBMEDIO_<version>`, as in the files libmedio writes |
 | Negotiation | SCP/SCU role selection for the storage SOP classes of C-GET; no extended negotiation, no asynchronous operations window, no user identity |
-| Security | none: the connections are not encrypted (no TLS), the node is not authenticated |
+| Security | TLS 1.2 or later where the node has it (the cipher suites are those of the TLS library; certificates of the node, and of the client where the node asks for one, see [Secured connections](#secured-connections-tls)); without TLS the connections are not encrypted and the node is not authenticated. No user identity negotiation |
 | Timeout | 30 s (`setTimeout()`) for the connection and for every answer of the node |
 
 The protocol, as far as a requestor of associations needs it:
@@ -491,7 +556,9 @@ that are there, and
 
 | Class | |
 | --- | --- |
-| `CDicomNode` | public: AE title, host and port of an application entity; `isValid()`, `isValidAETitle()`, `toString()`, `fromString()` |
+| `CDicomNode` | public: AE title, host and port of an application entity, and whether it speaks TLS; `isValid()`, `isValidAETitle()`, `usesTls()`, `toString()`, `fromString()` |
+| `CDicomTls` | public: the settings of TLS of a client or server: `setCertificate()`, `setAuthoritiesFile()`, `setPeerVerification()`, `isValid()`, `hasSupport()` |
+| `CDicomSocket.h` | private: the connections: sockets that speak TLS where Qt has it, connecting to a node, the listening side (`DicomSocket::Server`) |
 | `CDicomClient` | public: the application entity of the program that uses services; `echo()`, `send()`, `sentFiles()`, `warnings()`, `find()`, `retrieve()`, `setRetrieveMethod()`, `setMovePort()`, `retrievedFiles()`, `retrievedSeries()`, `error()`, `setTimeout()`, `hasSupport()` |
 | `CDicomServer` | public: the application entity of the program that offers services; `setDirectory()`, `setCallers()`, `setCalledAETitleRequired()`, `listen()`, `port()`, `waitForAssociation()`, `serve()`, `receivedFiles()`, `receivedSeries()`, `callingAETitle()`, `error()`, `close()` |
 | `CDicomAssociation` | private: an association on a connection that is made (any `QIODevice`); the requestor: `request()`; the acceptor: `indicate()`, `acceptContext()`, `rejectContext()`, `acknowledge()`, `reject()`; both: `send()`, `sendCommand()`, `sendData()`, `endData()`, `receive()`, `receiveCommand()`, `receiveDataSet()`, `release()`, `abort()` |
@@ -556,6 +623,14 @@ images where the UIDs say that pydicom reads from the files of the archive.
 The C-MOVE of the client is tested over the loopback interface with a second
 client of libmedio as the node that delivers the images.
 
+TLS is tested with the certificates of `testsuite/dicom/network/tls`
+(`generate_certificates.py` there makes them from the keys of that directory,
+which are test data and no secrets): an authority, a node and a client it has
+signed, a certificate of the node for another host, and one nobody has
+signed. `testsuite/dicom/testDicomTls.cpp` lets a client and a server of
+libmedio talk over the loopback interface: who accepts whom with which
+settings, and that a series arrives as it was sent.
+
 `testsuite/tools/medioDicomInterop.py` is the test with real nodes: it starts
 nodes of pynetdicom on the loopback interface, lets `medioDicom` verify them
 and send them the files of `testsuite/dicom/data` (every transfer syntax and
@@ -569,8 +644,12 @@ libmedio stored is read with pydicom and compared in the same way. An
 archive of pynetdicom with series of the fixtures answers `medioDicom find`
 at the three levels and sends series, an image and the study to `medioDicom
 get`, with C-GET and with C-MOVE, also as an archive that offers C-MOVE only;
-what was retrieved is compared with the files of the series. The CI runs it
-with the installed program.
+what was retrieved is compared with the files of the series. The same is
+done with TLS, where nodes of pynetdicom secure their connections with the
+TLS of Python: nodes the program accepts and nodes it does not, a node that
+asks for a certificate, sending, queries, C-GET and C-MOVE, and `medioDicom
+receive --tls` with a client of pynetdicom. The CI runs it with the installed
+program.
 
 ## Limits and open points
 
@@ -578,7 +657,6 @@ with the installed program.
 
 - **The network in the format independent interface**: a node as the source
   or the target of `medioConvert` and of the Python and R packages.
-- **Encrypted connections** (TLS, PS3.15 annex B).
 
 **Limits** (not planned):
 

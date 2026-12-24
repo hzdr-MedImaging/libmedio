@@ -31,8 +31,10 @@
 
 #ifndef __MEDIO_PRIVATE__
 #include <CDicomNode>
+#include <CDicomTls>
 #else
 #include <CDicomNode.h>
+#include <CDicomTls.h>
 #endif
 
 class CDicomClientPrivate;
@@ -61,8 +63,9 @@ class CDicomClientPrivate;
 //! MEDIO_WITH_NETWORK, the module Qt5Network): hasSupport() tells whether this build
 //! has it. Without, the class exists and the operations fail with an error() that says so.
 //!
-//! The connections are not encrypted: use the client only in networks where DICOM is
-//! exchanged that way.
+//! The connections to a node are not encrypted, unless the node is one with TLS
+//! (CDicomNode::usesTls()): then they are secured with TLS and the settings of setTls().
+//! Use nodes without TLS only in networks where DICOM is exchanged that way.
 //!
 //! @code
 //! CDicomNode pacs("PACS", "pacs.example.org", 104);
@@ -104,6 +107,13 @@ class CDicomClient
     //!        answer; in milliseconds, DefaultTimeout unless set (values below 1 set the default)
     int timeout() const;
     void setTimeout(int msecs);
+
+    //! @brief What the client needs for nodes with TLS: its certificate and key, the
+    //!        certificates it trusts and whether it verifies the node (see CDicomTls).
+    //!        Without, a node is verified with the certificates the system trusts, and
+    //!        the client has no certificate.
+    CDicomTls tls() const;
+    void setTls(const CDicomTls& tls);
 
     //! @brief verify the communication with a node (C-ECHO): connect, request an
     //!        association for the Verification SOP class, send a C-ECHO request, await
@@ -195,7 +205,8 @@ class CDicomClient
     //! @brief The port the client listens at while it retrieves with C-MOVE: the node
     //!        sends the instances to the application entity with the AE title of the
     //!        client, which has to be entered at the node with the address of this host
-    //!        and this port. DefaultMovePort unless set.
+    //!        and this port. DefaultMovePort unless set. For a node with TLS the client
+    //!        speaks TLS there as well, which needs its certificate (see setTls()).
     quint16 movePort() const;
     void setMovePort(quint16 port);
 

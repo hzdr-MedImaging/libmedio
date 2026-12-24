@@ -25,15 +25,17 @@
 #include "CDicomAssociation.h"
 
 const quint16 CDicomNode::DefaultPort;
+const quint16 CDicomNode::DefaultTlsPort;
 
 class CDicomNodePrivate
 {
   public:
-    CDicomNodePrivate() : port(CDicomNode::DefaultPort) { }
+    CDicomNodePrivate() : port(CDicomNode::DefaultPort), tls(false) { }
 
     QString aeTitle;
     QString host;
     quint16 port;
+    bool tls;
 };
 
 CDicomNode::CDicomNode()
@@ -104,6 +106,16 @@ void CDicomNode::setPort(quint16 port)
   m_pData->port = port;
 }
 
+bool CDicomNode::usesTls() const
+{
+  return m_pData->tls;
+}
+
+void CDicomNode::setTls(bool tls)
+{
+  m_pData->tls = tls;
+}
+
 bool CDicomNode::isValid(QString* error) const
 {
   QString problem;
@@ -132,17 +144,28 @@ bool CDicomNode::isValidAETitle(const QString& aeTitle, QString* error)
 QString CDicomNode::toString() const
 {
   const QString host = m_pData->host.contains(QChar(':')) ? QString("[%1]").arg(m_pData->host) : m_pData->host;
-  return QString("%1@%2:%3").arg(m_pData->aeTitle, host).arg(m_pData->port);
+  return QString("%1%2@%3:%4").arg(m_pData->tls ? "dicoms://" : "", m_pData->aeTitle, host).arg(m_pData->port);
 }
 
-CDicomNode CDicomNode::fromString(const QString& text, bool* ok)
+CDicomNode CDicomNode::fromString(const QString& location, bool* ok)
 {
   CDicomNode node;
   bool valid = false;
 
-  // the host is behind the last '@' (which no host has)
+  // the scheme of a location, which tells whether the node speaks TLS
+  QString text = location;
+  if(text.startsWith(QLatin1String("dicoms://"), Qt::CaseInsensitive)) {
+    text = text.mid(9);
+    node.setTls(true);
+    node.setPort(DefaultTlsPort);
+  } else if(text.startsWith(QLatin1String("dicom://"), Qt::CaseInsensitive)) {
+    text = text.mid(8);
+  }
+
+  // the host is behind the last '@' (which no host has); a text with another scheme
+  // is no node
   const int at = text.lastIndexOf(QChar('@'));
-  if(at > 0 && at < text.size() - 1) {
+  if(at > 0 && at < text.size() - 1 && text.contains(QLatin1String("://")) == false) {
     QString host = text.mid(at + 1).trimmed();
     QString port;
     if(host.startsWith(QChar('['))) {

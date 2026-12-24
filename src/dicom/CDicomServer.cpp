@@ -32,6 +32,8 @@
 #include <QScopedPointer>
 #include <QTcpServer>
 #include <QTcpSocket>
+
+#include "CDicomSocket.h"
 #endif
 
 #include <rtdebug.h>
@@ -42,7 +44,7 @@ const int CDicomServer::DefaultTimeout;
 class CDicomServerPrivate
 {
   public:
-    CDicomServerPrivate() : timeout(CDicomServer::DefaultTimeout), calledRequired(false) { }
+    CDicomServerPrivate() : timeout(CDicomServer::DefaultTimeout), calledRequired(false), encrypted(false) { }
 
     QString aeTitle;
     QString directory;
@@ -53,8 +55,10 @@ class CDicomServerPrivate
     QString callingAETitle;
     QStringList files;
     QStringList series;
+    bool encrypted;
+    CDicomTls tls;
 #ifdef MEDIO_HAVE_NETWORK
-    QTcpServer server;
+    DicomSocket::Server server;
 #endif
 };
 
@@ -132,6 +136,26 @@ void CDicomServer::setCallers(const QStringList& aeTitles)
     m_pData->callers.append(CDicomNode(title, QString()).aeTitle());
 }
 
+bool CDicomServer::isEncrypted() const
+{
+  return m_pData->encrypted;
+}
+
+void CDicomServer::setEncrypted(bool encrypted)
+{
+  m_pData->encrypted = encrypted;
+}
+
+CDicomTls CDicomServer::tls() const
+{
+  return m_pData->tls;
+}
+
+void CDicomServer::setTls(const CDicomTls& tls)
+{
+  m_pData->tls = tls;
+}
+
 QString CDicomServer::callingAETitle() const
 {
   return m_pData->callingAETitle;
@@ -177,9 +201,13 @@ bool CDicomServer::listen(quint16 port, const QString& address)
       m_pData->error = QString("the server listens already, at the port %1").arg(m_pData->server.serverPort());
     } else if(address.trimmed().isEmpty() == false && host.setAddress(address.trimmed()) == false) {
       m_pData->error = QString("'%1' is no address to listen at").arg(address);
+    } else if(m_pData->encrypted && m_pData->server.setEncryption(m_pData->tls, problem) == false) {
+      m_pData->error = problem;
     } else if(m_pData->server.listen(host, port) == false) {
       m_pData->error = QString("cannot listen at the port %1: %2").arg(port).arg(m_pData->server.errorString());
     } else {
+      if(m_pData->encrypted == false)
+        m_pData->server.clearEncryption();
       result = true;
     }
 #else
@@ -246,12 +274,11 @@ bool CDicomServer::serve()
   } else if(m_pData->server.hasPendingConnections() == false && m_pData->server.waitForNewConnection(-1) == false) {
     m_pData->error = QString("no node has connected: %1").arg(m_pData->server.errorString());
   } else {
-    QScopedPointer<QTcpSocket> socket(m_pData->server.nextPendingConnection());
+    QString problem;
+    QScopedPointer<QTcpSocket> socket(m_pData->server.next(m_pData->timeout, problem));
     if(socket.isNull()) {
-      m_pData->error = QString("no node has connected");
+      m_pData->error = problem;
     } else {
-      // the PDUs are sent as they are written
-      socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
 
       QList<QByteArray> callers;
       foreach(const QString& title, m_pData->callers)

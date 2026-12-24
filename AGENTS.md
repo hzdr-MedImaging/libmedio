@@ -47,7 +47,8 @@ src/                       # the library
                            # image, also with RLE Lossless; CDicomClassic: the elements of single CT and MR images
                            # for those of the Enhanced objects); also used by the DICOM extension of NIfTI
                            # network (see docs/dicom-network.md): nodes, the client and the server (CDicomNode,
-                           # CDicomClient, CDicomServer: C-ECHO, C-STORE, C-FIND, C-GET, C-MOVE); private: the PDUs of
+                           # CDicomClient, CDicomServer: C-ECHO, C-STORE, C-FIND, C-GET, C-MOVE; CDicomTls: the
+                           # settings of connections secured with TLS; CDicomSocket.h, private: the sockets); private: the PDUs of
                            # the Upper Layer protocol (CDicomPdu.h), associations of a requestor and an acceptor
                            # (CDicomAssociation, on any QIODevice), messages (CDicomMessage), sending files
                            # (CDicomStorageUser, CDicomStorageFile), receiving them (CDicomStorageProvider), queries
@@ -79,7 +80,8 @@ testsuite/                 # QtTest/CTest test suite
                            # (data/: synthetic files and series made with pydicom; dicom_section.py: the elements of
                            # a series as JSON with pydicom, the reference of the section "DICOM" of the attributes);
                            # the network protocol from both sides, with and without network support (network/:
-                           # the PDUs of conversations of two application entities of pynetdicom)
+                           # the PDUs of conversations of two application entities of pynetdicom; network/tls/:
+                           # the certificates and keys of the TLS tests)
 python/                    # Python bindings and their tests
 r/                         # R package Rmedio (bundles src/ via r/tools/vendor.sh, see r/README.md)
 conda.recipe/              # conda recipes for conda-forge (libmedio; pmedio, r-rmedio in python/, r/conda.recipe), build-local.sh
@@ -155,7 +157,7 @@ Run the checks that match the files you touched:
 | --- | --- |
 | Library, examples, tests (C++) | build in Release **and** Debug (`-DCMAKE_BUILD_TYPE=Debug` compiles the `D()` debug output) and run `ctest --test-dir build --output-on-failure` |
 | `src/hdf5/`, the HDF5 build option | additionally build and test with `-DMEDIO_WITH_HDF5=ON` and with `-DMEDIO_WITH_HDF5=OFF` |
-| The network protocol and its services (`CDicomPdu`, `CDicomAssociation`, `CDicomMessage`, `CDicomStorage*`, `CDicomQueryUser`, `CDicomClient`, `CDicomServer`), `medioDicom`, the network build option | additionally build and test with `-DMEDIO_WITH_NETWORK=ON` and with `-DMEDIO_WITH_NETWORK=OFF`, and run `python3 testsuite/tools/medioDicomInterop.py <build>/bin/medioDicom-<version>` (pynetdicom, pydicom with numpy, pylibjpeg with pylibjpeg-libjpeg, and the programs of DCMTK if they are installed; it uses the loopback interface) |
+| The network protocol and its services (`CDicomPdu`, `CDicomAssociation`, `CDicomMessage`, `CDicomStorage*`, `CDicomQueryUser`, `CDicomSocket`, `CDicomTls`, `CDicomClient`, `CDicomServer`), `medioDicom`, the network build option | additionally build and test with `-DMEDIO_WITH_NETWORK=ON` and with `-DMEDIO_WITH_NETWORK=OFF`, and run `python3 testsuite/tools/medioDicomInterop.py <build>/bin/medioDicom-<version>` (pynetdicom, pydicom with numpy, pylibjpeg with pylibjpeg-libjpeg, and the programs of DCMTK if they are installed; it uses the loopback interface) |
 | Public headers, install rules | `cmake --install build` and build a small program against the installed headers only, also with the CMake package and pkg-config file (`conda.recipe/test`, see the CI step "Use the installed CMake package and pkg-config file") |
 | `python/` or API used by it | build the bindings (`cmake -S python ...`, see `ci.yml`) and run `pytest python/tests`; they are compiled with `-Werror` |
 | Python interface (functions, arguments, return types of `python/src`) | the type stubs are generated from the module: give signatures that would only say `object` with `nb::sig`, extend `python/tests/typing/usage.py` and run `mypy --strict python/tests/typing/usage.py` with the installed package |
@@ -167,6 +169,7 @@ Run the checks that match the files you touched:
 | `testsuite/attributes/data/` | regenerate with `generate_dictionary.py` into a temporary directory and compare byte by byte |
 | `testsuite/dicom/data/` | regenerate with `generate_fixtures.py` (pydicom, numpy, pylibjpeg with pylibjpeg-libjpeg) into a temporary directory and compare byte by byte, also the series in `series/` (the bytes of the files `deflated.dcm`, also the one in `series/enhanced-mr-echoes/`, depend on the zlib library: there `expected.json` and `series.json` have to be identical and the tests have to pass with the regenerated files) |
 | `testsuite/dicom/network/` | regenerate with `generate_fixtures.py` (pynetdicom, pylibjpeg with pylibjpeg-libjpeg; it uses the loopback interface and sends files of `testsuite/dicom/data`) into a temporary directory and compare byte by byte |
+| `testsuite/dicom/network/tls/` | regenerate with `generate_certificates.py` (cryptography) into a temporary directory and compare byte by byte: the certificates are made from the keys of the directory, which are test data; a new key changes its certificates |
 | `src/dicom/CDicomDictionaryData.h`, the version of pydicom of the CI | `python3 scripts/generate_dicom_dictionary.py --check` |
 | `testsuite/hdf5/data/` | regenerate with `generate_fixtures.py` (h5py; `itk/generate_fixtures.py`: h5py and SimpleITK; `minc/generate_fixtures.py`: the MINC tools, h5py and nibabel) into a temporary directory: `expected.json` has to be identical, and the tests have to pass with the regenerated files (`-DMEDIO_WITH_HDF5=ON`) |
 | `conda.recipe/`, `python/conda.recipe/`, `r/conda.recipe/`, `conda-packages.yml`, versions | `conda.recipe/build-local.sh <librtdebug checkout>` (rattler-build, `conda-forge-pinning`); the workflow `conda-packages.yml` builds and tests them in the pull request. `PKG_VERSION`, the recipes, `python/pyproject.toml` and `r/DESCRIPTION` have the same version |
@@ -188,7 +191,8 @@ because librtdebug or COREG were not available).
   `testsuite/hdf5/data/itk/` and `testsuite/hdf5/data/minc/` with their `generate_fixtures.py`, `testsuite/attributes/data/dicom_dictionary.json` with
   `generate_dictionary.py`, the DICOM fixtures, `expected.json` and `series.json` in `testsuite/dicom/data/` with
   `generate_fixtures.py`, the conversations `testsuite/dicom/network/conversations.json` with the
-  `generate_fixtures.py` of that directory, the data dictionary `src/dicom/CDicomDictionaryData.h` with
+  `generate_fixtures.py` of that directory, the certificates `testsuite/dicom/network/tls/*.crt` with
+  `generate_certificates.py`, the data dictionary `src/dicom/CDicomDictionaryData.h` with
   `scripts/generate_dicom_dictionary.py`. Change the script or the data and regenerate.
 - **Expected values come from independent implementations** (nibabel, numpy,
   pydicom, pynetdicom, documented manual values), never from libmedio itself, so libmedio

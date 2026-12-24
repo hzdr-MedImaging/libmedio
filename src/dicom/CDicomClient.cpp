@@ -37,6 +37,8 @@
 #include <QScopedPointer>
 #include <QTcpServer>
 #include <QTcpSocket>
+
+#include "CDicomSocket.h"
 #endif
 
 #include <rtdebug.h>
@@ -70,6 +72,7 @@ class CDicomClientPrivate
     quint16 movePort;
     QStringList retrievedFiles;
     QStringList retrievedSeries;
+    CDicomTls tls;
 
     // what was stored, as files and the directories of their series
     void addRetrieved(const QList<CDicomStorageProvider::Stored>& stored);
@@ -98,17 +101,20 @@ quint16 nextMessageId(quint16 id)
 class MoveListener : public CDicomQueryUser::Listener
 {
   public:
-    MoveListener(QTcpServer& server, const QString& aeTitle, const QString& directory, int timeout)
+    MoveListener(DicomSocket::Server& server, const QString& aeTitle, const QString& directory, int timeout)
       : m_server(server), m_aeTitle(aeTitle), m_directory(directory), m_timeout(timeout) { }
 
     bool serve(int msecs)
     {
       if(m_server.hasPendingConnections() == false && m_server.waitForNewConnection(msecs) == false)
         return false;
-      QScopedPointer<QTcpSocket> socket(m_server.nextPendingConnection());
-      if(socket.isNull())
-        return false;
-      socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
+      QString problem;
+      QScopedPointer<QTcpSocket> socket(m_server.next(m_timeout, problem));
+      if(socket.isNull()) {
+        // (a node that connected, but not as the server speaks: with or without TLS)
+        problems.append(problem);
+        return true;
+      }
 
       CDicomStorageProvider provider;
       provider.setAETitle(m_aeTitle.toLatin1());
@@ -125,7 +131,7 @@ class MoveListener : public CDicomQueryUser::Listener
     QStringList problems;
 
   private:
-    QTcpServer& m_server;
+    DicomSocket::Server& m_server;
     QString m_aeTitle;
     QString m_directory;
     int m_timeout;
@@ -155,18 +161,7 @@ bool CDicomClientPrivate::check(const CDicomNode& node)
 #ifdef MEDIO_HAVE_NETWORK
 bool CDicomClientPrivate::connect(QTcpSocket& socket, const CDicomNode& node, QString& problem) const
 {
-  socket.connectToHost(node.host(), node.port());
-  if(socket.waitForConnected(timeout) == false) {
-    if(socket.error() == QAbstractSocket::SocketTimeoutError)
-      problem = QString("no connection within %1 s").arg(timeout / 1000.0);
-    else
-      problem = QString("cannot connect: %1").arg(socket.errorString());
-    socket.abort();
-    return false;
-  }
-  // the PDUs are sent as they are written
-  socket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
-  return true;
+  return DicomSocket::connect(socket, node, tls, timeout, problem);
 }
 #endif
 
@@ -189,7 +184,8 @@ bool CDicomClientPrivate::store(const CDicomNode& node, const QStringList& fileN
   }
 
 #ifdef MEDIO_HAVE_NETWORK
-  QTcpSocket socket;
+  const QScopedPointer<QTcpSocket> connection(DicomSocket::create());
+  QTcpSocket& socket = *connection;
   if(connect(socket, node, problem)) {
     CDicomAssociation association;
     association.setCallingAETitle(aeTitle.toLatin1());
@@ -270,6 +266,16 @@ QStringList CDicomClient::warnings() const
   return m_pData->warnings;
 }
 
+CDicomTls CDicomClient::tls() const
+{
+  return m_pData->tls;
+}
+
+void CDicomClient::setTls(const CDicomTls& tls)
+{
+  m_pData->tls = tls;
+}
+
 CDicomClient::RetrieveMethod CDicomClient::retrieveMethod() const
 {
   return m_pData->method;
@@ -324,7 +330,8 @@ bool CDicomClient::find(const CDicomNode& node, Level level, const QJsonObject& 
   }
 
 #ifdef MEDIO_HAVE_NETWORK
-  QTcpSocket socket;
+  const QScopedPointer<QTcpSocket> connection(DicomSocket::create());
+  QTcpSocket& socket = *connection;
   if(m_pData->connect(socket, node, problem)) {
     CDicomAssociation association;
     association.setCallingAETitle(m_pData->aeTitle.toLatin1());
@@ -379,7 +386,8 @@ bool CDicomClient::retrieve(const CDicomNode& node, const QJsonObject& match, co
   const bool tryGet = (m_pData->method != Move);
   const bool tryMove = (m_pData->method != Get);
 
-  QTcpSocket socket;
+  const QScopedPointer<QTcpSocket> connection(DicomSocket::create());
+  QTcpSocket& socket = *connection;
   if(m_pData->connect(socket, node, problem)) {
     CDicomAssociation association;
     association.setCallingAETitle(m_pData->aeTitle.toLatin1());
@@ -395,8 +403,14 @@ bool CDicomClient::retrieve(const CDicomNode& node, const QJsonObject& match, co
         m_pData->addRetrieved(query.stored());
       } else if(tryMove && CDicomQueryUser::canMove(association)) {
         // the node sends to this application entity: listen for it
-        QTcpServer server;
-        if(server.listen(QHostAddress::Any, m_pData->movePort) == false) {
+        // (a node with TLS connects with TLS, which needs the certificate of the client)
+        DicomSocket::Server server;
+        if(node.usesTls() && m_pData->tls.hasCertificate() == false) {
+          problem = QString("a retrieval with C-MOVE from a node with TLS needs the certificate and the key of the client: the node "
+                            "connects to it");
+        } else if(node.usesTls() && server.setEncryption(m_pData->tls, problem) == false) {
+          // (the problem says why)
+        } else if(server.listen(QHostAddress::Any, m_pData->movePort) == false) {
           problem = QString("cannot listen at the port %1 for the instances of a retrieval with C-MOVE: %2")
                     .arg(m_pData->movePort).arg(server.errorString());
         } else {
@@ -506,7 +520,8 @@ bool CDicomClient::echo(const CDicomNode& node)
 
 #ifdef MEDIO_HAVE_NETWORK
   QString problem;
-  QTcpSocket socket;
+  const QScopedPointer<QTcpSocket> connection(DicomSocket::create());
+  QTcpSocket& socket = *connection;
   if(m_pData->connect(socket, node, problem)) {
     CDicomAssociation association;
     association.setCallingAETitle(m_pData->aeTitle.toLatin1());
