@@ -48,7 +48,9 @@ src/                       # the library
                            # for those of the Enhanced objects); also used by the DICOM extension of NIfTI
                            # network (see docs/dicom-network.md): nodes, the client and the server (CDicomNode,
                            # CDicomClient, CDicomServer: C-ECHO, C-STORE, C-FIND, C-GET, C-MOVE; CDicomTls: the
-                           # settings of connections secured with TLS; CDicomSocket.h, private: the sockets); private: the PDUs of
+                           # settings of connections secured with TLS; CDicomSocket.h, private: the sockets;
+                           # CDicomLocation: "dicom://..." in place of a file name, which CDicomFile retrieves
+                           # when it is opened and sends when a new series is complete); private: the PDUs of
                            # the Upper Layer protocol (CDicomPdu.h), associations of a requestor and an acceptor
                            # (CDicomAssociation, on any QIODevice), messages (CDicomMessage), sending files
                            # (CDicomStorageUser, CDicomStorageFile), receiving them (CDicomStorageProvider), queries
@@ -157,7 +159,7 @@ Run the checks that match the files you touched:
 | --- | --- |
 | Library, examples, tests (C++) | build in Release **and** Debug (`-DCMAKE_BUILD_TYPE=Debug` compiles the `D()` debug output) and run `ctest --test-dir build --output-on-failure` |
 | `src/hdf5/`, the HDF5 build option | additionally build and test with `-DMEDIO_WITH_HDF5=ON` and with `-DMEDIO_WITH_HDF5=OFF` |
-| The network protocol and its services (`CDicomPdu`, `CDicomAssociation`, `CDicomMessage`, `CDicomStorage*`, `CDicomQueryUser`, `CDicomSocket`, `CDicomTls`, `CDicomClient`, `CDicomServer`), `medioDicom`, the network build option | additionally build and test with `-DMEDIO_WITH_NETWORK=ON` and with `-DMEDIO_WITH_NETWORK=OFF`, and run `python3 testsuite/tools/medioDicomInterop.py <build>/bin/medioDicom-<version>` (pynetdicom, pydicom with numpy, pylibjpeg with pylibjpeg-libjpeg, and the programs of DCMTK if they are installed; it uses the loopback interface) |
+| The network protocol and its services (`CDicomPdu`, `CDicomAssociation`, `CDicomMessage`, `CDicomStorage*`, `CDicomQueryUser`, `CDicomSocket`, `CDicomTls`, `CDicomLocation`, `CDicomClient`, `CDicomServer`), series of nodes in `CDicomFile` and `medioConvert`, `medioDicom`, the network build option | additionally build and test with `-DMEDIO_WITH_NETWORK=ON` and with `-DMEDIO_WITH_NETWORK=OFF`, and run `python3 testsuite/tools/medioDicomInterop.py <build>/bin/medioDicom-<version>` (pynetdicom, pydicom with numpy, pylibjpeg with pylibjpeg-libjpeg, and the programs of DCMTK if they are installed; it uses the loopback interface) |
 | Public headers, install rules | `cmake --install build` and build a small program against the installed headers only, also with the CMake package and pkg-config file (`conda.recipe/test`, see the CI step "Use the installed CMake package and pkg-config file") |
 | `python/` or API used by it | build the bindings (`cmake -S python ...`, see `ci.yml`) and run `pytest python/tests`; they are compiled with `-Werror` |
 | Python interface (functions, arguments, return types of `python/src`) | the type stubs are generated from the module: give signatures that would only say `object` with `nb::sig`, extend `python/tests/typing/usage.py` and run `mypy --strict python/tests/typing/usage.py` with the installed package |

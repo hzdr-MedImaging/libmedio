@@ -55,6 +55,11 @@ testsuite/dicom/network/tls: which nodes the program accepts and which it does n
 node that asks for a certificate, sending, queries and retrievals with C-GET and with
 C-MOVE, and "medioDicom receive --tls" with a client of pynetdicom.
 
+medioConvert, the program next to medioDicom, takes series of the archive as its input
+("dicom://ARCHIVE@127.0.0.1:<port>/<study UID>/<series UID>") and a node as its output:
+the files it converts from the archive have to be those it converts from the files of
+the series, and the node has to receive the series it writes into a directory.
+
 The exit code is 0 if all checks passed.
 """
 
@@ -155,6 +160,14 @@ class Node:
 
     def __exit__(self, *args):
         self.server.shutdown()
+
+
+def run_in(environment, tool, *arguments):
+    """Runs a program with these variables of the environment, and none other of libmedio."""
+    variables = dict((name, value) for name, value in os.environ.items() if not name.startswith('MEDIO_DICOM_'))
+    variables.update(environment)
+    done = subprocess.run([tool] + list(arguments), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300, env=variables)
+    return done.returncode, done.stdout.decode(errors='replace'), done.stderr.decode(errors='replace')
 
 
 def run(tool, *arguments):
@@ -814,6 +827,128 @@ def test_tls(tool, data):
         check(code == 0, 'TLS: receive for callers with certificates ended with the exit code %r (%r)' % (code, err))
 
 
+def file_bytes(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def test_locations(tool, data):
+    """medioConvert with series of nodes as its input and a node as its output."""
+    directory, name = os.path.split(tool)
+    convert = os.path.join(directory, name.replace('medioDicom', 'medioConvert'))
+    if 'medioDicom' not in name or not os.path.isfile(convert):
+        print('medioConvert is not next to %s: locations are not tested' % name)
+        return
+    tls = os.path.join(os.path.dirname(os.path.abspath(data)), 'network', 'tls')
+    has_tls = 'with TLS)' in run(tool, '--help')[1]
+
+    names = ('pet-oblique', 'intercepts', 'ct-tilted')
+    datasets = archive_datasets(data, names)
+    study = datasets[0].StudyInstanceUID
+    series_uid = dict((name, dcmread(os.path.join(data, 'series', name, sorted(os.listdir(os.path.join(data, 'series', name)))[0]),
+                                     stop_before_pixels=True).SeriesInstanceUID) for name in names)
+
+    with tempfile.TemporaryDirectory() as work:
+        # (the series of nodes are in temporary directories: the program gets a directory
+        # of its own for them, so that what it leaves is seen)
+        temporary = os.path.join(work, 'tmp')
+        os.mkdir(temporary)
+
+        def run_with(environment, *arguments):
+            variables = {'TMPDIR': temporary, 'TMP': temporary, 'TEMP': temporary}
+            variables.update(environment)
+            return run_in(variables, *arguments)
+
+        # what the series of the directories are converted into
+        reference = {}
+        for name in names:
+            reference[name] = os.path.join(work, name + '.nii')
+            code, out, err = run_with({}, convert, os.path.join(data, 'series', name), reference[name])
+            check(code == 0, 'locations: convert the directory of %s: %r %r' % (name, code, err))
+
+        # the series of the archive: with C-GET, and with C-MOVE to the port the archive knows
+        port = free_port()
+        with Archive(datasets, move_port=port) as archive:
+            for name in names:
+                location = 'dicom://%s/%s/%s' % (archive.name(), study, series_uid[name])
+                target = os.path.join(work, name + '-get.nii')
+                code, out, err = run_with({}, convert, location, target)
+                check(code == 0 and os.path.isfile(target) and file_bytes(target) == file_bytes(reference[name]),
+                      'locations: convert %s from the archive: %r %r' % (name, code, err))
+                target = os.path.join(work, name + '-move.nii')
+                code, out, err = run_with({'MEDIO_DICOM_RETRIEVE': 'move', 'MEDIO_DICOM_MOVE_PORT': str(port)}, convert, location, target)
+                check(code == 0 and os.path.isfile(target) and file_bytes(target) == file_bytes(reference[name]),
+                      'locations: convert %s from the archive with C-MOVE: %r %r' % (name, code, err))
+            # under another AE title the archive does not know where to send
+            target = os.path.join(work, 'stranger.nii')
+            code, out, err = run_with({'MEDIO_DICOM_RETRIEVE': 'move', 'MEDIO_DICOM_MOVE_PORT': str(port),
+                                       'MEDIO_DICOM_AETITLE': 'STRANGER'}, convert,
+                                      'dicom://%s/%s/%s' % (archive.name(), study, series_uid['intercepts']), target)
+            check(code == 1 and 'move destination unknown' in err and not os.path.exists(target),
+                  'locations: C-MOVE as a stranger: %r %r' % (code, err))
+            # a study with several series is none to convert: the error names them
+            code, out, err = run_with({}, convert, 'dicom://%s/%s' % (archive.name(), study), target)
+            check(code == 1 and 'the study has 3 series' in err and all(uid in err for uid in series_uid.values()) and
+                  not os.path.exists(target), 'locations: a study with several series: %r %r' % (code, err))
+            # a series the archive does not have
+            code, out, err = run_with({}, convert, 'dicom://%s/%s/1.2.826.0.1.3680043.8.498.999' % (archive.name(), study), target)
+            check(code == 1 and 'it has none with these UIDs' in err and not os.path.exists(target),
+                  'locations: a series the archive does not have: %r %r' % (code, err))
+
+        # an archive with one series of the study: the study is that series
+        with Archive(archive_datasets(data, ('ct-tilted',))) as archive:
+            target = os.path.join(work, 'study.nii')
+            code, out, err = run_with({}, convert, 'dicom://%s/%s' % (archive.name(), study), target)
+            check(code == 0 and os.path.isfile(target) and file_bytes(target) == file_bytes(reference['ct-tilted']),
+                  'locations: convert the only series of a study: %r %r' % (code, err))
+
+        # with TLS
+        if has_tls:
+            with Archive(datasets, ssl_context=server_context(tls)) as archive:
+                location = 'dicoms://%s/%s/%s' % (archive.name(), study, series_uid['pet-oblique'])
+                target = os.path.join(work, 'tls.nii')
+                code, out, err = run_with({'MEDIO_DICOM_TLS_CA': os.path.join(tls, 'authority.crt')}, convert, location, target)
+                check(code == 0 and os.path.isfile(target) and file_bytes(target) == file_bytes(reference['pet-oblique']),
+                      'locations: convert a series from an archive with TLS: %r %r' % (code, err))
+                target = os.path.join(work, 'untrusted.nii')
+                code, out, err = run_with({}, convert, location, target)
+                check(code == 1 and 'the certificate of the node is not accepted' in err and not os.path.exists(target),
+                      'locations: an archive with TLS that is not trusted: %r %r' % (code, err))
+
+        # a node as the output: it receives the series that is written into a directory
+        for name in ('pet-oblique', 'ct-tilted'):
+            written = os.path.join(work, name + '-written')
+            code, out, err = run_with({}, convert, '-f', 'dicom', reference[name], written)
+            check(code == 0, 'locations: write the series of %s: %r %r' % (name, code, err))
+            expected = sorted((dcmread(os.path.join(written, f)) for f in os.listdir(written)), key=lambda ds: int(ds.InstanceNumber)) \
+                if code == 0 else []
+            with Node() as node:
+                code, out, err = run_with({'MEDIO_DICOM_AETITLE': 'CONVERTER'}, convert, reference[name], 'dicom://' + node.name())
+                check(code == 0 and len(node.stored) == len(expected) and len(expected) > 0,
+                      'locations: send the series of %s to a node: %r %r (%d of %d images)'
+                      % (name, code, err, len(node.stored), len(expected)))
+                received = sorted(node.stored, key=lambda ds: int(ds.InstanceNumber))
+                check(len(set(ds.SeriesInstanceUID for ds in received)) == 1 and len(set(ds.SOPInstanceUID for ds in received)) ==
+                      len(received), 'locations: the images of %s are those of one series' % name)
+                for sent, stored in zip(expected, received):
+                    same = (stored.SOPClassUID == sent.SOPClassUID and stored.Modality == sent.Modality and
+                            stored.StudyInstanceUID == sent.StudyInstanceUID and
+                            list(stored.ImagePositionPatient) == list(sent.ImagePositionPatient) and
+                            list(stored.ImageOrientationPatient) == list(sent.ImageOrientationPatient) and
+                            stored.get('RescaleSlope') == sent.get('RescaleSlope') and
+                            stored.get('RescaleIntercept') == sent.get('RescaleIntercept') and
+                            numpy.array_equal(stored.pixel_array, sent.pixel_array))
+                    check(same, 'locations: the image %s of %s at the node' % (sent.InstanceNumber, name))
+        # a node that takes no PET images: nothing arrives
+        with Node(storage=False) as node:
+            code, out, err = run_with({}, convert, reference['pet-oblique'], 'dicom://' + node.name())
+            check(code == 1 and 'unable to send the series' in err and not node.stored,
+                  'locations: a node that takes no images: %r %r' % (code, err))
+
+        left = os.listdir(temporary)
+        check(not left, 'locations: no temporary directory is left (%r)' % left)
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -827,6 +962,7 @@ def main():
     test_receive(tool, data)
     test_archive(tool, data)
     test_tls(tool, data)
+    test_locations(tool, data)
     print('%d checks, %d failed' % (checks, len(failures)))
     return 1 if failures else 0
 

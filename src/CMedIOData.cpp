@@ -665,8 +665,9 @@ QStringList CMedIOData::fileNames() const
     case CMedIOData::DICOM:
       // the files of the open series, or of the new series written; a series that is not
       // open: the directory or file given
+      // (the location of a series at a node of the network is no file)
       names = static_cast<const CDicomFile*>(this)->seriesFileNames();
-      if(names.isEmpty())
+      if(names.isEmpty() && static_cast<const CDicomFile*>(this)->isRemote() == false)
         names << fileName();
     break;
 

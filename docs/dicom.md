@@ -1105,8 +1105,10 @@ The sections above describe the details.
   the directories of their series (`CDicomServer`, `medioDicom receive`), and
   an archive can be queried and its series retrieved into such directories
   (`CDicomClient::find()` and `retrieve()`, `medioDicom find` and `get`), see
-  [dicom-network.md](dicom-network.md). A node is not yet a source or target
-  of `medioConvert` and of the Python and R packages themselves.
+  [dicom-network.md](dicom-network.md). A series at a node can also stand in
+  place of a file, as `dicom://<AE title>@<host>[:<port>]/<study UID>/<series
+  UID>`: `CMedIODataFactory` and `medioConvert` retrieve it when it is opened,
+  and send a new series to a node given as their target.
 
 **Limits** (not planned):
 

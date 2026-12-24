@@ -40,6 +40,7 @@ target_include_directories(testMedioConvert PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 target_compile_definitions(testMedioConvert PRIVATE __MEDIO_PRIVATE__
                                                     MEDIO_TEST_DATA_DIR="${MEDIO_TEST_DATA_DIR}"
                                                     MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../dicom/data"
+                                                    MEDIO_DICOM_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../dicom/network"
                                                     MEDIO_TOOL_DIR="$<TARGET_FILE_DIR:medioConvert>"
                                                     MEDIO_TOOL_VERSION="${PROJECT_VERSION}"
                                                     MEDIO_TOOL_SUFFIX="${CMAKE_EXECUTABLE_SUFFIX}")
@@ -49,6 +50,11 @@ target_link_libraries(testMedioConvert Qt5::Core
                                        ${CMAKE_PROJECT_NAME}-static
                                        ${RTDEBUG_STATIC_LIB}
 )
+# (series of DICOM nodes: the nodes of the test, over the loopback interface)
+if(MEDIO_HAVE_NETWORK)
+  target_compile_definitions(testMedioConvert PRIVATE MEDIO_HAVE_NETWORK)
+  target_link_libraries(testMedioConvert Qt5::Network)
+endif()
 add_test(NAME medioConvert
          COMMAND testMedioConvert
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}

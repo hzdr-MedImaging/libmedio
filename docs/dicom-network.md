@@ -296,6 +296,78 @@ node offers it and C-MOVE otherwise, `Get` and `Move` take one of them.
   instance`), as is one of which the node could not send everything; what
   came is stored.
 
+## Series of nodes in place of files
+
+A series at a node can stand where libmedio takes the name of a file. Its
+location is
+
+```text
+dicom://<AE title>@<host>[:<port>]/<Study Instance UID>/<Series Instance UID>
+```
+
+and `dicoms://` for a node with TLS (`CDicomLocation`). Everything that opens
+files with `CMedIODataFactory` takes it: the series is retrieved from the node
+when it is opened, and read like the series of a directory.
+
+```cpp
+QScopedPointer<CMedIOData> in(CMedIODataFactory::create(
+    "dicom://PACS@pacs.example.org:104/1.2.3/1.2.3.4"));
+if(in->open(QIODevice::ReadOnly) == false)                    // retrieves the series
+  qWarning() << static_cast<CDicomFile*>(in.data())->openError();
+// readMainHeader(), readVolume(), readAttributes() as with any file
+
+// a new series for the node: sent when it is complete
+QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(
+    "dicom://PACS@pacs.example.org:104"));
+out->open(QIODevice::WriteOnly);
+// writeMainHeader(), writeVolume() ...
+if(static_cast<CDicomFile*>(out.data())->finish() == false)   // sends the series
+  qWarning() << static_cast<CDicomFile*>(out.data())->openError();
+```
+
+```bash
+medioConvert dicom://PACS@pacs.example.org:104/1.2.3/1.2.3.4 pet.nii.gz
+medioConvert result.nii.gz dicom://PACS@pacs.example.org:104
+```
+
+- **Reading:** `open()` retrieves the series into a temporary directory (of
+  `QDir::tempPath()`, i.e. `TMPDIR`), which is removed when the series is
+  closed; `CDicomFile::localDirectory()` names it while it is open. A
+  location with a study only is its series if the study has one, or the one
+  chosen with `setSeriesInstanceUID()`; otherwise the error names the series
+  of the study, which `CDicomFile::seriesOf()` lists as well (both ask the
+  node with C-FIND). A location with also a SOP Instance UID is that image
+  alone. `CMedIODataFactory::identify()` and `create()` do not connect.
+- **Writing:** the location of the node, without UIDs, is the target of a new
+  DICOM series (a node takes no other format). The series is written into a
+  temporary directory as into any other and sent when it is complete, by
+  `finish()` or `close()`; `finish()` tells whether the node has stored all of
+  its images. A series that is aborted (`abort()`), or not completed, is not
+  sent. **What a node has stored cannot be taken back:** if sending fails in
+  the middle, a part of the images is at the node, and the error says how
+  many.
+- **The settings** of these transfers come from the environment, as a program
+  that is given a location has no options for them
+  (`CDicomClient::setFromEnvironment()`):
+
+  | Environment variable | |
+  | --- | --- |
+  | `MEDIO_DICOM_AETITLE` | the AE title of the program (default `LIBMEDIO`) |
+  | `MEDIO_DICOM_TIMEOUT` | the timeout in seconds (default 30) |
+  | `MEDIO_DICOM_RETRIEVE` | `auto` (default), `get` or `move`, see [Retrieving images](#retrieving-images) |
+  | `MEDIO_DICOM_MOVE_PORT` | the port to listen at during C-MOVE (default 11112) |
+  | `MEDIO_DICOM_TLS_CERT`, `MEDIO_DICOM_TLS_KEY` | the certificate of the program and its private key (PEM files) |
+  | `MEDIO_DICOM_TLS_CA` | the certificates that are trusted (a PEM file) |
+  | `MEDIO_DICOM_TLS_VERIFY` | `auto` (default), `peer` or `none`, see [Secured connections](#secured-connections-tls) |
+
+  A value that is not valid is an error when the series is opened. A program
+  can set the client itself instead: `CDicomFile::client()` is the client of
+  the series, to be changed before `open()`.
+- A location is no file: `CMedIOData::fileNames()` is empty for a new series
+  of a node, and `QFileInfo` knows nothing of it. Queries (which series does
+  the archive have?) are the matter of `CDicomClient::find()` and `medioDicom
+  find`.
+
 ## Secured connections (TLS)
 
 DICOM is exchanged without encryption unless the nodes are set up for TLS
@@ -557,9 +629,10 @@ that are there, and
 | Class | |
 | --- | --- |
 | `CDicomNode` | public: AE title, host and port of an application entity, and whether it speaks TLS; `isValid()`, `isValidAETitle()`, `usesTls()`, `toString()`, `fromString()` |
+| `CDicomLocation` | public: the location of a node, or of a study, series or image at it, as text (`dicom://...`): `isLocation()`, `isValid()`, `node()`, the UIDs, `match()` |
 | `CDicomTls` | public: the settings of TLS of a client or server: `setCertificate()`, `setAuthoritiesFile()`, `setPeerVerification()`, `isValid()`, `hasSupport()` |
 | `CDicomSocket.h` | private: the connections: sockets that speak TLS where Qt has it, connecting to a node, the listening side (`DicomSocket::Server`) |
-| `CDicomClient` | public: the application entity of the program that uses services; `echo()`, `send()`, `sentFiles()`, `warnings()`, `find()`, `retrieve()`, `setRetrieveMethod()`, `setMovePort()`, `retrievedFiles()`, `retrievedSeries()`, `error()`, `setTimeout()`, `hasSupport()` |
+| `CDicomClient` | public: the application entity of the program that uses services; `echo()`, `send()`, `sentFiles()`, `warnings()`, `find()`, `retrieve()`, `setRetrieveMethod()`, `setMovePort()`, `retrievedFiles()`, `retrievedSeries()`, `setTls()`, `setFromEnvironment()`, `error()`, `setTimeout()`, `hasSupport()` |
 | `CDicomServer` | public: the application entity of the program that offers services; `setDirectory()`, `setCallers()`, `setCalledAETitleRequired()`, `listen()`, `port()`, `waitForAssociation()`, `serve()`, `receivedFiles()`, `receivedSeries()`, `callingAETitle()`, `error()`, `close()` |
 | `CDicomAssociation` | private: an association on a connection that is made (any `QIODevice`); the requestor: `request()`; the acceptor: `indicate()`, `acceptContext()`, `rejectContext()`, `acknowledge()`, `reject()`; both: `send()`, `sendCommand()`, `sendData()`, `endData()`, `receive()`, `receiveCommand()`, `receiveDataSet()`, `release()`, `abort()` |
 | `CDicomStorageProvider` | private: accepts an association and answers its C-ECHO and C-STORE requests; the files of the instances |
@@ -631,6 +704,14 @@ signed. `testsuite/dicom/testDicomTls.cpp` lets a client and a server of
 libmedio talk over the loopback interface: who accepts whom with which
 settings, and that a series arrives as it was sent.
 
+Series of nodes in place of files are tested in
+`testsuite/dicom/testDicomLocation.cpp`: the locations and the settings of
+the environment, a series that is read from the acceptor of the conversation
+`get` (it has to be the series of the files that acceptor sent), and a new
+series that is written to a server of libmedio, which has to receive the
+series that was written; `testsuite/tools/testMedioConvert.cpp` does the same
+with `medioConvert`.
+
 `testsuite/tools/medioDicomInterop.py` is the test with real nodes: it starts
 nodes of pynetdicom on the loopback interface, lets `medioDicom` verify them
 and send them the files of `testsuite/dicom/data` (every transfer syntax and
@@ -648,15 +729,18 @@ what was retrieved is compared with the files of the series. The same is
 done with TLS, where nodes of pynetdicom secure their connections with the
 TLS of Python: nodes the program accepts and nodes it does not, a node that
 asks for a certificate, sending, queries, C-GET and C-MOVE, and `medioDicom
-receive --tls` with a client of pynetdicom. The CI runs it with the installed
-program.
+receive --tls` with a client of pynetdicom. `medioConvert`, where it is next
+to `medioDicom`, converts series of the archive given as locations (with
+C-GET, C-MOVE and TLS), which have to become the files it makes of the
+directories of the series, and sends new series to a node, which has to
+receive the images it writes into a directory. The CI runs it with the
+installed programs.
 
 ## Limits and open points
 
 **Open points** (the services that build on this protocol):
 
-- **The network in the format independent interface**: a node as the source
-  or the target of `medioConvert` and of the Python and R packages.
+- **The Python and R packages** have no interface to the network yet.
 
 **Limits** (not planned):
 

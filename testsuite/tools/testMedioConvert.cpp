@@ -31,12 +31,20 @@
 
 #include <cmath>
 
+#include "CDicomClient.h"
+#include "CDicomPdu.h"
+#include "CDicomServer.h"
 #include "CHDF5File.h"
 #include "CMedIOData.h"
 #include "CMedIODataFactory.h"
 #include "CMedIOHeader.h"
 #include "CMedIOVolume.h"
 #include "MedIOTestData.h"
+#include "DicomPeer.h"
+
+#include <QJsonDocument>
+#include <QProcessEnvironment>
+#include <QRegularExpression>
 
 namespace {
 
@@ -201,6 +209,8 @@ class TestMedioConvert : public QObject
     void dicomCompression();
     void failedConversion();
     void dicomTargetErrors();
+    void dicomLocations();
+    void dicomNodes();
 
   private:
     QString sourceOf(const Format& format) const;
@@ -237,6 +247,11 @@ void TestMedioConvert::help()
     QCOMPARE(result.exitCode, 0);
     QVERIFY(result.output.contains("<input> <output>") && result.output.contains("--format"));
     QCOMPARE(result.output.contains("(this one was)"), CHDF5File::hasSupport());
+    // series at DICOM nodes of the network
+    QVERIFY(result.output.contains("dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>") &&
+            result.output.contains("MEDIO_DICOM_AETITLE"));
+    QCOMPARE(result.output.contains("(this build has it)"), CDicomClient::hasSupport());
+    QCOMPARE(result.output.contains("(this build has none)"), CDicomClient::hasSupport() == false);
   }
 
   // the names <source>2<target> describe their conversion
@@ -1524,6 +1539,178 @@ void TestMedioConvert::dicomTargetErrors()
   foreach(const QString& file, files)
     QCOMPARE(content(copy.filePath(file)), content(QDir(pet).filePath(file)));
   QCOMPARE(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name), QStringList() << "new" << "pet");
+}
+
+// what is said of locations that are none, in every build: nothing is connected
+void TestMedioConvert::dicomLocations()
+{
+  QVERIFY(QDir(m_tmp.path()).mkpath("locations"));
+  const QDir dir(m_tmp.filePath("locations"));
+  const QString series = QString(MEDIO_DICOM_FIXTURE_DIR) + "/series/intercepts";
+  const QString form = "dicom://<AE title>@<host>[:<port>][/<study UID>[/<series UID>[/<instance UID>]]]";
+
+  struct Case { QStringList arguments; QString message; };
+  QList<Case> cases;
+  Case c;
+  c.arguments = QStringList() << "dicom://nowhere/1.2.3/1.2.3.4" << dir.filePath("a.nii");
+  c.message = "Error: unable to retrieve 'dicom://nowhere/1.2.3/1.2.3.4': 'dicom://nowhere/1.2.3/1.2.3.4' is no location of a "
+              "DICOM node: give it as " + form;
+  cases.append(c);
+  c.arguments = QStringList() << "dicom://PACS@127.0.0.1:1" << dir.filePath("a.nii");
+  c.message = "Error: unable to retrieve 'dicom://PACS@127.0.0.1:1': the location names the node only: a series is read with the "
+              "UIDs of its study and of the series (dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>)";
+  cases.append(c);
+  c.arguments = QStringList() << "dicom://PACS@127.0.0.1:1/1.2.3/series" << dir.filePath("a.nii");
+  c.message = "Error: unable to retrieve 'dicom://PACS@127.0.0.1:1/1.2.3/series': 'series' is no Series Instance UID";
+  cases.append(c);
+  // a node takes DICOM series only
+  c.arguments = QStringList() << "-f" << "nifti" << series << "dicom://PACS@127.0.0.1:1";
+  c.message = "Error: 'dicom://PACS@127.0.0.1:1' is a DICOM node, which takes DICOM series only";
+  cases.append(c);
+  c.arguments = QStringList() << series << "dicom://PACS@127.0.0.1:1/1.2.3";
+  c.message = "Error: unable to create 'dicom://PACS@127.0.0.1:1/1.2.3': a new series is sent to a node: give the location of the "
+              "node, without UIDs (dicom://<AE title>@<host>[:<port>])";
+  cases.append(c);
+  foreach(const Case& one, cases)
+  {
+    const Result result = run(tool("medioConvert"), one.arguments);
+    QVERIFY2(result.exitCode == 1, qPrintable(one.arguments.join(" ")));
+    QVERIFY2(result.error.contains(one.message + "\n"), qPrintable(result.error));
+    QCOMPARE(result.output, QString());
+  }
+  // called as <source>2<target>: a location is a DICOM series, and needs the output
+  Result result = run(tool("dicom2nifti"), QStringList() << "dicom://PACS@127.0.0.1:1/1.2.3/1.2.3.4");
+  QCOMPARE(result.exitCode, 1);
+  QVERIFY2(result.error.contains("Error: the series of a node needs the name of the output\n"), qPrintable(result.error));
+  result = run(tool("interfile2nifti"), QStringList() << "dicom://PACS@127.0.0.1:1/1.2.3/1.2.3.4" << dir.filePath("a.nii"));
+  QCOMPARE(result.exitCode, 1);
+  QVERIFY2(result.error.contains("is no interfile file (it is a dicom file)"), qPrintable(result.error));
+
+#ifndef MEDIO_HAVE_NETWORK
+  result = run(tool("medioConvert"), QStringList() << "dicom://PACS@127.0.0.1:1/1.2.3/1.2.3.4" << dir.filePath("a.nii"));
+  QCOMPARE(result.exitCode, 1);
+  QVERIFY2(result.error.contains("Error: unable to retrieve 'dicom://PACS@127.0.0.1:1/1.2.3/1.2.3.4': this build of libmedio has "
+                                 "no network support\n"), qPrintable(result.error));
+  result = run(tool("medioConvert"), QStringList() << series << "dicom://PACS@127.0.0.1:1");
+  QCOMPARE(result.exitCode, 1);
+  QVERIFY2(result.error.contains("Error: unable to create 'dicom://PACS@127.0.0.1:1': this build of libmedio has no network "
+                                 "support\n"), qPrintable(result.error));
+#endif
+  QVERIFY(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+}
+
+// A series of a node is converted like the series of the directory with its files, and a
+// conversion into a node sends the new series to it.
+void TestMedioConvert::dicomNodes()
+{
+#ifndef MEDIO_HAVE_NETWORK
+  QSKIP("built without network support");
+#else
+  QVERIFY(QDir(m_tmp.path()).mkpath("nodes"));
+  const QDir dir(m_tmp.filePath("nodes"));
+  const QString fixtures = QString(MEDIO_DICOM_FIXTURE_DIR) + "/series";
+  const QString study = "1.2.826.0.1.3680043.8.498.100";
+
+  // the conversation "get" of pynetdicom (testsuite/dicom/network): its acceptor sends
+  // the three images of the series "intercepts"
+  QFile file(QString(MEDIO_DICOM_NETWORK_DIR) + "/conversations.json");
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  const QJsonArray pdus = QJsonDocument::fromJson(file.readAll()).object().value("conversations").toObject().value("get").toArray();
+  QCOMPARE(pdus.size(), 19);
+
+  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+  foreach(const QString& name, environment.keys())
+  {
+    if(name.startsWith("MEDIO_DICOM_"))
+      environment.remove(name);
+  }
+  environment.insert("MEDIO_DICOM_AETITLE", "REQUESTOR");
+  environment.insert("MEDIO_DICOM_RETRIEVE", "get");
+  environment.insert("MEDIO_DICOM_TIMEOUT", "20");
+
+  {
+    Peer peer;
+    for(int i = 0; i < pdus.size(); i++)
+    {
+      const QByteArray bytes = QByteArray::fromHex(pdus.at(i).toObject().value("hex").toString().toLatin1());
+      if(pdus.at(i).toObject().value("from").toString() == "requestor")
+        peer.expect(static_cast<DicomPdu::Type>(bytes[0]));
+      else
+        peer.answer(bytes);
+    }
+    const quint16 port = peer.listen();
+    QVERIFY(port != 0);
+    const QString location = QString("dicom://ACCEPTOR@127.0.0.1:%1/%2/%2.5").arg(port).arg(study);
+
+    QProcess process;
+    process.setProcessEnvironment(environment);
+    process.start(tool("medioConvert"), QStringList() << location << dir.filePath("node.nii"));
+    QVERIFY(process.waitForFinished(120000));
+    const QString error = QString::fromLocal8Bit(process.readAllStandardError());
+    QVERIFY2(process.exitCode() == 0, qPrintable(error));
+    QCOMPARE(QString::fromLocal8Bit(process.readAllStandardOutput()).replace("\r\n", "\n"),
+             QString("%1 -> %2\n").arg(location, dir.filePath("node.nii")));
+    QVERIFY(peer.wait(30000));
+    QVERIFY2(peer.problems().isEmpty(), qPrintable(peer.problems().join("\n")));
+
+    // the file of the series of the directory, byte for byte
+    const Result reference = run(tool("medioConvert"), QStringList() << fixtures + "/intercepts" << dir.filePath("directory.nii"));
+    QVERIFY2(reference.exitCode == 0, qPrintable(reference.error));
+    QVERIFY(content(dir.filePath("node.nii")).isEmpty() == false);
+    QVERIFY(content(dir.filePath("node.nii")) == content(dir.filePath("directory.nii")));
+  }
+
+  // into a node: a server of libmedio receives the new series, which is the image
+  {
+    QVERIFY(dir.mkpath("received"));
+    CDicomServer server("STORE");
+    server.setDirectory(dir.filePath("received"));
+    QVERIFY2(server.listen(0, "127.0.0.1"), qPrintable(server.error()));
+    const QString location = QString("dicom://STORE@127.0.0.1:%1").arg(server.port());
+
+    QProcess process;
+    process.setProcessEnvironment(environment);
+    process.start(tool("medioConvert"), QStringList() << fixtures + "/pet-oblique" << location);
+    QVERIFY(server.waitForAssociation(120000));
+    QVERIFY2(server.serve(), qPrintable(server.error()));
+    QVERIFY(process.waitForFinished(120000));
+    const QString error = QString::fromLocal8Bit(process.readAllStandardError());
+    QVERIFY2(process.exitCode() == 0, qPrintable(error));
+    QCOMPARE(QString::fromLocal8Bit(process.readAllStandardOutput()).replace("\r\n", "\n"),
+             QString("%1 -> %2\n").arg(fixtures + "/pet-oblique", location));
+    QCOMPARE(server.callingAETitle(), QString("REQUESTOR"));
+    QCOMPARE(server.receivedFiles().size(), 8);
+    QCOMPARE(server.receivedSeries().size(), 1);
+    QCOMPARE(difference(fixtures + "/pet-oblique", server.receivedSeries().first(), CMedIOData::DICOM), QString());
+  }
+
+  // a node that is not there: nothing is written anywhere
+  {
+    quint16 port = 0;
+    {
+      QTcpServer free;
+      QVERIFY(free.listen(QHostAddress::LocalHost, 0));
+      port = free.serverPort();
+    }
+    QProcess process;
+    process.setProcessEnvironment(environment);
+    process.start(tool("medioConvert"), QStringList() << QString("dicom://PACS@127.0.0.1:%1/1.2.3/1.2.3.4").arg(port)
+                                                      << dir.filePath("nothing.nii"));
+    QVERIFY(process.waitForFinished(120000));
+    QCOMPARE(process.exitCode(), 1);
+    const QString error = QString::fromLocal8Bit(process.readAllStandardError());
+    QVERIFY2(error.contains(QString("Error: unable to retrieve 'dicom://PACS@127.0.0.1:%1/1.2.3/1.2.3.4': PACS@127.0.0.1:%1: cannot "
+                                    "connect: ").arg(port)), qPrintable(error));
+    QVERIFY(QFileInfo::exists(dir.filePath("nothing.nii")) == false);
+
+    process.start(tool("medioConvert"), QStringList() << fixtures + "/intercepts" << QString("dicom://PACS@127.0.0.1:%1").arg(port));
+    QVERIFY(process.waitForFinished(120000));
+    QCOMPARE(process.exitCode(), 1);
+    const QString sendError = QString::fromLocal8Bit(process.readAllStandardError());
+    QVERIFY2(sendError.contains(QString("Error: unable to send the series to 'dicom://PACS@127.0.0.1:%1': PACS@127.0.0.1:%1: cannot "
+                                        "connect: ").arg(port)), qPrintable(sendError));
+  }
+#endif
 }
 
 QTEST_GUILESS_MAIN(TestMedioConvert)

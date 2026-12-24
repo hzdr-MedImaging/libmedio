@@ -32,6 +32,7 @@
 #include "CInterfileFile.h"
 #include "CHDF5File.h"
 #include "CDicomFile.h"
+#include "CDicomLocation.h"
 
 #include <QFileInfo>
 
@@ -48,7 +49,10 @@ CMedIOData::Format CMedIODataFactory::identify(const QString& fileName)
   // Interfile before Philips and NIfTI: Interfile uses their file name extensions
   // (.img, .hdr) and is identified by its content.
   // DICOM files without the prefix last: they are recognized by the start of their data set
-  if(CHDF5File::isOfType(fileName))
+  // (the location of a series at a DICOM node is no file: nothing is looked at)
+  if(CDicomLocation::isLocation(fileName))
+    result = CMedIOData::DICOM;
+  else if(CHDF5File::isOfType(fileName))
     result = CMedIOData::HDF5;
   else if(CDicomFile::hasDicomPrefix(fileName))
     result = CMedIOData::DICOM;
@@ -85,7 +89,11 @@ CMedIOData* CMedIODataFactory::create(const QString& fileName) {
   CMedIOData* mData;
 
   // here we check for our different main data formats 
-  if((mData = CHDF5File::createFromFile(fileName)))
+  // (the location of a series at a DICOM node first: it is no file, and it is
+  // retrieved when it is opened)
+  if(CDicomLocation::isLocation(fileName))
+    mData = new CDicomFile(fileName);
+  else if((mData = CHDF5File::createFromFile(fileName)))
     D("HDF5 file found");
   else if(CDicomFile::hasDicomPrefix(fileName) && (mData = CDicomFile::createFromFile(fileName)))
     D("DICOM series found");
@@ -122,7 +130,10 @@ CMedIOData::Format CMedIODataFactory::formatOfFileName(const QString& fileName)
   const QString name = QFileInfo(fileName).fileName().toLower();
   CMedIOData::Format result = CMedIOData::Unknown;
 
-  if(name.endsWith(".v"))
+  // (a DICOM node of the network takes a DICOM series)
+  if(CDicomLocation::isLocation(fileName))
+    result = CMedIOData::DICOM;
+  else if(name.endsWith(".v"))
     result = CMedIOData::ECAT;
   else if(name.endsWith(".nii") || name.endsWith(".nii.gz") || name.endsWith(".hdr") || name.endsWith(".hdr.gz"))
     result = CMedIOData::NIFTI;
@@ -147,6 +158,12 @@ CMedIOData* CMedIODataFactory::createForWriting(const QString& fileName, CMedIOD
     format = formatOfFileName(fileName);
 
   CMedIOData* result = NULL;
+  if(CDicomLocation::isLocation(fileName) && format != CMedIOData::DICOM)
+  {
+    E("a DICOM node takes DICOM series only, not files of the data format %d", static_cast<int>(format));
+    RETURN(result);
+    return result;
+  }
   switch(format)
   {
     case CMedIOData::ECAT:

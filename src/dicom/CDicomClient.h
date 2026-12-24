@@ -115,6 +115,23 @@ class CDicomClient
     CDicomTls tls() const;
     void setTls(const CDicomTls& tls);
 
+    //! @brief Take the settings the environment gives, as the series of a location are
+    //!        retrieved and sent with (see CDicomLocation, CDicomFile): programs that are
+    //!        given a location need no options for them. The environment variables:
+    //!        - MEDIO_DICOM_AETITLE: the AE title of the client
+    //!        - MEDIO_DICOM_TIMEOUT: the timeout in seconds
+    //!        - MEDIO_DICOM_RETRIEVE: how images are retrieved: auto, get or move
+    //!        - MEDIO_DICOM_MOVE_PORT: the port to listen at during C-MOVE
+    //!        - MEDIO_DICOM_TLS_CERT, MEDIO_DICOM_TLS_KEY: the certificate of the client
+    //!          and its private key (PEM files)
+    //!        - MEDIO_DICOM_TLS_CA: the certificates that are trusted (a PEM file)
+    //!        - MEDIO_DICOM_TLS_VERIFY: auto, peer or none (see CDicomTls::PeerVerification)
+    //!
+    //!        A variable that is not set or empty leaves its setting as it is.
+    //! @param error which variable has a value that is not valid
+    //! @return false if one has: no setting is changed then
+    bool setFromEnvironment(QString* error = NULL);
+
     //! @brief verify the communication with a node (C-ECHO): connect, request an
     //!        association for the Verification SOP class, send a C-ECHO request, await
     //!        the response and release the association

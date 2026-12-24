@@ -266,6 +266,65 @@ QStringList CDicomClient::warnings() const
   return m_pData->warnings;
 }
 
+bool CDicomClient::setFromEnvironment(QString* error)
+{
+  ENTER();
+
+  const QString title = QString::fromLocal8Bit(qgetenv("MEDIO_DICOM_AETITLE"));
+  const QString seconds = QString::fromLocal8Bit(qgetenv("MEDIO_DICOM_TIMEOUT")).trimmed();
+  const QString method = QString::fromLocal8Bit(qgetenv("MEDIO_DICOM_RETRIEVE")).trimmed().toLower();
+  const QString port = QString::fromLocal8Bit(qgetenv("MEDIO_DICOM_MOVE_PORT")).trimmed();
+  const QString certificate = QString::fromLocal8Bit(qgetenv("MEDIO_DICOM_TLS_CERT"));
+  const QString key = QString::fromLocal8Bit(qgetenv("MEDIO_DICOM_TLS_KEY"));
+  const QString authorities = QString::fromLocal8Bit(qgetenv("MEDIO_DICOM_TLS_CA"));
+  const QString verify = QString::fromLocal8Bit(qgetenv("MEDIO_DICOM_TLS_VERIFY")).trimmed().toLower();
+
+  // everything is checked before anything is set
+  QString problem;
+  QString why;
+  bool ok = true;
+  const double timeout = seconds.isEmpty() ? 0.0 : seconds.toDouble(&ok);
+  bool isPort = true;
+  const uint movePort = port.isEmpty() ? 0 : port.toUInt(&isPort);
+  if(title.isEmpty() == false && CDicomNode::isValidAETitle(title, &why) == false)
+    problem = QString("MEDIO_DICOM_AETITLE: '%1' cannot be an AE title: %2").arg(title, why);
+  else if(ok == false || (seconds.isEmpty() == false && (!(timeout > 0.0) || timeout > 86400.0)))
+    problem = QString("MEDIO_DICOM_TIMEOUT: '%1' is no number of seconds (more than 0, at most 86400)").arg(seconds);
+  else if(method.isEmpty() == false && method != "auto" && method != "get" && method != "move")
+    problem = QString("MEDIO_DICOM_RETRIEVE: '%1' is no method (auto, get or move)").arg(method);
+  else if(isPort == false || (port.isEmpty() == false && (movePort == 0 || movePort > 65535)))
+    problem = QString("MEDIO_DICOM_MOVE_PORT: '%1' is no port (1 to 65535)").arg(port);
+  else if(verify.isEmpty() == false && verify != "auto" && verify != "peer" && verify != "none")
+    problem = QString("MEDIO_DICOM_TLS_VERIFY: '%1' is none of auto, peer and none").arg(verify);
+  else if(certificate.isEmpty() != key.isEmpty())
+    problem = QString("MEDIO_DICOM_TLS_CERT and MEDIO_DICOM_TLS_KEY: the certificate and its private key are given together");
+
+  if(problem.isEmpty()) {
+    if(title.isEmpty() == false)
+      setAETitle(title);
+    if(seconds.isEmpty() == false)
+      setTimeout(static_cast<int>(timeout * 1000.0 + 0.5));
+    if(method.isEmpty() == false)
+      setRetrieveMethod(method == "get" ? Get : method == "move" ? Move : Automatic);
+    if(port.isEmpty() == false)
+      setMovePort(static_cast<quint16>(movePort));
+    CDicomTls settings = tls();
+    if(certificate.isEmpty() == false)
+      settings.setCertificate(certificate, key);
+    if(authorities.isEmpty() == false)
+      settings.setAuthoritiesFile(authorities);
+    if(verify.isEmpty() == false)
+      settings.setPeerVerification(verify == "peer" ? CDicomTls::VerifyPeer : verify == "none" ? CDicomTls::VerifyNone
+                                                                                               : CDicomTls::AutoVerifyPeer);
+    setTls(settings);
+  } else if(error != NULL) {
+    *error = problem;
+  }
+
+  RETURN(problem.isEmpty());
+  return problem.isEmpty();
+}
+
 CDicomTls CDicomClient::tls() const
 {
   return m_pData->tls;

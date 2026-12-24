@@ -18,8 +18,9 @@
 - [DICOM network](dicom-network.md): the network protocol of DICOM (PS3.8,
   PS3.7), verifying a node (C-ECHO), sending files to it and receiving files
   from nodes (C-STORE), querying an archive and retrieving images from it
-  (C-FIND, C-GET, C-MOVE), connections secured with TLS, the command line tool
-  `medioDicom`, what is sent and what is understood
+  (C-FIND, C-GET, C-MOVE), series of nodes in place of files (`dicom://...`),
+  connections secured with TLS, the command line tool `medioDicom`, what is
+  sent and what is understood
 - [Python: pmedio](python.md): `load()`/`save()`, `open()`/`create()`, nibabel
   images, the legacy ECAT7 interface, installation
 - [R: Rmedio](../r/README.md)

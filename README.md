@@ -207,7 +207,10 @@ with the module Qt5Network libmedio talks the network protocol of DICOM: it
 verifies a node, sends DICOM files to it, queries it and retrieves images
 from it (`CDicomClient::echo()`, `send()`, `find()` and `retrieve()`) and
 receives the files nodes send (`CDicomServer`), with connections secured with
-TLS where the nodes have it, also as the program `medioDicom`, see
+TLS where the nodes have it, also as the program `medioDicom`. A series at a
+node can stand in place of a file
+(`dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>`), e.g. as the
+input of `medioConvert`, and a node as the target of a new DICOM series, see
 [docs/dicom-network.md](docs/dicom-network.md). `CDicomClient::hasSupport()` and
 `libmedio_HAS_NETWORK` of the CMake package tell whether a build has it.
 
@@ -284,7 +287,7 @@ local build with `make conda`). Details:
 - [Format independent header attributes](docs/header-attributes.md)
 - [Conversion to and from NIfTI](docs/nifti.md): command line tools, metadata, JSON and DICOM extensions
 - [DICOM](docs/dicom.md): reading image series, writing PET, CT and MR series (a file per slice, or one multi-frame image)
-- [DICOM network](docs/dicom-network.md): the network protocol of DICOM, verifying a node (C-ECHO), sending and receiving files (C-STORE), querying and retrieving (C-FIND, C-GET, C-MOVE), TLS, `medioDicom`
+- [DICOM network](docs/dicom-network.md): the network protocol of DICOM, verifying a node (C-ECHO), sending and receiving files (C-STORE), querying and retrieving (C-FIND, C-GET, C-MOVE), series of nodes in place of files (`dicom://...`), TLS, `medioDicom`
 - [Python: pmedio](docs/python.md): `load()`/`save()`, `open()`/`create()`, nibabel, the legacy ECAT7 interface
 - [R: Rmedio](r/README.md)
 - The public headers in `src/` document the C++ API in detail, e.g.
