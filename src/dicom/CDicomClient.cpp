@@ -25,24 +25,31 @@
 #include "CDicomAssociation.h"
 #include "CDicomInstance.h"
 #include "CDicomMessage.h"
+#include "CDicomQueryUser.h"
 #include "CDicomStorageFile.h"
+#include "CDicomStorageProvider.h"
 #include "CDicomStorageUser.h"
 
 #include <QDir>
 #include <QFileInfo>
 
 #ifdef MEDIO_HAVE_NETWORK
+#include <QScopedPointer>
+#include <QTcpServer>
 #include <QTcpSocket>
 #endif
 
 #include <rtdebug.h>
 
 const int CDicomClient::DefaultTimeout;
+const quint16 CDicomClient::DefaultMovePort;
 
 class CDicomClientPrivate
 {
   public:
-    CDicomClientPrivate() : timeout(CDicomClient::DefaultTimeout), messageId(0) { }
+    CDicomClientPrivate()
+      : timeout(CDicomClient::DefaultTimeout), messageId(0), method(CDicomClient::Automatic),
+        movePort(CDicomClient::DefaultMovePort) { }
 
     // checks the client and the node; false with the error
     bool check(const CDicomNode& node);
@@ -59,7 +66,23 @@ class CDicomClientPrivate
     quint16 messageId;   // of the message sent last
     QStringList sent;
     QStringList warnings;
+    CDicomClient::RetrieveMethod method;
+    quint16 movePort;
+    QStringList retrievedFiles;
+    QStringList retrievedSeries;
+
+    // what was stored, as files and the directories of their series
+    void addRetrieved(const QList<CDicomStorageProvider::Stored>& stored);
 };
+
+void CDicomClientPrivate::addRetrieved(const QList<CDicomStorageProvider::Stored>& stored)
+{
+  foreach(const CDicomStorageProvider::Stored& instance, stored) {
+    retrievedFiles.append(instance.fileName);
+    if(retrievedSeries.contains(instance.seriesDirectory) == false)
+      retrievedSeries.append(instance.seriesDirectory);
+  }
+}
 
 #ifdef MEDIO_HAVE_NETWORK
 namespace {
@@ -69,6 +92,44 @@ quint16 nextMessageId(quint16 id)
 {
   return static_cast<quint16>(id == 0xFFFF ? 1 : id + 1);
 }
+
+// The receiver of a retrieval with C-MOVE: serves the associations the node requests
+// at the port of the client, and stores what they bring.
+class MoveListener : public CDicomQueryUser::Listener
+{
+  public:
+    MoveListener(QTcpServer& server, const QString& aeTitle, const QString& directory, int timeout)
+      : m_server(server), m_aeTitle(aeTitle), m_directory(directory), m_timeout(timeout) { }
+
+    bool serve(int msecs)
+    {
+      if(m_server.hasPendingConnections() == false && m_server.waitForNewConnection(msecs) == false)
+        return false;
+      QScopedPointer<QTcpSocket> socket(m_server.nextPendingConnection());
+      if(socket.isNull())
+        return false;
+      socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
+
+      CDicomStorageProvider provider;
+      provider.setAETitle(m_aeTitle.toLatin1());
+      provider.setDirectory(m_directory);
+      provider.setTimeout(m_timeout);
+      if(provider.serve(socket.data()) == false)
+        problems.append(provider.error());
+      stored.append(provider.stored());
+      socket->abort();
+      return true;
+    }
+
+    QList<CDicomStorageProvider::Stored> stored;
+    QStringList problems;
+
+  private:
+    QTcpServer& m_server;
+    QString m_aeTitle;
+    QString m_directory;
+    int m_timeout;
+};
 
 } // namespace
 #endif
@@ -207,6 +268,176 @@ QStringList CDicomClient::sentFiles() const
 QStringList CDicomClient::warnings() const
 {
   return m_pData->warnings;
+}
+
+CDicomClient::RetrieveMethod CDicomClient::retrieveMethod() const
+{
+  return m_pData->method;
+}
+
+void CDicomClient::setRetrieveMethod(RetrieveMethod method)
+{
+  m_pData->method = method;
+}
+
+quint16 CDicomClient::movePort() const
+{
+  return m_pData->movePort;
+}
+
+void CDicomClient::setMovePort(quint16 port)
+{
+  m_pData->movePort = port;
+}
+
+QStringList CDicomClient::retrievedFiles() const
+{
+  return m_pData->retrievedFiles;
+}
+
+QStringList CDicomClient::retrievedSeries() const
+{
+  return m_pData->retrievedSeries;
+}
+
+bool CDicomClient::find(const CDicomNode& node, Level level, const QJsonObject& keys, QList<QJsonObject>& matches, int limit)
+{
+  ENTER();
+  bool result = false;
+
+  m_pData->error = QString();
+  matches.clear();
+
+  // the keys are checked first: nothing is connected for a query that cannot be made
+  const CDicomQueryUser::Level queryLevel = (level == Series) ? CDicomQueryUser::Series
+                                          : (level == Image) ? CDicomQueryUser::Image : CDicomQueryUser::Study;
+  QByteArray encoded;
+  QString problem;
+  if(CDicomQueryUser::identifier(queryLevel, keys, false, encoded, problem) == false) {
+    m_pData->error = problem;
+    RETURN(result);
+    return result;
+  }
+  if(m_pData->check(node) == false) {
+    RETURN(result);
+    return result;
+  }
+
+#ifdef MEDIO_HAVE_NETWORK
+  QTcpSocket socket;
+  if(m_pData->connect(socket, node, problem)) {
+    CDicomAssociation association;
+    association.setCallingAETitle(m_pData->aeTitle.toLatin1());
+    association.setCalledAETitle(node.aeTitle().toLatin1());
+    association.setTimeout(m_pData->timeout);
+    CDicomQueryUser::addFindContext(association);
+    if(association.request(&socket) == false) {
+      problem = association.error();
+    } else {
+      CDicomQueryUser query;
+      result = query.find(association, queryLevel, keys, limit, matches, problem);
+      if(association.isEstablished() && association.release() == false && result)
+        W("%s: %s", qPrintable(node.toString()), qPrintable(association.error()));
+    }
+    socket.abort();
+  }
+  if(result == false)
+    m_pData->error = QString("%1: %2").arg(node.toString(), problem);
+#else
+  Q_UNUSED(limit);
+#endif
+
+  RETURN(result);
+  return result;
+}
+
+bool CDicomClient::retrieve(const CDicomNode& node, const QJsonObject& match, const QString& directory)
+{
+  ENTER();
+  bool result = false;
+
+  m_pData->error = QString();
+  m_pData->retrievedFiles.clear();
+  m_pData->retrievedSeries.clear();
+
+  // what is asked for is checked first: nothing is connected for what cannot be done
+  CDicomQueryUser::Level level = CDicomQueryUser::Study;
+  QJsonObject keys;
+  QString problem;
+  if(CDicomQueryUser::retrieveKeys(match, level, keys, problem) == false)
+    m_pData->error = problem;
+  else if(directory.isEmpty())
+    m_pData->error = QString("a retrieval needs the directory to store the instances in");
+  else if(QDir().mkpath(directory) == false)
+    m_pData->error = QString("the directory %1 cannot be created").arg(directory);
+  if(m_pData->error.isEmpty() == false || m_pData->check(node) == false) {
+    RETURN(result);
+    return result;
+  }
+
+#ifdef MEDIO_HAVE_NETWORK
+  const bool tryGet = (m_pData->method != Move);
+  const bool tryMove = (m_pData->method != Get);
+
+  QTcpSocket socket;
+  if(m_pData->connect(socket, node, problem)) {
+    CDicomAssociation association;
+    association.setCallingAETitle(m_pData->aeTitle.toLatin1());
+    association.setCalledAETitle(node.aeTitle().toLatin1());
+    association.setTimeout(m_pData->timeout);
+    CDicomQueryUser::addRetrieveContexts(association, tryGet, tryMove);
+    if(association.request(&socket) == false) {
+      problem = association.error();
+    } else {
+      CDicomQueryUser query;
+      if(tryGet && CDicomQueryUser::canGet(association)) {
+        result = query.get(association, match, directory, node.aeTitle().toLatin1(), problem);
+        m_pData->addRetrieved(query.stored());
+      } else if(tryMove && CDicomQueryUser::canMove(association)) {
+        // the node sends to this application entity: listen for it
+        QTcpServer server;
+        if(server.listen(QHostAddress::Any, m_pData->movePort) == false) {
+          problem = QString("cannot listen at the port %1 for the instances of a retrieval with C-MOVE: %2")
+                    .arg(m_pData->movePort).arg(server.errorString());
+        } else {
+          MoveListener listener(server, m_pData->aeTitle, directory, m_pData->timeout);
+          result = query.move(association, match, m_pData->aeTitle.toLatin1(), listener, m_pData->timeout, problem);
+          m_pData->addRetrieved(listener.stored);
+          if(result == false && listener.problems.isEmpty() == false)
+            problem += QString("; %1").arg(listener.problems.join("; "));
+          // What the node says it sent has to have arrived here: a node sends to the
+          // address it has for the AE title, which may be another one.
+          const int sent = qMax(0, query.completed()) + qMax(0, query.warnings());
+          if(result && listener.stored.size() < sent) {
+            result = false;
+            problem = QString("the node reports %1 instances sent, of which %2 arrived here: is the AE title %3 entered at the "
+                              "node with the address of this host and the port %4?")
+                      .arg(sent).arg(listener.stored.size()).arg(m_pData->aeTitle).arg(m_pData->movePort);
+          }
+        }
+      } else if(m_pData->method == Get) {
+        problem = QString("the node does not offer retrievals with C-GET");
+      } else if(m_pData->method == Move) {
+        problem = QString("the node does not offer retrievals with C-MOVE");
+      } else {
+        problem = QString("the node offers no retrievals (neither C-GET nor C-MOVE of the Study Root Query/Retrieve Information Model)");
+      }
+
+      if(result && m_pData->retrievedFiles.isEmpty()) {
+        result = false;
+        problem = QString("the node sent no instance: it has none with these UIDs");
+      }
+      if(association.isEstablished() && association.release() == false && result)
+        W("%s: %s", qPrintable(node.toString()), qPrintable(association.error()));
+    }
+    socket.abort();
+  }
+  if(result == false)
+    m_pData->error = QString("%1: %2").arg(node.toString(), problem);
+#endif
+
+  RETURN(result);
+  return result;
 }
 
 bool CDicomClient::send(const CDicomNode& node, const QString& path)

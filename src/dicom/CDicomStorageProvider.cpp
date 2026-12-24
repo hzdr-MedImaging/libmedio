@@ -278,6 +278,20 @@ bool CDicomStorageProvider::serve(QIODevice* device)
   return result;
 }
 
+bool CDicomStorageProvider::store(CDicomAssociation& association, const CDicomMessage& request, const QByteArray& source)
+{
+  m_callingAETitle = source;
+  return store(association, request);
+}
+
+void CDicomStorageProvider::clear()
+{
+  m_callingAETitle.clear();
+  m_stored.clear();
+  m_echoes = 0;
+  m_error.clear();
+}
+
 bool CDicomStorageProvider::store(CDicomAssociation& association, const CDicomMessage& request)
 {
   ENTER();

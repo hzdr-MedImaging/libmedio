@@ -49,6 +49,13 @@ class Peer : public QThread
     void expect(DicomPdu::Type type) { m_steps.append(Step(true, type, QByteArray())); }
     //! the next PDU is this one of the acceptor
     void answer(const QByteArray& pdu) { m_steps.append(Step(false, DicomPdu::Abort, pdu)); }
+    //! go on when something else has happened: when the semaphore can be acquired
+    void waitFor(QSemaphore* semaphore)
+    {
+      Step step(false, DicomPdu::Abort, QByteArray());
+      step.semaphore = semaphore;
+      m_steps.append(step);
+    }
     //! close the connection as soon as it is made
     void closeAtOnce() { m_closeAtOnce = true; }
     //! send the answers in pieces of this size
@@ -89,7 +96,12 @@ class Peer : public QThread
       }
 
       foreach(const Step& step, m_steps) {
-        if(step.fromRequestor) {
+        if(step.semaphore != NULL) {
+          if(step.semaphore->tryAcquire(1, 60000) == false) {
+            m_problems.append("what the script waits for did not happen");
+            break;
+          }
+        } else if(step.fromRequestor) {
           QByteArray pdu;
           if(readPdu(socket, pdu, 20000) == false) {
             m_problems.append(QString("no %1 was read").arg(DicomPdu::typeName(step.type)));
@@ -120,10 +132,11 @@ class Peer : public QThread
 
   private:
     struct Step {
-      Step(bool r, DicomPdu::Type t, const QByteArray& p) : fromRequestor(r), type(t), pdu(p) { }
+      Step(bool r, DicomPdu::Type t, const QByteArray& p) : fromRequestor(r), type(t), pdu(p), semaphore(NULL) { }
       bool fromRequestor;
       DicomPdu::Type type;
       QByteArray pdu;
+      QSemaphore* semaphore;
     };
 
     static bool readBytes(QTcpSocket* socket, int count, QByteArray& data, int msecs)

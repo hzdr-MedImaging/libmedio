@@ -113,6 +113,15 @@ class CDicomStorageProvider
     //!        dots, components that are not empty
     static bool isValidUID(const QByteArray& uid);
 
+    //! @brief Answer a C-STORE request whose command set was read from an association:
+    //!        read its data set, store it as serve() does and send the response. For
+    //!        the instances a node sends over an association the application requested
+    //!        (C-GET); stored() counts them, until clear().
+    //! @param source the AE title of the node, for the file meta information
+    //! @return false if the association ended
+    bool store(CDicomAssociation& association, const CDicomMessage& request, const QByteArray& source);
+    void clear();
+
   private:
     // answers a C-STORE request whose command was read; false if the association ended
     bool store(CDicomAssociation& association, const CDicomMessage& request);

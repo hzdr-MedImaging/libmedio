@@ -1102,9 +1102,11 @@ The sections above describe the details.
 - **Network.** Series are read from and written to directories and files.
   The files of a series can be sent to a node of the network
   (`CDicomClient::send()`, `medioDicom send`) and received from nodes into
-  the directories of their series (`CDicomServer`, `medioDicom receive`), see
-  [dicom-network.md](dicom-network.md); retrieving images from an archive is
-  an open point there.
+  the directories of their series (`CDicomServer`, `medioDicom receive`), and
+  an archive can be queried and its series retrieved into such directories
+  (`CDicomClient::find()` and `retrieve()`, `medioDicom find` and `get`), see
+  [dicom-network.md](dicom-network.md). A node is not yet a source or target
+  of `medioConvert` and of the Python and R packages themselves.
 
 **Limits** (not planned):
 

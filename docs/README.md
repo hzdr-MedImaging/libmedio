@@ -17,8 +17,9 @@
   and multi-frame images, the attributes of a series, limits and open points
 - [DICOM network](dicom-network.md): the network protocol of DICOM (PS3.8,
   PS3.7), verifying a node (C-ECHO), sending files to it and receiving files
-  from nodes (C-STORE), the command line tool `medioDicom`, what is sent and
-  what is understood
+  from nodes (C-STORE), querying an archive and retrieving images from it
+  (C-FIND, C-GET, C-MOVE), the command line tool `medioDicom`, what is sent
+  and what is understood
 - [Python: pmedio](python.md): `load()`/`save()`, `open()`/`create()`, nibabel
   images, the legacy ECAT7 interface, installation
 - [R: Rmedio](../r/README.md)

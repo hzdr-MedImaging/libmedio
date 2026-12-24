@@ -149,6 +149,7 @@ class TestDicomNetwork : public QObject
       QJsonObject commandSet;   // their elements as pynetdicom reads them
       QJsonObject dataSetElements;
       int dataSetLength;
+      bool implicitVR;          // the transfer syntax of its presentation context
     };
     QList<Sent> messages(const QString& name, const QString& from) const;
     // compares the command set of a message and its data set with those of pynetdicom
@@ -174,7 +175,7 @@ void TestDicomNetwork::initTestCase()
   QFile file(QString(MEDIO_DICOM_NETWORK_DIR) + "/conversations.json");
   QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.fileName()));
   m_conversations = QJsonDocument::fromJson(file.readAll()).object().value("conversations").toObject();
-  QCOMPARE(m_conversations.size(), 17);
+  QCOMPARE(m_conversations.size(), 26);
   m_storedFiles = QJsonDocument::fromJson(fileContent(file.fileName())).object().value("stored_files").toObject();
   QCOMPARE(m_storedFiles.size(), 9);
 }
@@ -282,7 +283,7 @@ void TestDicomNetwork::pduHeader()
       count++;
     }
   }
-  QCOMPARE(count, 121);
+  QCOMPARE(count, 210);
   QCOMPARE(DicomPdu::typeName(0x08), QString("PDU of type 0x08"));
 }
 
@@ -339,12 +340,18 @@ void TestDicomNetwork::associatePdus()
     QCOMPARE(syntaxes, context.value("transfer_syntaxes").toVariant().toStringList());
   }
 
+  // (the fixture has the roles in the order of their SOP class UIDs, as text)
   const QJsonArray roles = expected.value("roles").toArray();
   QCOMPARE(associate.roles.size(), roles.size());
-  for(int i=0; i < roles.size(); i++) {
-    QCOMPARE(QString(associate.roles[i].sopClassUID), roles.at(i).toObject().value("sop_class_uid").toString());
-    QCOMPARE(associate.roles[i].scu, roles.at(i).toObject().value("scu").toBool());
-    QCOMPARE(associate.roles[i].scp, roles.at(i).toObject().value("scp").toBool());
+  QMap<QByteArray, DicomPdu::RoleSelection> sorted;
+  foreach(const DicomPdu::RoleSelection& role, associate.roles)
+    sorted.insert(role.sopClassUID, role);
+  QCOMPARE(sorted.size(), roles.size());
+  int r = 0;
+  for(QMap<QByteArray, DicomPdu::RoleSelection>::const_iterator it = sorted.constBegin(); it != sorted.constEnd(); ++it, r++) {
+    QCOMPARE(QString(it->sopClassUID), roles.at(r).toObject().value("sop_class_uid").toString());
+    QCOMPARE(it->scu, roles.at(r).toObject().value("scu").toBool());
+    QCOMPARE(it->scp, roles.at(r).toObject().value("scp").toBool());
   }
 
   const QJsonArray others = expected.value("other_items").toArray();
@@ -416,7 +423,7 @@ void TestDicomNetwork::otherPdus()
   }
   QCOMPARE(rejects, 2);
   QCOMPARE(aborts, 3);
-  QCOMPARE(releases, 24);
+  QCOMPARE(releases, 42);
 }
 
 // P-DATA-TF
@@ -446,7 +453,7 @@ void TestDicomNetwork::dataPdus()
       count++;
     }
   }
-  QCOMPARE(count, 60);
+  QCOMPARE(count, 113);
 
   // several values in a PDU
   QList<DicomPdu::Value> values;
@@ -701,7 +708,17 @@ QList<TestDicomNetwork::Sent> TestDicomNetwork::messages(const QString& name, co
   QList<Sent> list;
   Sent current;
   current.dataSetLength = 0;
+  current.implicitVR = true;
   const QJsonArray pdus = conversation(name);
+  // the transfer syntaxes the acceptor took for the presentation contexts
+  QMap<int, bool> implicit;
+  for(int i=0; i < pdus.size(); i++) {
+    if(pdus.at(i).toObject().value("type").toString() == "A-ASSOCIATE-AC") {
+      foreach(const QJsonValue& context, fields(name, i).value("presentation_contexts").toArray())
+        implicit[context.toObject().value("id").toInt()] =
+          (context.toObject().value("transfer_syntaxes").toArray().first().toString() == "1.2.840.10008.1.2");
+    }
+  }
   for(int i=0; i < pdus.size(); i++) {
     const QJsonObject object = pdus.at(i).toObject();
     if(object.value("type").toString() != "P-DATA-TF" || object.value("from").toString() != from)
@@ -725,6 +742,7 @@ QList<TestDicomNetwork::Sent> TestDicomNetwork::messages(const QString& name, co
         if(values[v].last) {
           current.dataSetElements = value.value("data_set").toObject();
           current.dataSetLength = value.value("data_set_length").toInt();
+          current.implicitVR = implicit.value(values[v].contextId, true);
           complete = true;
         }
       }
@@ -732,6 +750,7 @@ QList<TestDicomNetwork::Sent> TestDicomNetwork::messages(const QString& name, co
         list.append(current);
         current = Sent();
         current.dataSetLength = 0;
+        current.implicitVR = true;
       }
     }
   }
@@ -767,11 +786,11 @@ QStringList TestDicomNetwork::compareMessage(const CDicomMessage& message, const
   if(message.dataSet != expected.dataSet || message.dataSet.size() != expected.dataSetLength)
     errors.append(QString("a data set of %1 bytes instead of %2").arg(message.dataSet.size()).arg(expected.dataSetLength));
 
-  // (the elements of the data sets of C-FIND, which are in implicit VR)
+  // (the elements of the identifiers of queries and retrievals)
   if(expected.dataSetElements.isEmpty())
     return errors;
   CDicomDataSet::DecodeOptions options;
-  options.vr = CDicomDataSet::ImplicitVR;
+  options.vr = expected.implicitVR ? CDicomDataSet::ImplicitVR : CDicomDataSet::ExplicitVR;
   CDicomDataSet dataSet;
   if(dataSet.decode(message.dataSet, options) == false)
     errors.append("the data set cannot be decoded");
@@ -805,7 +824,7 @@ void TestDicomNetwork::commandSets()
       }
     }
   }
-  QCOMPARE(count, 31);
+  QCOMPARE(count, 67);
 
   // the request of C-ECHO
   const CDicomMessage request = CDicomMessage::echoRequest(1, 1);

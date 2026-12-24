@@ -152,6 +152,29 @@ quint8 CDicomAssociation::addContext(const QByteArray& abstractSyntax, const QLi
   return context.id;
 }
 
+void CDicomAssociation::addRole(const QByteArray& sopClassUID, bool scu, bool scp)
+{
+  if(m_state != Idle || m_pDevice != NULL || sopClassUID.isEmpty())
+    return;
+  Role role;
+  role.sopClassUID = sopClassUID;
+  role.scu = scu;
+  role.scp = scp;
+  m_roles.append(role);
+}
+
+QList<CDicomAssociation::Role> CDicomAssociation::acceptedRoles() const
+{
+  return m_acceptedRoles;
+}
+
+bool CDicomAssociation::waitForMessage(int msecs)
+{
+  if(m_state != Established || m_pDevice == NULL)
+    return false;
+  return m_values.isEmpty() == false || m_pDevice->bytesAvailable() > 0 || m_pDevice->waitForReadyRead(msecs);
+}
+
 bool CDicomAssociation::isEstablished() const
 {
   return m_state == Established;
@@ -390,6 +413,13 @@ bool CDicomAssociation::request(QIODevice* device)
   rq.maxLength = m_maxLength;
   rq.implementationClassUID = m_implementationClassUID;
   rq.implementationVersionName = m_implementationVersionName;
+  foreach(const Role& role, m_roles) {
+    DicomPdu::RoleSelection selection;
+    selection.sopClassUID = role.sopClassUID;
+    selection.scu = role.scu;
+    selection.scp = role.scp;
+    rq.roles.append(selection);
+  }
 
   const QByteArray encoded = DicomPdu::encodeAssociate(DicomPdu::AssociateRQ, rq);
   quint8 type = 0;
@@ -450,6 +480,13 @@ bool CDicomAssociation::request(QIODevice* device)
         }
       }
       if(result) {
+        foreach(const DicomPdu::RoleSelection& selection, ac.roles) {
+          Role role;
+          role.sopClassUID = selection.sopClassUID;
+          role.scu = selection.scu;
+          role.scp = selection.scp;
+          m_acceptedRoles.append(role);
+        }
         m_peerMaxLength = ac.hasMaxLength ? ac.maxLength : 0;
         m_peerImplementationClassUID = ac.implementationClassUID;
         m_peerImplementationVersionName = ac.implementationVersionName;

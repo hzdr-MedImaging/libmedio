@@ -27,6 +27,9 @@
 
 namespace DicomSopClass {
   const char* const Verification = "1.2.840.10008.1.1";
+  const char* const StudyRootFind = "1.2.840.10008.5.1.4.1.2.2.1";
+  const char* const StudyRootMove = "1.2.840.10008.5.1.4.1.2.2.2";
+  const char* const StudyRootGet = "1.2.840.10008.5.1.4.1.2.2.3";
 }
 
 CDicomMessage::CDicomMessage()
@@ -82,6 +85,31 @@ CDicomMessage CDicomMessage::storeResponse(quint8 context, quint16 messageId, co
   message.command.setUnsigned(DicomCommand::CommandDataSetType, DicomCommand::NoDataSet);
   message.command.setUnsigned(DicomCommand::Status, status);
   message.command.insert(CDicomDataSet::Element(DicomCommand::AffectedSOPInstanceUID, "UI", sopInstanceUID));
+  return message;
+}
+
+CDicomMessage CDicomMessage::queryRequest(quint16 commandField, quint8 context, quint16 messageId, const QByteArray& sopClassUID,
+                                          const QByteArray& moveDestination)
+{
+  CDicomMessage message;
+  message.contextId = context;
+  message.command.insert(CDicomDataSet::Element(DicomCommand::AffectedSOPClassUID, "UI", sopClassUID));
+  message.command.setUnsigned(DicomCommand::CommandField, commandField);
+  message.command.setUnsigned(DicomCommand::MessageID, messageId);
+  if(moveDestination.isEmpty() == false)
+    message.command.insert(CDicomDataSet::Element(DicomCommand::MoveDestination, "AE", moveDestination));
+  message.command.setUnsigned(DicomCommand::Priority, DicomCommand::PriorityMedium);
+  message.command.setUnsigned(DicomCommand::CommandDataSetType, DicomCommand::WithDataSet);
+  return message;
+}
+
+CDicomMessage CDicomMessage::cancelRequest(quint8 context, quint16 messageId)
+{
+  CDicomMessage message;
+  message.contextId = context;
+  message.command.setUnsigned(DicomCommand::CommandField, DicomCommand::CCancelRQ);
+  message.command.setUnsigned(DicomCommand::MessageIDBeingRespondedTo, messageId);
+  message.command.setUnsigned(DicomCommand::CommandDataSetType, DicomCommand::NoDataSet);
   return message;
 }
 
@@ -228,4 +256,33 @@ QString CDicomMessage::storeStatusText(quint16 status)
 bool CDicomMessage::isStoreWarning(quint16 status)
 {
   return status == 0xB000 || status == 0xB007 || status == 0xB006;
+}
+
+QString CDicomMessage::queryStatusText(quint16 status)
+{
+  QString text;
+  if(status == 0xA700)
+    text = "refused: out of resources";
+  else if(status == 0xA701)
+    text = "refused: out of resources, unable to calculate the number of matches";
+  else if(status == 0xA702)
+    text = "refused: out of resources, unable to perform sub-operations";
+  else if(status == 0xA801)
+    text = "refused: move destination unknown";
+  else if(status == 0xA900)
+    text = "error: the identifier does not match the SOP class";
+  else if((status & 0xF000) == 0xC000)
+    text = "error: unable to process";
+  else if(status == 0xB000)
+    text = "warning: sub-operations complete, one or more failures";
+  else if(status == 0xFF01)
+    text = "pending, optional keys are not supported";
+  else
+    return statusText(status);
+  return QString("%1 (0x%2)").arg(text).arg(status, 4, 16, QChar('0'));
+}
+
+bool CDicomMessage::isPending(quint16 status)
+{
+  return status == DicomCommand::StatusPending || status == DicomCommand::StatusPendingWarning;
 }

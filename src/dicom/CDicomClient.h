@@ -24,6 +24,8 @@
 #ifndef CDICOMCLIENT_H
 #define CDICOMCLIENT_H
 
+#include <QJsonObject>
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -50,6 +52,10 @@ class CDicomClientPrivate;
 //!   DICOM application entity and accepts the client.
 //! - send(): the Storage service (C-STORE), which sends DICOM files to a node, e.g. the
 //!   series CDicomFile has written.
+//! - find(): queries of the Query/Retrieve service (C-FIND) for the studies, series and
+//!   images a node has, e.g. an archive.
+//! - retrieve(): retrievals of that service (C-GET, C-MOVE), which get the images of a
+//!   study or series from the node into a directory.
 //!
 //! Network support is an optional feature of the build (CMake option
 //! MEDIO_WITH_NETWORK, the module Qt5Network): hasSupport() tells whether this build
@@ -69,6 +75,20 @@ class CDicomClient
   public:
     //! default of the timeout in milliseconds
     static const int DefaultTimeout = 30000;
+    //! default of the port the client listens at while it retrieves with C-MOVE
+    static const quint16 DefaultMovePort = 11112;
+
+    //! the levels of a query (Study Root Query/Retrieve Information Model, PS3.4 C.6.2)
+    enum Level { Study = 0,   //!< studies, with the attributes of their patient
+                 Series,      //!< the series of a study
+                 Image        //!< the images (SOP instances) of a series
+               };
+
+    //! how retrieve() gets the instances from a node
+    enum RetrieveMethod { Automatic = 0,   //!< C-GET if the node offers it, otherwise C-MOVE
+                          Get,             //!< C-GET: over the association the client requests
+                          Move             //!< C-MOVE: over an association the node requests, see setMovePort()
+                        };
 
     //! @param aeTitle the AE title of the client, which the nodes may have to know
     explicit CDicomClient(const QString& aeTitle = QString("LIBMEDIO"));
@@ -123,6 +143,66 @@ class CDicomClient
     //! @brief the files of the last send() the node stored with a warning, each as "file
     //!        name: what the status says"
     QStringList warnings() const;
+
+    //! @brief query a node for its studies, the series of a study or the images of a
+    //!        series (C-FIND)
+    //!
+    //! The keys and the matches are JSON objects with the keywords of DICOM elements and
+    //! values as DICOM has them, like the section "DICOM" of the header attributes
+    //! (docs/dicom.md): text as strings (dates "20261201", times "143000"), numbers,
+    //! several values as an array. A key with a value has to match, with the wildcards
+    //! and ranges of DICOM ("DOE*", "20261201-", "20261201-20261231"); a key without
+    //! value (null or "") is returned with every match. A node only returns the keys
+    //! it supports. The series of a study are queried with the Study Instance UID of
+    //! the study, the images of a series with that and its Series Instance UID.
+    //!
+    //! @code
+    //! QJsonObject keys;
+    //! keys["PatientID"] = "12345";            // has to match
+    //! keys["StudyDate"] = "20261201-";        // from that day on
+    //! keys["StudyInstanceUID"] = QJsonValue(); // returned
+    //! keys["StudyDescription"] = QJsonValue();
+    //! QList<QJsonObject> studies;
+    //! if(client.find(pacs, CDicomClient::Study, keys, studies))
+    //!   ...
+    //! @endcode
+    //! @param limit the most matches to take, 0: all; the query is cancelled when it is reached
+    //! @return false if a key is not valid, the node cannot be reached, rejects the
+    //!         association, does not offer queries or answers with a failure; error()
+    //!         says what happened. A query without matches is a success.
+    bool find(const CDicomNode& node, Level level, const QJsonObject& keys, QList<QJsonObject>& matches, int limit = 0);
+
+    //! @brief retrieve the images of a study, a series or one image from a node into a
+    //!        directory (C-GET or C-MOVE)
+    //!
+    //! They are stored as <directory>/<Study Instance UID>/<Series Instance UID>/<SOP
+    //! Instance UID>.dcm, as a CDicomServer stores what it receives: the directory of
+    //! a series is a series as CDicomFile reads it. retrievedSeries() gives these
+    //! directories, retrievedFiles() the files, also after a failure.
+    //!
+    //! @param match what to retrieve: an object with the StudyInstanceUID (a study),
+    //!        also the SeriesInstanceUID (a series) and also the SOPInstanceUID (an
+    //!        image), e.g. a match of find() that has these keys; its other keys are
+    //!        not used
+    //! @return true if the node sent at least one instance and reported no failure, and
+    //!         all of them were stored. false otherwise; error() says what happened.
+    bool retrieve(const CDicomNode& node, const QJsonObject& match, const QString& directory);
+
+    //! @brief how retrieve() gets the instances; Automatic unless set
+    RetrieveMethod retrieveMethod() const;
+    void setRetrieveMethod(RetrieveMethod method);
+
+    //! @brief The port the client listens at while it retrieves with C-MOVE: the node
+    //!        sends the instances to the application entity with the AE title of the
+    //!        client, which has to be entered at the node with the address of this host
+    //!        and this port. DefaultMovePort unless set.
+    quint16 movePort() const;
+    void setMovePort(quint16 port);
+
+    //! @brief the files the last retrieve() stored, in the order they arrived
+    QStringList retrievedFiles() const;
+    //! @brief ... and the directories of their series, each once
+    QStringList retrievedSeries() const;
 
     //! @brief why the last operation failed, with the node; empty if it did not
     QString error() const;

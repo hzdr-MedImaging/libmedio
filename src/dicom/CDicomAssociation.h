@@ -85,6 +85,16 @@ class CDicomAssociation
       QByteArray transferSyntax;            //!< the one accepted
     };
 
+    //! the roles the requestor of an association proposes for a SOP class (SCP/SCU role
+    //! selection, PS3.7 D.3.3.4); without, the requestor is the user (SCU) of a SOP class
+    struct Role {
+      Role() : scu(true), scp(false) { }
+
+      QByteArray sopClassUID;
+      bool scu;
+      bool scp;
+    };
+
     //! the largest P-DATA-TF PDU announced to the peer by default
     static const quint32 DefaultMaxLength = 16384;
     //! the smallest maximum length a peer can announce: an association with a smaller one is aborted
@@ -133,6 +143,14 @@ class CDicomAssociation
     //! @return its ID, 0 if it cannot be added (no syntax, DicomPdu::MaxContexts contexts,
     //!         or the association was requested already)
     quint8 addContext(const QByteArray& abstractSyntax, const QList<QByteArray>& transferSyntaxes);
+
+    //! @brief propose the roles of the requestor for a SOP class, before request(): e.g.
+    //!        the provider (SCP) of a storage SOP class, so that the acceptor can send
+    //!        instances over the association (C-GET)
+    void addRole(const QByteArray& sopClassUID, bool scu, bool scp);
+    //! @brief the roles the acceptor answered in its A-ASSOCIATE-AC, as it sees them: scp
+    //!        true means that the requestor may be the provider of the SOP class
+    QList<Role> acceptedRoles() const;
 
     //! @brief request the association: send the A-ASSOCIATE-RQ and read the answer
     //! @param device the connection, open for reading and writing; it is not deleted and
@@ -227,6 +245,12 @@ class CDicomAssociation
     //! @brief number of bytes of the data set of the message read last
     qint64 dataSetLength() const;
 
+    //! @brief wait until a PDU of the peer has arrived, or begins to arrive
+    //! @param msecs how long
+    //! @return true if receive() has something to read (a message, or the end of the
+    //!         association); false if nothing arrived, or the association is not established
+    bool waitForMessage(int msecs);
+
     //! @brief release the association: send the A-RELEASE-RQ and await the A-RELEASE-RP
     //! @return false if the association is not established or the peer did not confirm
     //!         the release (it is aborted then). The association is closed in any case.
@@ -273,6 +297,8 @@ class CDicomAssociation
     QByteArray m_implementationClassUID;
     QByteArray m_implementationVersionName;
     QList<Context> m_contexts;
+    QList<Role> m_roles;               //!< the roles proposed
+    QList<Role> m_acceptedRoles;
     quint32 m_peerMaxLength;
     QByteArray m_peerImplementationClassUID;
     QByteArray m_peerImplementationVersionName;

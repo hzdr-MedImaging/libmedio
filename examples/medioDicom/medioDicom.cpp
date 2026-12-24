@@ -19,8 +19,9 @@
 
 
 // medioDicom - the DICOM network support of libmedio on the command line: as a client
-// (CDicomClient) it verifies the communication with a node (C-ECHO) and sends DICOM
-// files to it (C-STORE), as a server (CDicomServer) it receives the files nodes send
+// (CDicomClient) it verifies the communication with a node (C-ECHO), sends DICOM files
+// to it (C-STORE), queries it for studies, series and images (C-FIND) and retrieves
+// them (C-GET, C-MOVE); as a server (CDicomServer) it receives the files nodes send
 // and stores them in a directory. See docs/dicom-network.md.
 
 #include <CDicomClient.h>
@@ -29,6 +30,9 @@
 
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 
@@ -58,6 +62,8 @@ void usage(const char* name)
   cout << "Usage: " << name << " echo [options] <node>" << endl
        << "       " << name << " send [options] <node> <path>..." << endl
        << "       " << name << " receive [options] <directory>" << endl
+       << "       " << name << " find [options] <node> [<key>[=<value>]...]" << endl
+       << "       " << name << " get [options] <node> <study UID> [<series UID> [<instance UID>]] <directory>" << endl
        << endl
        << "Talks to a DICOM node of the network, e.g. a PACS. The node is given as" << endl
        << "<AE title>@<host>[:<port>], e.g. PACS@pacs.example.org:104; the port is 104 unless" << endl
@@ -80,6 +86,18 @@ void usage(const char* name)
        << "         medioConvert. Nodes can also verify the communication (C-ECHO). The" << endl
        << "         associations are served one after the other, until the program is ended" << endl
        << "         (Ctrl-C), which it does when the association it serves has ended." << endl
+       << "  find   query the node, e.g. an archive, for its studies, the series of a study or" << endl
+       << "         the images of a series (C-FIND). A key is the keyword of a DICOM element:" << endl
+       << "         <key>=<value> has to match, with the wildcards and ranges of DICOM" << endl
+       << "         (PatientName='DOE*', StudyDate=20261201-), <key> alone is printed for" << endl
+       << "         every match. The series of a study are queried with its StudyInstanceUID," << endl
+       << "         the images of a series with that and its SeriesInstanceUID. Printed are" << endl
+       << "         the keys that are given and the usual ones of the level, a match per line." << endl
+       << "  get    retrieve a study, a series or an image from the node into the directory" << endl
+       << "         (C-GET, or C-MOVE where the node does not offer C-GET), stored like the" << endl
+       << "         files of receive. For C-MOVE the node sends to the AE title of this" << endl
+       << "         program, which has to be entered there with the address of this host and" << endl
+       << "         the port of --move-port." << endl
        << endl
        << "Options:" << endl
        << "  -a, --aetitle <title>    the AE title of this program, which the node may have to" << endl
@@ -100,10 +118,21 @@ void usage(const char* name)
        << "      --called             accept only nodes that call the AE title of this program" << endl
        << "      --once               end after the first association" << endl
        << endl
+       << "Options of find:" << endl
+       << "  -l, --level <level>      study (default), series or image" << endl
+       << "  -n, --limit <number>     take at most this many matches" << endl
+       << "      --json               print the matches as JSON" << endl
+       << endl
+       << "Options of get:" << endl
+       << "  -m, --method <method>    auto (default: C-GET if the node offers it, otherwise" << endl
+       << "                           C-MOVE), get or move" << endl
+       << "      --move-port <port>   the port to listen at during C-MOVE (default: 11112)" << endl
+       << endl
        << "The connections are not encrypted, and AE titles are no protection: every node" << endl
        << "that reaches the port can send files. The exit code is 0 if the node answered the" << endl
        << "verification, or stored every file; receive: if it ended as asked and, with --once," << endl
-       << "the node released its association; otherwise 1." << endl
+       << "the node released its association; find: if the node answered the query, also" << endl
+       << "without a match; get: if everything was retrieved; otherwise 1." << endl
        << endl
        << "The network needs libmedio built with network support"
        << (CDicomClient::hasSupport() ? " (this one was)." : " (this one was not).") << endl;
@@ -137,6 +166,11 @@ int main(int argc, char* argv[])
   QStringList callers;
   bool called = false;
   bool once = false;
+  QString level("study");
+  uint limit = 0;
+  bool json = false;
+  QString method("auto");
+  uint movePort = CDicomClient::DefaultMovePort;
   QStringList arguments;
 
   for(int i=1; i < argc; i++) {
@@ -178,6 +212,38 @@ int main(int argc, char* argv[])
         return 1;
       }
       callers.append(QString::fromLocal8Bit(argv[++i]));
+    } else if(arg == "-l" || arg == "--level") {
+      if(i + 1 < argc)
+        level = QString::fromLocal8Bit(argv[++i]);
+      if(level != "study" && level != "series" && level != "image") {
+        cerr << "Error: " << local(arg).constData() << " needs a level: study, series or image" << endl;
+        return 1;
+      }
+    } else if(arg == "-n" || arg == "--limit") {
+      bool ok = false;
+      if(i + 1 < argc)
+        limit = QString::fromLocal8Bit(argv[++i]).toUInt(&ok);
+      if(ok == false || limit == 0 || limit > 1000000) {
+        cerr << "Error: " << local(arg).constData() << " needs a number of matches (1 to 1000000)" << endl;
+        return 1;
+      }
+    } else if(arg == "--json") {
+      json = true;
+    } else if(arg == "-m" || arg == "--method") {
+      if(i + 1 < argc)
+        method = QString::fromLocal8Bit(argv[++i]);
+      if(method != "auto" && method != "get" && method != "move") {
+        cerr << "Error: " << local(arg).constData() << " needs a method: auto, get or move" << endl;
+        return 1;
+      }
+    } else if(arg == "--move-port") {
+      bool ok = false;
+      if(i + 1 < argc)
+        movePort = QString::fromLocal8Bit(argv[++i]).toUInt(&ok);
+      if(ok == false || movePort == 0 || movePort > 65535) {
+        cerr << "Error: --move-port needs a port from 1 to 65535" << endl;
+        return 1;
+      }
     } else if(arg == "--called") {
       called = true;
     } else if(arg == "--once") {
@@ -200,8 +266,8 @@ int main(int argc, char* argv[])
     usage(argv[0]);
     return 1;
   }
-  if(command != "echo" && command != "send" && command != "receive") {
-    cerr << "Error: unknown command '" << local(command).constData() << "' (echo, send, receive)" << endl;
+  if(command != "echo" && command != "send" && command != "receive" && command != "find" && command != "get") {
+    cerr << "Error: unknown command '" << local(command).constData() << "' (echo, send, receive, find, get)" << endl;
     return 1;
   }
 
@@ -282,6 +348,98 @@ int main(int argc, char* argv[])
     if(quiet == false)
       cout << local(node.toString()).constData() << " answered" << endl;
     return 0;
+  }
+
+  if(command == "find") {
+    // the keys: those that are given, and the usual ones of the level to print
+    const CDicomClient::Level queryLevel = (level == "series") ? CDicomClient::Series
+                                         : (level == "image") ? CDicomClient::Image : CDicomClient::Study;
+    QStringList columns;
+    QJsonObject keys;
+    foreach(const QString& argument, arguments) {
+      const int equals = argument.indexOf('=');
+      const QString key = (equals < 0) ? argument : argument.left(equals);
+      if(key.isEmpty()) {
+        cerr << "Error: '" << local(argument).constData() << "' is no key: give <key> or <key>=<value>" << endl;
+        return 1;
+      }
+      keys[key] = (equals < 0) ? QJsonValue() : QJsonValue(argument.mid(equals + 1));
+      if(columns.contains(key) == false)
+        columns.append(key);
+    }
+    QStringList usual;
+    if(queryLevel == CDicomClient::Study)
+      usual << "StudyInstanceUID" << "StudyDate" << "PatientID" << "PatientName" << "StudyDescription";
+    else if(queryLevel == CDicomClient::Series)
+      usual << "SeriesInstanceUID" << "Modality" << "SeriesNumber" << "SeriesDescription";
+    else
+      usual << "SOPInstanceUID" << "InstanceNumber";
+    foreach(const QString& key, usual) {
+      if(keys.contains(key) == false)
+        keys[key] = QJsonValue();
+      if(columns.contains(key) == false)
+        columns.append(key);
+    }
+
+    QList<QJsonObject> matches;
+    if(client.find(node, queryLevel, keys, matches, static_cast<int>(limit)) == false) {
+      cerr << "Error: " << local(client.error()).constData() << endl;
+      return 1;
+    }
+    if(json) {
+      QJsonArray array;
+      foreach(const QJsonObject& match, matches)
+        array.append(match);
+      cout << QJsonDocument(array).toJson(QJsonDocument::Indented).constData();
+    } else {
+      // a line per match with the values of the keys, behind a line with the keys
+      if(quiet == false)
+        cout << local(columns.join("\t")).constData() << endl;
+      foreach(const QJsonObject& match, matches) {
+        QStringList values;
+        foreach(const QString& key, columns) {
+          const QJsonValue value = match.value(key);
+          QStringList parts;
+          foreach(const QJsonValue& part, value.isArray() ? value.toArray() : (QJsonArray() << value))
+            parts.append(part.isString() ? part.toString() : part.isDouble() ? QString::number(part.toDouble(), 'g', 15) : QString());
+          values.append(parts.join("\\").replace('\t', ' ').replace('\n', ' ').replace('\r', ' '));
+        }
+        cout << local(values.join("\t")).constData() << endl;
+      }
+    }
+    return 0;
+  }
+
+  if(command == "get") {
+    // <study UID> [<series UID> [<instance UID>]] <directory>
+    if(arguments.size() < 2 || arguments.size() > 4) {
+      cerr << "Error: get needs the UID of the study, optionally those of the series and of the image, and the directory" << endl;
+      return 1;
+    }
+    const QString directory = arguments.takeLast();
+    QJsonObject match;
+    match["StudyInstanceUID"] = arguments[0];
+    if(arguments.size() > 1)
+      match["SeriesInstanceUID"] = arguments[1];
+    if(arguments.size() > 2)
+      match["SOPInstanceUID"] = arguments[2];
+    client.setRetrieveMethod(method == "get" ? CDicomClient::Get : method == "move" ? CDicomClient::Move : CDicomClient::Automatic);
+    client.setMovePort(static_cast<quint16>(movePort));
+
+    const bool retrieved = client.retrieve(node, match, directory);
+    const int files = client.retrievedFiles().size();
+    if(verbose && quiet == false) {
+      foreach(const QString& fileName, client.retrievedFiles())
+        cout << "stored: " << local(fileName).constData() << endl;
+    }
+    if(retrieved == false)
+      cerr << "Error: " << local(client.error()).constData() << endl;
+    if(quiet == false && files > 0) {
+      foreach(const QString& series, client.retrievedSeries())
+        cout << "series: " << local(series).constData() << endl;
+      cout << local(node.toString()).constData() << " has sent " << files << (files == 1 ? " file" : " files") << endl;
+    }
+    return retrieved ? 0 : 1;
   }
 
   // send: the files named one after the other over one association, a directory over

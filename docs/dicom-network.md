@@ -6,12 +6,12 @@ the sockets of Qt and without a further library. This document describes what
 this version does, what it sends and what it understands. The files of DICOM
 are described in [dicom.md](dicom.md).
 
-This version has the protocol itself and two services, each from both sides:
-the verification of the communication with a node (C-ECHO), sending DICOM
-files to a node and receiving the files nodes send (C-STORE), in C++ and on
-the command line (`medioDicom`). Querying an archive and retrieving images
-from it build on this and are not there yet, see
-[Limits and open points](#limits-and-open-points).
+This version has the protocol itself and these services: the verification of
+the communication with a node (C-ECHO), sending DICOM files to a node and
+receiving the files nodes send (C-STORE), querying a node, e.g. an archive,
+for its studies, series and images (C-FIND) and retrieving them from it
+(C-GET, C-MOVE), in C++ and on the command line (`medioDicom`). What is not
+there yet is listed in [Limits and open points](#limits-and-open-points).
 
 ## Verifying a node
 
@@ -193,6 +193,107 @@ exchanged that way, and restrict the port with the firewall of the host.
 The port registered for DICOM, 104, is below 1024 and needs privileges on
 most systems; `CDicomServer` listens at 11112 unless told otherwise.
 
+## Querying a node
+
+`find()` asks a node what it has (C-FIND, with the Study Root Query/Retrieve
+Information Model): its studies, the series of a study, or the images of a
+series.
+
+```cpp
+QJsonObject keys;
+keys["PatientID"] = "12345";                 // has to match
+keys["StudyDate"] = "20261201-";             // from that day on
+keys["ModalitiesInStudy"] = "PT";
+keys["StudyInstanceUID"] = QJsonValue();     // returned with every match
+keys["StudyDescription"] = QJsonValue();
+
+QList<QJsonObject> studies;
+if(client.find(pacs, CDicomClient::Study, keys, studies) == false)
+  qWarning() << client.error();
+
+// the series of the first study
+QJsonObject seriesKeys;
+seriesKeys["StudyInstanceUID"] = studies[0]["StudyInstanceUID"];
+seriesKeys["SeriesInstanceUID"] = QJsonValue();
+seriesKeys["Modality"] = QJsonValue();
+seriesKeys["SeriesDescription"] = QJsonValue();
+seriesKeys["NumberOfSeriesRelatedInstances"] = QJsonValue();
+QList<QJsonObject> series;
+client.find(pacs, CDicomClient::Series, seriesKeys, series);
+```
+
+- **Keys and matches are JSON objects** with the keywords of DICOM elements
+  and values as DICOM has them, like the section `DICOM` of the header
+  attributes ([dicom.md](dicom.md#the-other-elements-the-section-dicom)):
+  text as strings (dates `"20261201"`, times `"143000"`, names
+  `"DOE^JOHN"`), numbers as numbers, several values as an array.
+- **A key with a value has to match**, with what DICOM allows for the element:
+  the wildcards `*` and `?` (`"DOE*"`), ranges of dates and times
+  (`"20261201-"`, `"-20261231"`, `"20261201-20261231"`), a list of UIDs. **A
+  key without value** (`null` or `""`) is returned with every match. Which
+  keys a node matches and returns is its matter: it leaves out, or returns
+  empty, what it does not support. A match also has its level
+  (`QueryRetrieveLevel`).
+- **The levels:** studies (with the attributes of their patient: the model has
+  no level of patients); the series of a study, queried with its
+  `StudyInstanceUID`; the images of a series, queried with that and its
+  `SeriesInstanceUID`.
+- **A query without match is a success** with an empty list. `limit` takes
+  the first matches only: the query is cancelled (C-CANCEL) when it is
+  reached, as an archive can have thousands.
+- Text of the keys beyond ASCII is sent in Latin-1 (`ISO_IR 100`), or in UTF-8
+  (`ISO_IR 192`) if it has characters Latin-1 lacks; matches are decoded with
+  the character set they name.
+
+## Retrieving images
+
+`retrieve()` gets a study, a series or one image from a node into a
+directory, where the files are stored as a server stores them (see
+[Receiving files](#receiving-files)): the directory of a series is a series
+as `CDicomFile`, `medioConvert` and the Python and R packages read it.
+
+```cpp
+// a match of find() with the UIDs, or the UIDs alone
+if(client.retrieve(pacs, series[0], "/data/in") == false)
+  qWarning() << client.error();
+foreach(const QString& directory, client.retrievedSeries())
+  process(directory);                         // e.g. CMedIODataFactory::create(directory)
+```
+
+What is retrieved is named by its UIDs: `StudyInstanceUID` alone is a study,
+with `SeriesInstanceUID` a series, with also `SOPInstanceUID` an image; the
+other keys of a match are not used. `retrieve()` returns `true` if the node
+sent at least one instance, reported no failure, and all of them were stored;
+`retrievedFiles()` and `retrievedSeries()` tell what is there, also after a
+failure.
+
+DICOM has two ways to retrieve, and nodes offer one or both:
+
+| | C-GET | C-MOVE |
+| --- | --- | --- |
+| The images come | over the association the client requested | over an association the node requests to the destination, here the client itself |
+| The node needs to know | nothing more | the AE title of the client with the address of its host and the port it listens at |
+| The client | proposes the storage SOP classes with itself as their provider | listens at `movePort()` (11112 unless set) during the retrieval |
+| Works through firewalls and address translation | yes: one connection, from the client | only if the node reaches the host of the client at that port |
+
+`setRetrieveMethod()` chooses: `Automatic` (the default) takes C-GET if the
+node offers it and C-MOVE otherwise, `Get` and `Move` take one of them.
+
+- **C-MOVE needs the client entered at the node**: its AE title, the address
+  of its host and the port of `setMovePort()`. This is done at the node, not
+  with libmedio. A node that does not know the AE title answers `refused: move
+  destination unknown`. A node that has another address for it sends the
+  images elsewhere and reports success: `retrieve()` notices that fewer images
+  arrived than the node says it sent, and says so.
+- **With C-GET the node can only send what was proposed**: the images of the
+  modalities and the other objects of studies with PET, CT and MR (40 storage
+  SOP classes, see the table below), in explicit or implicit VR little endian
+  or with the compressions libmedio reads. Instances of other SOP classes are
+  reported by the node as failed.
+- **A retrieval that brings nothing is a failure** (`the node sent no
+  instance`), as is one of which the node could not send everything; what
+  came is stored.
+
 ## On the command line
 
 `medioDicom` is the client and the server as a program:
@@ -202,6 +303,9 @@ medioDicom echo PACS@pacs.example.org:104
 medioDicom send PACS@pacs.example.org:104 /data/out/series
 medioDicom send --aetitle WORKSTATION -v PACS@pacs.example.org image1.dcm image2.dcm
 medioDicom receive --port 11112 /data/in
+medioDicom find PACS@pacs.example.org:104 PatientID=12345 StudyDate=20261201-
+medioDicom find --level series PACS@pacs.example.org:104 StudyInstanceUID=1.2.3 Modality=PT
+medioDicom get PACS@pacs.example.org:104 1.2.3 1.2.3.4 /data/in
 ```
 
 A node is given as `<AE title>@<host>[:<port>]` (port 104 unless given; an
@@ -237,6 +341,41 @@ It prints `LIBMEDIO listens at the port 11112` first, then for every
 association `<AE title> has sent <n> files` (with `-v` also the files), and
 errors on the standard error output. A received series is converted like any
 other: `medioConvert /data/in/<study>/<series> pet.nii.gz`.
+
+`find` queries a node. A key is the keyword of a DICOM element:
+`<key>=<value>` has to match, `<key>` alone is returned. The matches are
+printed one per line, with the values of the keys that were given and of the
+usual ones of the level, separated by tabs, behind a line with the keys:
+
+```text
+$ medioDicom find --level series PACS@pacs.example.org:104 StudyInstanceUID=1.2.3
+StudyInstanceUID	SeriesInstanceUID	Modality	SeriesNumber	SeriesDescription
+1.2.3	1.2.3.4	PT	1	WB FDG
+1.2.3	1.2.3.5	CT	2	AC CT
+```
+
+| Option of `find` | |
+| --- | --- |
+| `-l`, `--level <level>` | `study` (default), `series` or `image` |
+| `-n`, `--limit <number>` | take at most this many matches |
+| `--json` | print the matches as a JSON array, as `CDicomClient::find()` gives them |
+
+The usual keys are `StudyInstanceUID`, `StudyDate`, `PatientID`, `PatientName`
+and `StudyDescription` for studies, `SeriesInstanceUID`, `Modality`,
+`SeriesNumber` and `SeriesDescription` for series, `SOPInstanceUID` and
+`InstanceNumber` for images. Several values of a key are joined with `\`.
+A query without match prints the line with the keys only and is no failure.
+
+`get` retrieves into a directory: `get <node> <study UID> <directory>` a
+study, with `<series UID>` behind the study a series, with also `<instance
+UID>` an image. It prints the directories of the series (`series: ...`) and
+how many files the node has sent; the exit code is 0 if everything was
+retrieved.
+
+| Option of `get` | |
+| --- | --- |
+| `-m`, `--method <method>` | `auto` (default: C-GET if the node offers it, otherwise C-MOVE), `get` or `move` |
+| `--move-port <port>` | the port to listen at during C-MOVE (default 11112) |
 
 ### AE titles, hosts and ports
 
@@ -282,22 +421,24 @@ implementation, for this version of libmedio.
 
 | | |
 | --- | --- |
-| Roles | service class user (SCU) of Verification and Storage: `CDicomClient` requests associations; service class provider (SCP) of Verification and Storage: `CDicomServer` accepts them |
+| Roles | service class user (SCU) of Verification, Storage and Query/Retrieve: `CDicomClient` requests associations; service class provider (SCP) of Verification and Storage: `CDicomServer` accepts them, and the client during a retrieval |
 | SOP classes | Verification (`1.2.840.10008.1.1`); Storage as SCU: the SOP class of every file that is sent, whatever it is; Storage as SCP: the storage SOP classes of the standard, `1.2.840.10008.5.1.4.1.1.*` (libmedio has no list of them) |
-| Transfer syntaxes proposed | Verification: Implicit VR Little Endian (`1.2.840.10008.1.2`); Storage: see [Transfer syntaxes](#transfer-syntaxes) |
+| Query/Retrieve | Study Root Query/Retrieve Information Model: FIND (`1.2.840.10008.5.1.4.1.2.2.1`), MOVE (`...2.2.2`), GET (`...2.2.3`), as SCU; levels STUDY, SERIES and IMAGE; hierarchical queries, no extended negotiation (no relational queries); C-CANCEL for queries with a limit; C-MOVE with the AE title of the client as destination |
+| Storage SOP classes proposed for C-GET | with the client as SCP (SCP/SCU role selection): Computed Radiography, Digital X-Ray (for presentation), CT, Enhanced CT, Legacy Converted Enhanced CT, MR, Enhanced MR, MR Spectroscopy, Legacy Converted Enhanced MR, Ultrasound, Ultrasound Multi-frame, Secondary Capture and its three multi-frame classes, X-Ray Angiographic, X-Ray Radiofluoroscopic, Nuclear Medicine, Parametric Map, Raw Data, Spatial Registration, Deformable Spatial Registration, Segmentation, Real World Value Mapping, Grayscale Softcopy Presentation State, PET, Enhanced PET, Legacy Converted Enhanced PET, Basic Text SR, Enhanced SR, Comprehensive SR, X-Ray Radiation Dose SR, Radiopharmaceutical Radiation Dose SR, Key Object Selection Document, Encapsulated PDF, RT Image, RT Dose, RT Structure Set, RT Plan, RT Ion Plan; each with Explicit and Implicit VR Little Endian, JPEG Lossless (both) and RLE Lossless |
+| Transfer syntaxes proposed | Verification: Implicit VR Little Endian (`1.2.840.10008.1.2`); Query/Retrieve: Explicit and Implicit VR Little Endian; Storage: see [Transfer syntaxes](#transfer-syntaxes) |
 | Transfer syntaxes accepted | the first one proposed of: Implicit VR Little Endian, Explicit VR Little Endian, Explicit VR Big Endian, Deflated Explicit VR Little Endian, RLE Lossless, JPEG Lossless (Process 14, with and without Selection Value 1); Verification: without compression |
 | Associations accepted | one at a time; rejected: a called AE title other than the one of the server (if required: permanent, called AE title not recognized), a calling AE title that is not allowed (permanent, calling AE title not recognized), a directory that cannot be created (transient), another protocol version or application context |
 | Received instances | stored as DICOM files (PS3.10) in the transfer syntax they came in, with the Source Application Entity Title (0002,0016) of the node; nothing of them is changed |
 | Application context | DICOM application context name (`1.2.840.10008.3.1.1.1`) |
 | Associations | one per operation (a verification, the files of a `send()`); requested, used and released one after the other |
-| Presentation contexts | Verification: one; Storage: one for every combination of SOP class and proposed transfer syntaxes of the files, at most 128 |
+| Presentation contexts | Verification: one; Storage: one for every combination of SOP class and proposed transfer syntaxes of the files, at most 128; a query: one; a retrieval: one for C-GET and one for C-MOVE as far as the method allows them, and for C-GET the 40 of the storage SOP classes |
 | C-STORE as SCU | priority medium; message IDs from 1 in every association; statuses: success, the warnings `B000`, `B006`, `B007` (the instance is stored), everything else is a failure |
 | C-STORE as SCP | statuses: success; `A700` (the file cannot be written), `A900` (the data set is another instance or SOP class than the request says), `C000` (no data set, or no Study or Series Instance UID), `0122` (not the SOP class of the presentation context); other requests: `0211` |
 | Largest PDU received | 16384 bytes are announced (maximum length sub-item) |
 | Largest PDU sent | the maximum length the node announces, at most 131072 bytes; fragments have an even number of bytes |
 | Implementation class UID | `2.25.92037326356538344172636027520177309733` |
 | Implementation version name | `LIBMEDIO_<version>`, as in the files libmedio writes |
-| Negotiation | no SCP/SCU role selection, no extended negotiation, no asynchronous operations window, no user identity |
+| Negotiation | SCP/SCU role selection for the storage SOP classes of C-GET; no extended negotiation, no asynchronous operations window, no user identity |
 | Security | none: the connections are not encrypted (no TLS), the node is not authenticated |
 | Timeout | 30 s (`setTimeout()`) for the connection and for every answer of the node |
 
@@ -351,10 +492,11 @@ that are there, and
 | Class | |
 | --- | --- |
 | `CDicomNode` | public: AE title, host and port of an application entity; `isValid()`, `isValidAETitle()`, `toString()`, `fromString()` |
-| `CDicomClient` | public: the application entity of the program that uses services; `echo()`, `send()`, `sentFiles()`, `warnings()`, `error()`, `setTimeout()`, `hasSupport()` |
+| `CDicomClient` | public: the application entity of the program that uses services; `echo()`, `send()`, `sentFiles()`, `warnings()`, `find()`, `retrieve()`, `setRetrieveMethod()`, `setMovePort()`, `retrievedFiles()`, `retrievedSeries()`, `error()`, `setTimeout()`, `hasSupport()` |
 | `CDicomServer` | public: the application entity of the program that offers services; `setDirectory()`, `setCallers()`, `setCalledAETitleRequired()`, `listen()`, `port()`, `waitForAssociation()`, `serve()`, `receivedFiles()`, `receivedSeries()`, `callingAETitle()`, `error()`, `close()` |
 | `CDicomAssociation` | private: an association on a connection that is made (any `QIODevice`); the requestor: `request()`; the acceptor: `indicate()`, `acceptContext()`, `rejectContext()`, `acknowledge()`, `reject()`; both: `send()`, `sendCommand()`, `sendData()`, `endData()`, `receive()`, `receiveCommand()`, `receiveDataSet()`, `release()`, `abort()` |
 | `CDicomStorageProvider` | private: accepts an association and answers its C-ECHO and C-STORE requests; the files of the instances |
+| `CDicomQueryUser` | private: queries and retrievals over an association (C-FIND, C-GET, C-MOVE): the identifiers of the keys, the matches, the instances and responses of a retrieval |
 | `CDicomMessage` | private: a message, its command set and its data set |
 | `CDicomStorageUser` | private: sends files over an association (C-STORE): the presentation contexts they need, the requests and the responses |
 | `CDicomStorageFile` | private: a file as an instance to send: its SOP class, the transfer syntaxes to propose, and its data set as it is, converted or decompressed |
@@ -403,6 +545,17 @@ pydicom reads from the files the requestor sent. Requests that are not stored,
 transfers that break and nodes that are not accepted are tested with the same
 means, the server over the loopback interface with the client of libmedio.
 
+Queries and retrievals are tested with conversations of the same kind
+(`testsuite/dicom/testDicomQuery.cpp`): C-FIND in explicit and implicit VR,
+with text beyond ASCII, without match, cancelled after the first match and
+answered with a failure; C-GET of a series, where the acceptor of pynetdicom
+sends the images over the association; C-MOVE to a destination it knows and
+to one it does not. libmedio has to send the identifiers and messages
+pynetdicom sent, to give the matches as pydicom reads them and to store the
+images where the UIDs say that pydicom reads from the files of the archive.
+The C-MOVE of the client is tested over the loopback interface with a second
+client of libmedio as the node that delivers the images.
+
 `testsuite/tools/medioDicomInterop.py` is the test with real nodes: it starts
 nodes of pynetdicom on the loopback interface, lets `medioDicom` verify them
 and send them the files of `testsuite/dicom/data` (every transfer syntax and
@@ -412,14 +565,17 @@ and compares what the nodes stored with what pydicom reads from the files:
 every element and the values of the pixels. In the other direction
 `medioDicom receive` gets every file from pynetdicom, and files from the
 programs `echoscu` and `storescu` of DCMTK where they are installed; what
-libmedio stored is read with pydicom and compared in the same way. The CI
-runs it with the installed program.
+libmedio stored is read with pydicom and compared in the same way. An
+archive of pynetdicom with series of the fixtures answers `medioDicom find`
+at the three levels and sends series, an image and the study to `medioDicom
+get`, with C-GET and with C-MOVE, also as an archive that offers C-MOVE only;
+what was retrieved is compared with the files of the series. The CI runs it
+with the installed program.
 
 ## Limits and open points
 
 **Open points** (the services that build on this protocol):
 
-- **Querying and retrieving** (C-FIND, C-GET, C-MOVE).
 - **The network in the format independent interface**: a node as the source
   or the target of `medioConvert` and of the Python and R packages.
 - **Encrypted connections** (TLS, PS3.15 annex B).
@@ -428,6 +584,11 @@ runs it with the installed program.
 
 - libmedio does not answer queries of other nodes (the role of an archive),
   and has no worklist, storage commitment, print or other services.
+- Queries and retrievals use the Study Root information model: no Patient
+  Root model, no level of patients, no relational queries. A retrieval
+  brings the images to the client itself; a C-MOVE to a third node is not
+  offered. With C-GET only the 40 storage SOP classes of the table above
+  can come.
 - A server serves one association at a time, and takes the storage SOP
   classes of the standard only (no private ones) in the transfer syntaxes
   libmedio reads. It keeps no list of what it has received beyond the last

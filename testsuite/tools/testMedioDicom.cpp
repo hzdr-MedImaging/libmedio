@@ -89,6 +89,8 @@ class TestMedioDicom : public QObject
     void send();
     void timeout();
     void receive();
+    void find();
+    void get();
     void withoutSupport();
 
   private:
@@ -143,7 +145,9 @@ void TestMedioDicom::usage()
   Result result = run(QStringList() << "--help");
   QCOMPARE(result.exitCode, 0);
   QVERIFY2(result.out.contains("echo [options] <node>") && result.out.contains("send [options] <node> <path>...") &&
-           result.out.contains("receive [options] <directory>"), qPrintable(result.out));
+           result.out.contains("receive [options] <directory>") && result.out.contains("find [options] <node> [<key>[=<value>]...]") &&
+           result.out.contains("get [options] <node> <study UID> [<series UID> [<instance UID>]] <directory>"),
+           qPrintable(result.out));
   QVERIFY(result.out.contains("--aetitle") && result.out.contains("--timeout"));
   QVERIFY(result.out.contains(CDicomClient::hasSupport() ? "(this one was)." : "(this one was not)."));
   QVERIFY(result.err.isEmpty());
@@ -162,8 +166,47 @@ void TestMedioDicom::arguments()
   struct Case { QStringList arguments; QString error; };
   QList<Case> cases;
   Case c;
-  c.arguments = QStringList() << "find" << "PACS@127.0.0.1";
-  c.error = "Error: unknown command 'find' (echo, send, receive)\n";
+  c.arguments = QStringList() << "print" << "PACS@127.0.0.1";
+  c.error = "Error: unknown command 'print' (echo, send, receive, find, get)\n";
+  cases.append(c);
+  c.arguments = QStringList() << "find";
+  c.error = "Error: find needs a node (<AE title>@<host>[:<port>])\n";
+  cases.append(c);
+  foreach(const QString& level, QStringList() << "patient" << "STUDY" << "") {
+    c.arguments = QStringList() << "find" << "--level" << level << "PACS@127.0.0.1";
+    c.error = "Error: --level needs a level: study, series or image\n";
+    cases.append(c);
+  }
+  foreach(const QString& limit, QStringList() << "0" << "-3" << "many") {
+    c.arguments = QStringList() << "find" << "-n" << limit << "PACS@127.0.0.1";
+    c.error = "Error: -n needs a number of matches (1 to 1000000)\n";
+    cases.append(c);
+  }
+  c.arguments = QStringList() << "find" << "PACS@127.0.0.1" << "=12345";
+  c.error = "Error: '=12345' is no key: give <key> or <key>=<value>\n";
+  cases.append(c);
+  c.arguments = QStringList() << "find" << "PACS@127.0.0.1:1" << "NoSuchKeyword=1";
+  c.error = "Error: NoSuchKeyword cannot be a key of a query\n";
+  cases.append(c);
+  c.arguments = QStringList() << "get" << "PACS@127.0.0.1";
+  c.error = "Error: get needs the UID of the study, optionally those of the series and of the image, and the directory\n";
+  cases.append(c);
+  c.arguments = QStringList() << "get" << "PACS@127.0.0.1" << "1.2.3";
+  c.error = "Error: get needs the UID of the study, optionally those of the series and of the image, and the directory\n";
+  cases.append(c);
+  c.arguments = QStringList() << "get" << "PACS@127.0.0.1" << "1" << "2" << "3" << "4" << "directory";
+  c.error = "Error: get needs the UID of the study, optionally those of the series and of the image, and the directory\n";
+  cases.append(c);
+  c.arguments = QStringList() << "get" << "--method" << "copy" << "PACS@127.0.0.1" << "1.2.3" << "directory";
+  c.error = "Error: --method needs a method: auto, get or move\n";
+  cases.append(c);
+  foreach(const QString& port, QStringList() << "0" << "65536" << "dicom") {
+    c.arguments = QStringList() << "get" << "--move-port" << port << "PACS@127.0.0.1" << "1.2.3" << "directory";
+    c.error = "Error: --move-port needs a port from 1 to 65535\n";
+    cases.append(c);
+  }
+  c.arguments = QStringList() << "get" << "PACS@127.0.0.1:1" << "not-a-uid" << "directory";
+  c.error = "Error: what is retrieved needs the Study Instance UID of its study\n";
   cases.append(c);
   c.arguments = QStringList() << "echo";
   c.error = "Error: echo needs a node (<AE title>@<host>[:<port>])\n";
@@ -473,6 +516,120 @@ void TestMedioDicom::receive()
 #endif
 }
 
+// queries: the matches of the conversations of pynetdicom, a line each
+void TestMedioDicom::find()
+{
+#ifndef MEDIO_HAVE_NETWORK
+  QSKIP("built without network support");
+#else
+  const QString study = "1.2.826.0.1.3680043.8.498.100";
+  // the series of a study, with the keys of the level
+  {
+    Peer peer;
+    script(peer, "find-series");
+    const quint16 port = peer.listen();
+    QVERIFY(port != 0);
+    const Result result = run(QStringList() << "find" << "-a" << "REQUESTOR" << "--level" << "series"
+                                            << QString("ACCEPTOR@127.0.0.1:%1").arg(port) << "StudyInstanceUID=" + study);
+    QCOMPARE(result.err, QString());
+    QCOMPARE(result.exitCode, 0);
+    QCOMPARE(result.out, QString("StudyInstanceUID\tSeriesInstanceUID\tModality\tSeriesNumber\tSeriesDescription\n"
+                                 "%1\t%1.5\tCT\t5\tDifferent intercepts\n"
+                                 "%1\t%1.2\tCT\t2\tTilted CT\n"
+                                 "%1\t%1.1\tPT\t1\tOblique PET\n").arg(study));
+    QVERIFY(peer.wait(30000));
+    QVERIFY2(peer.problems().isEmpty(), qPrintable(peer.problems().join("\n")));
+    // the identifier of the conversation: the keys of the command line and of the level
+    QCOMPARE(peer.received().size(), 4);
+    QCOMPARE(peer.received()[2].toHex(), pdu("find-series", 3).toHex());
+  }
+  // as JSON, with a limit: the query is cancelled after the first match
+  {
+    Peer peer;
+    script(peer, "find-cancelled");
+    const quint16 port = peer.listen();
+    const Result result = run(QStringList() << "find" << "-a" << "REQUESTOR" << "-l" << "series" << "--json" << "--limit" << "1"
+                                            << QString("ACCEPTOR@127.0.0.1:%1").arg(port) << "StudyInstanceUID=" + study);
+    QCOMPARE(result.err, QString());
+    QCOMPARE(result.exitCode, 0);
+    const QJsonArray matches = QJsonDocument::fromJson(result.out.toUtf8()).array();
+    QCOMPARE(matches.size(), 1);
+    QCOMPARE(matches.at(0).toObject().value("SeriesInstanceUID").toString(), study + ".5");
+    QCOMPARE(matches.at(0).toObject().value("SeriesNumber").toInt(), 5);
+    QCOMPARE(matches.at(0).toObject().value("Modality").toString(), QString("CT"));
+    QVERIFY(peer.wait(30000));
+    QVERIFY2(peer.problems().isEmpty(), qPrintable(peer.problems().join("\n")));
+  }
+  // no match: the line with the keys only (none with -q); a failure of the node
+  {
+    Peer peer;
+    script(peer, "find-nothing");
+    quint16 port = peer.listen();
+    Result result = run(QStringList() << "find" << "-q" << "-l" << "series" << QString("ACCEPTOR@127.0.0.1:%1").arg(port)
+                                      << "StudyInstanceUID=1.2.826.0.1.3680043.8.498.999");
+    QCOMPARE(result.exitCode, 0);
+    QCOMPARE(result.out, QString());
+    QCOMPARE(result.err, QString());
+    QVERIFY(peer.wait(30000));
+
+    Peer failing;
+    script(failing, "find-failed");
+    port = failing.listen();
+    result = run(QStringList() << "find" << "-l" << "series" << QString("ACCEPTOR@127.0.0.1:%1").arg(port) << "StudyInstanceUID=" + study);
+    QCOMPARE(result.exitCode, 1);
+    QCOMPARE(result.out, QString());
+    QCOMPARE(result.err, QString("Error: ACCEPTOR@127.0.0.1:%1: the node did not answer the query: refused: out of resources (0xa700)\n").arg(port));
+    QVERIFY(failing.wait(30000));
+  }
+#endif
+}
+
+// a retrieval: the series of the conversation of pynetdicom, with C-GET
+void TestMedioDicom::get()
+{
+#ifndef MEDIO_HAVE_NETWORK
+  QSKIP("built without network support");
+#else
+  const QString study = "1.2.826.0.1.3680043.8.498.100";
+  {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    Peer peer;
+    script(peer, "get");
+    const quint16 port = peer.listen();
+    QVERIFY(port != 0);
+    const QString node = QString("ACCEPTOR@127.0.0.1:%1").arg(port);
+    const Result result = run(QStringList() << "get" << "-a" << "REQUESTOR" << "--method" << "get" << node << study << study + ".5"
+                                            << directory.filePath("in"));
+    QCOMPARE(result.err, QString());
+    QCOMPARE(result.exitCode, 0);
+    const QString series = directory.filePath("in/" + study + "/" + study + ".5");
+    QCOMPARE(result.out, QString("series: %1\n%2 has sent 3 files\n").arg(series, node));
+    QCOMPARE(QDir(series).entryList(QDir::Files, QDir::Name),
+             QStringList() << study + ".5.1.dcm" << study + ".5.2.dcm" << study + ".5.3.dcm");
+    QVERIFY(peer.wait(30000));
+    QVERIFY2(peer.problems().isEmpty(), qPrintable(peer.problems().join("\n")));
+    // the request of the conversation
+    QCOMPARE(peer.received()[1].toHex(), pdu("get", 2).toHex());
+    QCOMPARE(peer.received()[2].toHex(), pdu("get", 3).toHex());
+  }
+  // a series the node does not have
+  {
+    QTemporaryDir directory;
+    Peer peer;
+    script(peer, "get-nothing");
+    const quint16 port = peer.listen();
+    const QString node = QString("ACCEPTOR@127.0.0.1:%1").arg(port);
+    const Result result = run(QStringList() << "get" << "-m" << "get" << "-v" << node << study << "1.2.826.0.1.3680043.8.498.999"
+                                            << directory.path());
+    QCOMPARE(result.exitCode, 1);
+    QCOMPARE(result.out, QString());
+    QCOMPARE(result.err, QString("Error: %1: the node sent no instance: it has none with these UIDs\n").arg(node));
+    QVERIFY(peer.wait(30000));
+  }
+#endif
+}
+
 void TestMedioDicom::withoutSupport()
 {
 #ifdef MEDIO_HAVE_NETWORK
@@ -486,6 +643,12 @@ void TestMedioDicom::withoutSupport()
   QCOMPARE(result.err, QString("Error: this build of libmedio has no network support\n"));
   QTemporaryDir directory;
   result = run(QStringList() << "receive" << directory.path());
+  QCOMPARE(result.exitCode, 1);
+  QCOMPARE(result.err, QString("Error: this build of libmedio has no network support\n"));
+  result = run(QStringList() << "find" << "PACS@127.0.0.1" << "PatientID=1");
+  QCOMPARE(result.exitCode, 1);
+  QCOMPARE(result.err, QString("Error: this build of libmedio has no network support\n"));
+  result = run(QStringList() << "get" << "PACS@127.0.0.1" << "1.2.3" << directory.path());
   QCOMPARE(result.exitCode, 1);
   QCOMPARE(result.err, QString("Error: this build of libmedio has no network support\n"));
 #endif

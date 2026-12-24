@@ -1,4 +1,22 @@
 {
+ "archive_files": [
+  "series/intercepts/IM1.dcm",
+  "series/intercepts/IM2.dcm",
+  "series/intercepts/IM3.dcm",
+  "series/ct-tilted/slice1.dcm",
+  "series/ct-tilted/slice2.dcm",
+  "series/ct-tilted/slice3.dcm",
+  "series/ct-tilted/slice4.dcm",
+  "series/ct-tilted/slice5.dcm",
+  "series/pet-oblique/IM0001.dcm",
+  "series/pet-oblique/IM0002.dcm",
+  "series/pet-oblique/IM0003.dcm",
+  "series/pet-oblique/IM0004.dcm",
+  "series/pet-oblique/IM0005.dcm",
+  "series/pet-oblique/IM0006.dcm",
+  "series/pet-oblique/IM0007.dcm",
+  "series/pet-oblique/IM0008.dcm"
+ ],
  "conversations": {
   "echo": [
    {
@@ -646,6 +664,4076 @@
     },
     "from": "acceptor",
     "hex": "040000000024000000200103000020010200000001000000000802000000010100000009020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "find-cancelled": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.2.2.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000ed000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000004f010000003000001b312e322e3834302e31303030382e352e312e342e312e322e322e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b8000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312100001b0100000040000013312e322e3834302e31303030382e312e322e315000003851000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32,
+        "CommandGroupLength": 76,
+        "MessageID": 1,
+        "Priority": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002000000010010200000001000000000702000000000000000008020000000100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "Modality": "",
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesDescription": "",
+        "SeriesInstanceUID": "",
+        "SeriesNumber": "",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 84,
+       "last": true,
+       "length": 84
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000005a0000005601020800520043530600534552494553080060004353000008003e104c4f000020000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e00554900002000110049530000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3100000000010200000020800000200102000000010000000008020000000100000000090200000000ff",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "Modality": "CT",
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesDescription": "Different intercepts",
+        "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.100.5",
+        "SeriesNumber": "5",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 140,
+       "last": true,
+       "length": 140
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000920000008e010208005200435306005345524945530800600043530200435408003e104c4f1400446966666572656e7420696e746572636570747320000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e0055492000312e322e3832362e302e312e333638303034332e382e3439382e3130302e350020001100495302003520",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "CommandDataSetType": 257,
+        "CommandField": 4095,
+        "CommandGroupLength": 30,
+        "MessageIDBeingRespondedTo": 1
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 42
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "0400000000300000002c010300000000040000001e0000000000000102000000ff0f0000200102000000010000000008020000000101",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 257,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 65024
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3100000000010200000020800000200102000000010000000008020000000101000000090200000000fe",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "find-failed": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.2.2.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000ed000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000004f010000003000001b312e322e3834302e31303030382e352e312e342e312e322e322e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b8000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312100001b0100000040000013312e322e3834302e31303030382e312e322e315000003851000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32,
+        "CommandGroupLength": 76,
+        "MessageID": 1,
+        "Priority": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002000000010010200000001000000000702000000000000000008020000000100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "Modality": "",
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesDescription": "",
+        "SeriesInstanceUID": "",
+        "SeriesNumber": "",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 84,
+       "last": true,
+       "length": 84
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000005a0000005601020800520043530600534552494553080060004353000008003e104c4f000020000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e00554900002000110049530000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 257,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 42752
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3100000000010200000020800000200102000000010000000008020000000101000000090200000000a7",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "find-nothing": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.2.2.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000ed000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000004f010000003000001b312e322e3834302e31303030382e352e312e342e312e322e322e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b8000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312100001b0100000040000013312e322e3834302e31303030382e312e322e315000003851000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32,
+        "CommandGroupLength": 76,
+        "MessageID": 1,
+        "Priority": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002000000010010200000001000000000702000000000000000008020000000100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesInstanceUID": "",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.999"
+       },
+       "data_set_length": 60,
+       "last": true,
+       "length": 60
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "0400000000420000003e0102080052004353060053455249455320000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e3939390020000e0055490000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 257,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002080000020010200000001000000000802000000010100000009020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "find-series": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.2.2.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000ed000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000004f010000003000001b312e322e3834302e31303030382e352e312e342e312e322e322e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b6000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e31210000190100000040000011312e322e3834302e31303030382e312e325000003851000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32,
+        "CommandGroupLength": 76,
+        "MessageID": 1,
+        "Priority": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002000000010010200000001000000000702000000000000000008020000000100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "Modality": "",
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesDescription": "",
+        "SeriesInstanceUID": "",
+        "SeriesNumber": "",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 84,
+       "last": true,
+       "length": 84
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000005a0000005601020800520006000000534552494553080060000000000008003e100000000020000d001e000000312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e00000000002000110000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3100000000010200000020800000200102000000010000000008020000000100000000090200000000ff",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "Modality": "CT",
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesDescription": "Different intercepts",
+        "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.100.5",
+        "SeriesNumber": "5",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 140,
+       "last": true,
+       "length": 140
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000920000008e010208005200060000005345524945530800600002000000435408003e1014000000446966666572656e7420696e746572636570747320000d001e000000312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e0020000000312e322e3832362e302e312e333638303034332e382e3439382e3130302e350020001100020000003520",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3100000000010200000020800000200102000000010000000008020000000100000000090200000000ff",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "Modality": "CT",
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesDescription": "Tilted CT",
+        "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.100.2",
+        "SeriesNumber": "2",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 130,
+       "last": true,
+       "length": 130
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000008800000084010208005200060000005345524945530800600002000000435408003e100a00000054696c7465642043542020000d001e000000312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e0020000000312e322e3832362e302e312e333638303034332e382e3439382e3130302e320020001100020000003220",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3100000000010200000020800000200102000000010000000008020000000100000000090200000000ff",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "Modality": "PT",
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesDescription": "Oblique PET",
+        "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.100.1",
+        "SeriesNumber": "1",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 132,
+       "last": true,
+       "length": 132
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000008a00000086010208005200060000005345524945530800600002000000505408003e100c0000004f626c69717565205045542020000d001e000000312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e0020000000312e322e3832362e302e312e333638303034332e382e3439382e3130302e310020001100020000003120",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 257,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002080000020010200000001000000000802000000010100000009020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "find-study": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.2.2.1",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000ed000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000004f010000003000001b312e322e3834302e31303030382e352e312e342e312e322e322e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b8000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312100001b0100000040000013312e322e3834302e31303030382e312e322e315000003851000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32,
+        "CommandGroupLength": 76,
+        "MessageID": 1,
+        "Priority": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002000000010010200000001000000000702000000000000000008020000000100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "AccessionNumber": "",
+        "PatientID": "",
+        "PatientName": "Müller*",
+        "QueryRetrieveLevel": "STUDY",
+        "SpecificCharacterSet": "ISO_IR 100",
+        "StudyDate": "20260101-20261231",
+        "StudyDescription": "",
+        "StudyInstanceUID": ""
+       },
+       "data_set_length": 106,
+       "last": true,
+       "length": 106
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "0400000000700000006c01020800050043530a0049534f5f495220313030080020004441120032303236303130312d32303236313233312008005000534800000800520043530600535455445920080030104c4f000010001000504e08004dfc6c6c65722a20100020004c4f000020000d0055490000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 1,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3100000000010200000020800000200102000000010000000008020000000100000000090200000000ff",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "AccessionNumber": "",
+        "PatientID": "TEST-0002",
+        "PatientName": "Series^Test",
+        "QueryRetrieveLevel": "STUDY",
+        "StudyDate": "20260603",
+        "StudyDescription": "",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 122,
+       "last": true,
+       "length": 122
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000000800000007c01020800200044410800323032363036303308005000534800000800520043530600535455445920080030104c4f000010001000504e0c005365726965735e5465737420100020004c4f0a00544553542d303030322020000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e31303000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.1",
+        "CommandDataSetType": 257,
+        "CommandField": 32800,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e310000000001020000002080000020010200000001000000000802000000010100000009020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "get": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.2.2.3",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.1",
+       "id": 3,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.1.1",
+       "id": 5,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.2",
+       "id": 7,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.2.1",
+       "id": 9,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.2.2",
+       "id": 11,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.4",
+       "id": 13,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.4.1",
+       "id": 15,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.4.2",
+       "id": 17,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.4.4",
+       "id": 19,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.6.1",
+       "id": 21,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.3.1",
+       "id": 23,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.7",
+       "id": 25,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.7.2",
+       "id": 27,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.7.3",
+       "id": 29,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.7.4",
+       "id": 31,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.12.1",
+       "id": 33,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.12.2",
+       "id": 35,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.20",
+       "id": 37,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.30",
+       "id": 39,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.66",
+       "id": 41,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.66.1",
+       "id": 43,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.66.3",
+       "id": 45,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.66.4",
+       "id": 47,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.67",
+       "id": 49,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.11.1",
+       "id": 51,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.128",
+       "id": 53,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.130",
+       "id": 55,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.128.1",
+       "id": 57,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.11",
+       "id": 59,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.22",
+       "id": 61,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.33",
+       "id": 63,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.67",
+       "id": 65,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.68",
+       "id": 67,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.59",
+       "id": 69,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.104.1",
+       "id": 71,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.481.1",
+       "id": 73,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.481.2",
+       "id": 75,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.481.3",
+       "id": 77,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.481.5",
+       "id": 79,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.481.8",
+       "id": 81,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": [
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.1.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.104.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.11.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.12.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.12.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.130"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.20"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.3.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.30"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.5"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.8"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.6.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.67"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.11"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.22"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.33"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.59"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.67"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.68"
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "010000001f3d000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000004f010000003000001b312e322e3834302e31303030382e352e312e342e312e322e322e3340000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e32200000980300000030000019312e322e3834302e31303030382e352e312e342e312e312e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a050000003000001b312e322e3834302e31303030382e352e312e342e312e312e312e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e35200000980700000030000019312e322e3834302e31303030382e352e312e342e312e312e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a090000003000001b312e322e3834302e31303030382e352e312e342e312e312e322e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a0b0000003000001b312e322e3834302e31303030382e352e312e342e312e312e322e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e35200000980d00000030000019312e322e3834302e31303030382e352e312e342e312e312e3440000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a0f0000003000001b312e322e3834302e31303030382e352e312e342e312e312e342e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a110000003000001b312e322e3834302e31303030382e352e312e342e312e312e342e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a130000003000001b312e322e3834302e31303030382e352e312e342e312e312e342e3440000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a150000003000001b312e322e3834302e31303030382e352e312e342e312e312e362e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a170000003000001b312e322e3834302e31303030382e352e312e342e312e312e332e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e35200000981900000030000019312e322e3834302e31303030382e352e312e342e312e312e3740000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a1b0000003000001b312e322e3834302e31303030382e352e312e342e312e312e372e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a1d0000003000001b312e322e3834302e31303030382e352e312e342e312e312e372e3340000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a1f0000003000001b312e322e3834302e31303030382e352e312e342e312e312e372e3440000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b210000003000001c312e322e3834302e31303030382e352e312e342e312e312e31322e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b230000003000001c312e322e3834302e31303030382e352e312e342e312e312e31322e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e3520000099250000003000001a312e322e3834302e31303030382e352e312e342e312e312e323040000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e3520000099270000003000001a312e322e3834302e31303030382e352e312e342e312e312e333040000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e3520000099290000003000001a312e322e3834302e31303030382e352e312e342e312e312e363640000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b2b0000003000001c312e322e3834302e31303030382e352e312e342e312e312e36362e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b2d0000003000001c312e322e3834302e31303030382e352e312e342e312e312e36362e3340000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b2f0000003000001c312e322e3834302e31303030382e352e312e342e312e312e36362e3440000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e3520000099310000003000001a312e322e3834302e31303030382e352e312e342e312e312e363740000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b330000003000001c312e322e3834302e31303030382e352e312e342e312e312e31312e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a350000003000001b312e322e3834302e31303030382e352e312e342e312e312e31323840000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a370000003000001b312e322e3834302e31303030382e352e312e342e312e312e31333040000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c390000003000001d312e322e3834302e31303030382e352e312e342e312e312e3132382e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c3b0000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e313140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c3d0000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e323240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c3f0000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e333340000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c410000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e363740000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c430000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e363840000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c450000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e353940000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c470000003000001d312e322e3834302e31303030382e352e312e342e312e312e3130342e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c490000003000001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c4b0000003000001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c4d0000003000001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3340000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c4f0000003000001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3540000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c510000003000001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3840000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e35500005c551000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f315400001d0019312e322e3834302e31303030382e352e312e342e312e312e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e312e3100015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e322e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e322e3200015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3400015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e3400015400001f001b312e322e3834302e31303030382e352e312e342e312e312e362e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e332e3100015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3700015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e3300015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e34000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31322e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31322e3200015400001e001a312e322e3834302e31303030382e352e312e342e312e312e323000015400001e001a312e322e3834302e31303030382e352e312e342e312e312e333000015400001e001a312e322e3834302e31303030382e352e312e342e312e312e3636000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e33000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e3400015400001e001a312e322e3834302e31303030382e352e312e342e312e312e3637000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31312e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e31323800015400001f001b312e322e3834302e31303030382e352e312e342e312e312e313330000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3132382e31000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3131000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3232000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3333000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3637000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3638000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3539000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3130342e31000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e31000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e32000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e33000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e35000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e380001",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 3,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 5,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 7,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 9,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 11,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 13,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 15,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 17,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 19,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 21,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 23,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 25,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 27,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 29,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 31,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 33,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 35,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 37,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 39,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 41,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 43,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 45,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 47,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 49,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 51,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 53,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 55,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 57,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 59,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 61,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 63,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 65,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 67,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 69,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 71,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 73,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 75,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 77,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 79,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 81,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": [
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.1.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.104.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.11.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.12.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.12.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.130"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.20"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.3.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.30"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.5"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.8"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.6.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.67"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.11"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.22"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.33"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.59"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.67"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.68"
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "020000000b1c000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312100001b0100000040000013312e322e3834302e31303030382e312e322e312100001b0300000040000013312e322e3834302e31303030382e312e322e312100001b0500000040000013312e322e3834302e31303030382e312e322e312100001b0700000040000013312e322e3834302e31303030382e312e322e312100001b0900000040000013312e322e3834302e31303030382e312e322e312100001b0b00000040000013312e322e3834302e31303030382e312e322e312100001b0d00000040000013312e322e3834302e31303030382e312e322e312100001b0f00000040000013312e322e3834302e31303030382e312e322e312100001b1100000040000013312e322e3834302e31303030382e312e322e312100001b1300000040000013312e322e3834302e31303030382e312e322e312100001b1500000040000013312e322e3834302e31303030382e312e322e312100001b1700000040000013312e322e3834302e31303030382e312e322e312100001b1900000040000013312e322e3834302e31303030382e312e322e312100001b1b00000040000013312e322e3834302e31303030382e312e322e312100001b1d00000040000013312e322e3834302e31303030382e312e322e312100001b1f00000040000013312e322e3834302e31303030382e312e322e312100001b2100000040000013312e322e3834302e31303030382e312e322e312100001b2300000040000013312e322e3834302e31303030382e312e322e312100001b2500000040000013312e322e3834302e31303030382e312e322e312100001b2700000040000013312e322e3834302e31303030382e312e322e312100001b2900000040000013312e322e3834302e31303030382e312e322e312100001b2b00000040000013312e322e3834302e31303030382e312e322e312100001b2d00000040000013312e322e3834302e31303030382e312e322e312100001b2f00000040000013312e322e3834302e31303030382e312e322e312100001b3100000040000013312e322e3834302e31303030382e312e322e312100001b3300000040000013312e322e3834302e31303030382e312e322e312100001b3500000040000013312e322e3834302e31303030382e312e322e312100001b3700000040000013312e322e3834302e31303030382e312e322e312100001b3900000040000013312e322e3834302e31303030382e312e322e312100001b3b00000040000013312e322e3834302e31303030382e312e322e312100001b3d00000040000013312e322e3834302e31303030382e312e322e312100001b3f00000040000013312e322e3834302e31303030382e312e322e312100001b4100000040000013312e322e3834302e31303030382e312e322e312100001b4300000040000013312e322e3834302e31303030382e312e322e312100001b4500000040000013312e322e3834302e31303030382e312e322e312100001b4700000040000013312e322e3834302e31303030382e312e322e312100001b4900000040000013312e322e3834302e31303030382e312e322e312100001b4b00000040000013312e322e3834302e31303030382e312e322e312100001b4d00000040000013312e322e3834302e31303030382e312e322e312100001b4f00000040000013312e322e3834302e31303030382e312e322e312100001b5100000040000013312e322e3834302e31303030382e312e322e31500005c451000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f315400001d0019312e322e3834302e31303030382e352e312e342e312e312e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e312e31000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3130342e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31312e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31322e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31322e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e313238000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3132382e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e31333000015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e322e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e322e3200015400001e001a312e322e3834302e31303030382e352e312e342e312e312e323000015400001f001b312e322e3834302e31303030382e352e312e342e312e312e332e3100015400001e001a312e322e3834302e31303030382e352e312e342e312e312e333000015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3400015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e34000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e31000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e32000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e33000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e35000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3800015400001f001b312e322e3834302e31303030382e352e312e342e312e312e362e3100015400001e001a312e322e3834302e31303030382e352e312e342e312e312e3636000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e33000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e3400015400001e001a312e322e3834302e31303030382e352e312e342e312e312e363700015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3700015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e3300015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e34000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3131000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3232000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3333000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3539000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3637000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e36380001",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.3",
+        "CommandDataSetType": 1,
+        "CommandField": 16,
+        "CommandGroupLength": 76,
+        "MessageID": 1,
+        "Priority": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e330000000001020000001000000010010200000001000000000702000000000000000008020000000100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.100.5",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 92,
+       "last": true,
+       "length": 92
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "0400000000620000005e0102080052004353060053455249455320000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e0055492000312e322e3832362e302e312e333638303034332e382e3439382e3130302e3500",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.1.2",
+        "AffectedSOPInstanceUID": "1.2.826.0.1.3680043.8.498.100.5.1",
+        "CommandDataSetType": 1,
+        "CommandField": 1,
+        "CommandGroupLength": 116,
+        "MessageID": 2,
+        "Priority": 2
+       },
+       "context_id": 7,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000086000000820703000000000400000074000000000002001a000000312e322e3834302e31303030382e352e312e342e312e312e3200000000010200000001000000100102000000020000000007020000000200000000080200000001000000001022000000312e322e3832362e302e312e333638303034332e382e3439382e3130302e352e3100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 7,
+       "data_set_length": 738,
+       "last": true,
+       "length": 738
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000002e8000002e407020800050043530a0049534f5f49522031303008000800435310004f524947494e414c5c5052494d4152590800160055491a00312e322e3834302e31303030382e352e312e342e312e312e32000800180055492200312e322e3832362e302e312e333638303034332e382e3439382e3130302e352e3100080020004441080032303236303630330800210044410800323032363036303308003000544d060031373030303008003100544d0e003137303435362e3030303030302008006000435302004354080070004c4f0e006c69626d6564696f20746573742008003e104c4f1400446966666572656e7420696e7465726365707473080090104c4f0a0053796e7468657469632010001000504e0c005365726965735e5465737420100020004c4f0a00544553542d30303032201000300044410800313937303031303110004000435302004f20100030104453040037322e351800500044530400312e352018000051435304004846532020000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e0055492000312e322e3832362e302e312e333638303034332e382e3439382e3130302e350020001100495302003520200013004953020031202000320044530a002d31305c2d31305c35202000370044530c00315c305c305c305c315c30202000520055492000312e322e3832362e302e312e333638303034332e382e3439382e3130302e3000280002005553020001002800040043530c004d4f4e4f4348524f4d45322028001000555302000500280011005553020006002800300044530400315c3120280000015553020010002800010155530200100028000201555302000f002800030155530200010028005210445306002d313030302028005310445302003120e07f10004f5700003c000000c3016a011101b8005f000600adff54fffbfea2fe49fed90180012701ce0075001c00c3ff6aff11ff0cfe5ffeef01f4013d01e4008b003200d9ff80ff",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.1.2",
+        "AffectedSOPInstanceUID": "1.2.826.0.1.3680043.8.498.100.5.1",
+        "CommandDataSetType": 257,
+        "CommandField": 32769,
+        "CommandGroupLength": 116,
+        "MessageIDBeingRespondedTo": 2,
+        "Status": 0
+       },
+       "context_id": 7,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "040000000086000000820703000000000400000074000000000002001a000000312e322e3834302e31303030382e352e312e342e312e312e3200000000010200000001800000200102000000020000000008020000000101000000090200000000000000001022000000312e322e3832362e302e312e333638303034332e382e3439382e3130302e352e3100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.3",
+        "CommandDataSetType": 257,
+        "CommandField": 32784,
+        "CommandGroupLength": 116,
+        "MessageIDBeingRespondedTo": 1,
+        "NumberOfCompletedSuboperations": 1,
+        "NumberOfFailedSuboperations": 0,
+        "NumberOfRemainingSuboperations": 2,
+        "NumberOfWarningSuboperations": 0,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000086000000820103000000000400000074000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3300000000010200000010800000200102000000010000000008020000000101000000090200000000ff00002010020000000200000021100200000001000000221002000000000000002310020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.1.2",
+        "AffectedSOPInstanceUID": "1.2.826.0.1.3680043.8.498.100.5.2",
+        "CommandDataSetType": 1,
+        "CommandField": 1,
+        "CommandGroupLength": 116,
+        "MessageID": 3,
+        "Priority": 2
+       },
+       "context_id": 7,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000086000000820703000000000400000074000000000002001a000000312e322e3834302e31303030382e352e312e342e312e312e3200000000010200000001000000100102000000030000000007020000000200000000080200000001000000001022000000312e322e3832362e302e312e333638303034332e382e3439382e3130302e352e3200",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 7,
+       "data_set_length": 742,
+       "last": true,
+       "length": 742
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000002ec000002e807020800050043530a0049534f5f49522031303008000800435310004f524947494e414c5c5052494d4152590800160055491a00312e322e3834302e31303030382e352e312e342e312e312e32000800180055492200312e322e3832362e302e312e333638303034332e382e3439382e3130302e352e3200080020004441080032303236303630330800210044410800323032363036303308003000544d060031373030303008003100544d0e003137303435362e3030303030302008006000435302004354080070004c4f0e006c69626d6564696f20746573742008003e104c4f1400446966666572656e7420696e7465726365707473080090104c4f0a0053796e7468657469632010001000504e0c005365726965735e5465737420100020004c4f0a00544553542d30303032201000300044410800313937303031303110004000435302004f20100030104453040037322e351800500044530400312e352018000051435304004846532020000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e0055492000312e322e3832362e302e312e333638303034332e382e3439382e3130302e350020001100495302003520200013004953020032202000320044530c002d31305c2d31305c362e35202000370044530c00315c305c305c305c315c30202000520055492000312e322e3832362e302e312e333638303034332e382e3439382e3130302e3000280002005553020001002800040043530c004d4f4e4f4348524f4d45322028001000555302000500280011005553020006002800300044530400315c3120280000015553020010002800010155530200100028000201555302000f002800030155530200010028005210445306002d3734392e352800531044530400312e3520e07f10004f5700003c000000f401f2ff99ff40ffe7fe8efe35fec5016c011301ba0061000800afff56fffdfea4fe4bfedb01820129010cfe77001e00c5ff6cff13ffbafe61fef101",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.1.2",
+        "AffectedSOPInstanceUID": "1.2.826.0.1.3680043.8.498.100.5.2",
+        "CommandDataSetType": 257,
+        "CommandField": 32769,
+        "CommandGroupLength": 116,
+        "MessageIDBeingRespondedTo": 3,
+        "Status": 0
+       },
+       "context_id": 7,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "040000000086000000820703000000000400000074000000000002001a000000312e322e3834302e31303030382e352e312e342e312e312e3200000000010200000001800000200102000000030000000008020000000101000000090200000000000000001022000000312e322e3832362e302e312e333638303034332e382e3439382e3130302e352e3200",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.3",
+        "CommandDataSetType": 257,
+        "CommandField": 32784,
+        "CommandGroupLength": 116,
+        "MessageIDBeingRespondedTo": 1,
+        "NumberOfCompletedSuboperations": 2,
+        "NumberOfFailedSuboperations": 0,
+        "NumberOfRemainingSuboperations": 1,
+        "NumberOfWarningSuboperations": 0,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000086000000820103000000000400000074000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3300000000010200000010800000200102000000010000000008020000000101000000090200000000ff00002010020000000100000021100200000002000000221002000000000000002310020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.1.2",
+        "AffectedSOPInstanceUID": "1.2.826.0.1.3680043.8.498.100.5.3",
+        "CommandDataSetType": 1,
+        "CommandField": 1,
+        "CommandGroupLength": 116,
+        "MessageID": 4,
+        "Priority": 2
+       },
+       "context_id": 7,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000086000000820703000000000400000074000000000002001a000000312e322e3834302e31303030382e352e312e342e312e312e3200000000010200000001000000100102000000040000000007020000000200000000080200000001000000001022000000312e322e3832362e302e312e333638303034332e382e3439382e3130302e352e3300",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 7,
+       "data_set_length": 736,
+       "last": true,
+       "length": 736
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "0400000002e6000002e207020800050043530a0049534f5f49522031303008000800435310004f524947494e414c5c5052494d4152590800160055491a00312e322e3834302e31303030382e352e312e342e312e312e32000800180055492200312e322e3832362e302e312e333638303034332e382e3439382e3130302e352e3300080020004441080032303236303630330800210044410800323032363036303308003000544d060031373030303008003100544d0e003137303435362e3030303030302008006000435302004354080070004c4f0e006c69626d6564696f20746573742008003e104c4f1400446966666572656e7420696e7465726365707473080090104c4f0a0053796e7468657469632010001000504e0c005365726965735e5465737420100020004c4f0a00544553542d30303032201000300044410800313937303031303110004000435302004f20100030104453040037322e351800500044530400312e352018000051435304004846532020000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e0055492000312e322e3832362e302e312e333638303034332e382e3439382e3130302e350020001100495302003520200013004953020033202000320044530a002d31305c2d31305c38202000370044530c00315c305c305c305c315c30202000520055492000312e322e3832362e302e312e333638303034332e382e3439382e3130302e3000280002005553020001002800040043530c004d4f4e4f4348524f4d45322028001000555302000500280011005553020006002800300044530400315c3120280000015553020010002800010155530200100028000201555302000f002800030155530200010028005210445304002d34393928005310445302003220e07f10004f5700003c000000d3fe7afe21feb1015801ff00a600f401f4ff9bff42ffe9fe90fe37fec7016e011501bc0063000a00b1ff58ff0cfea6fe4dfedd0184012b01d2007900",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.1.2",
+        "AffectedSOPInstanceUID": "1.2.826.0.1.3680043.8.498.100.5.3",
+        "CommandDataSetType": 257,
+        "CommandField": 32769,
+        "CommandGroupLength": 116,
+        "MessageIDBeingRespondedTo": 4,
+        "Status": 0
+       },
+       "context_id": 7,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "040000000086000000820703000000000400000074000000000002001a000000312e322e3834302e31303030382e352e312e342e312e312e3200000000010200000001800000200102000000040000000008020000000101000000090200000000000000001022000000312e322e3832362e302e312e333638303034332e382e3439382e3130302e352e3300",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.3",
+        "CommandDataSetType": 257,
+        "CommandField": 32784,
+        "CommandGroupLength": 116,
+        "MessageIDBeingRespondedTo": 1,
+        "NumberOfCompletedSuboperations": 3,
+        "NumberOfFailedSuboperations": 0,
+        "NumberOfRemainingSuboperations": 0,
+        "NumberOfWarningSuboperations": 0,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000086000000820103000000000400000074000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3300000000010200000010800000200102000000010000000008020000000101000000090200000000ff00002010020000000000000021100200000003000000221002000000000000002310020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.3",
+        "CommandDataSetType": 257,
+        "CommandField": 32784,
+        "CommandGroupLength": 116,
+        "MessageIDBeingRespondedTo": 1,
+        "NumberOfCompletedSuboperations": 3,
+        "NumberOfFailedSuboperations": 0,
+        "NumberOfRemainingSuboperations": 0,
+        "NumberOfWarningSuboperations": 0,
+        "Status": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000086000000820103000000000400000074000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e33000000000102000000108000002001020000000100000000080200000001010000000902000000000000002010020000000000000021100200000003000000221002000000000000002310020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "get-nothing": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.2.2.3",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.1",
+       "id": 3,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.1.1",
+       "id": 5,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.2",
+       "id": 7,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.2.1",
+       "id": 9,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.2.2",
+       "id": 11,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.4",
+       "id": 13,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.4.1",
+       "id": 15,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.4.2",
+       "id": 17,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.4.4",
+       "id": 19,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.6.1",
+       "id": 21,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.3.1",
+       "id": 23,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.7",
+       "id": 25,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.7.2",
+       "id": 27,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.7.3",
+       "id": 29,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.7.4",
+       "id": 31,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.12.1",
+       "id": 33,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.12.2",
+       "id": 35,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.20",
+       "id": 37,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.30",
+       "id": 39,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.66",
+       "id": 41,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.66.1",
+       "id": 43,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.66.3",
+       "id": 45,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.66.4",
+       "id": 47,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.67",
+       "id": 49,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.11.1",
+       "id": 51,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.128",
+       "id": 53,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.130",
+       "id": 55,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.128.1",
+       "id": 57,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.11",
+       "id": 59,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.22",
+       "id": 61,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.33",
+       "id": 63,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.67",
+       "id": 65,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.68",
+       "id": 67,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.88.59",
+       "id": 69,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.104.1",
+       "id": 71,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.481.1",
+       "id": 73,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.481.2",
+       "id": 75,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.481.3",
+       "id": 77,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.481.5",
+       "id": 79,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      },
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.1.481.8",
+       "id": 81,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.4.70",
+        "1.2.840.10008.1.2.4.57",
+        "1.2.840.10008.1.2.5"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": [
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.1.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.104.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.11.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.12.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.12.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.130"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.20"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.3.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.30"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.5"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.8"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.6.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.67"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.11"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.22"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.33"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.59"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.67"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.68"
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "010000001f3d000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000004f010000003000001b312e322e3834302e31303030382e352e312e342e312e322e322e3340000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e32200000980300000030000019312e322e3834302e31303030382e352e312e342e312e312e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a050000003000001b312e322e3834302e31303030382e352e312e342e312e312e312e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e35200000980700000030000019312e322e3834302e31303030382e352e312e342e312e312e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a090000003000001b312e322e3834302e31303030382e352e312e342e312e312e322e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a0b0000003000001b312e322e3834302e31303030382e352e312e342e312e312e322e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e35200000980d00000030000019312e322e3834302e31303030382e352e312e342e312e312e3440000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a0f0000003000001b312e322e3834302e31303030382e352e312e342e312e312e342e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a110000003000001b312e322e3834302e31303030382e352e312e342e312e312e342e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a130000003000001b312e322e3834302e31303030382e352e312e342e312e312e342e3440000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a150000003000001b312e322e3834302e31303030382e352e312e342e312e312e362e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a170000003000001b312e322e3834302e31303030382e352e312e342e312e312e332e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e35200000981900000030000019312e322e3834302e31303030382e352e312e342e312e312e3740000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a1b0000003000001b312e322e3834302e31303030382e352e312e342e312e312e372e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a1d0000003000001b312e322e3834302e31303030382e352e312e342e312e312e372e3340000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a1f0000003000001b312e322e3834302e31303030382e352e312e342e312e312e372e3440000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b210000003000001c312e322e3834302e31303030382e352e312e342e312e312e31322e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b230000003000001c312e322e3834302e31303030382e352e312e342e312e312e31322e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e3520000099250000003000001a312e322e3834302e31303030382e352e312e342e312e312e323040000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e3520000099270000003000001a312e322e3834302e31303030382e352e312e342e312e312e333040000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e3520000099290000003000001a312e322e3834302e31303030382e352e312e342e312e312e363640000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b2b0000003000001c312e322e3834302e31303030382e352e312e342e312e312e36362e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b2d0000003000001c312e322e3834302e31303030382e352e312e342e312e312e36362e3340000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b2f0000003000001c312e322e3834302e31303030382e352e312e342e312e312e36362e3440000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e3520000099310000003000001a312e322e3834302e31303030382e352e312e342e312e312e363740000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009b330000003000001c312e322e3834302e31303030382e352e312e342e312e312e31312e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a350000003000001b312e322e3834302e31303030382e352e312e342e312e312e31323840000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009a370000003000001b312e322e3834302e31303030382e352e312e342e312e312e31333040000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c390000003000001d312e322e3834302e31303030382e352e312e342e312e312e3132382e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c3b0000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e313140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c3d0000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e323240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c3f0000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e333340000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c410000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e363740000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c430000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e363840000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c450000003000001d312e322e3834302e31303030382e352e312e342e312e312e38382e353940000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c470000003000001d312e322e3834302e31303030382e352e312e342e312e312e3130342e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c490000003000001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3140000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c4b0000003000001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c4d0000003000001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3340000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c4f0000003000001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3540000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e352000009c510000003000001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3840000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e3240000016312e322e3834302e31303030382e312e322e342e373040000016312e322e3834302e31303030382e312e322e342e353740000013312e322e3834302e31303030382e312e322e35500005c551000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f315400001d0019312e322e3834302e31303030382e352e312e342e312e312e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e312e3100015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e322e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e322e3200015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3400015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e3400015400001f001b312e322e3834302e31303030382e352e312e342e312e312e362e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e332e3100015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3700015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e3300015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e34000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31322e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31322e3200015400001e001a312e322e3834302e31303030382e352e312e342e312e312e323000015400001e001a312e322e3834302e31303030382e352e312e342e312e312e333000015400001e001a312e322e3834302e31303030382e352e312e342e312e312e3636000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e33000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e3400015400001e001a312e322e3834302e31303030382e352e312e342e312e312e3637000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31312e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e31323800015400001f001b312e322e3834302e31303030382e352e312e342e312e312e313330000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3132382e31000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3131000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3232000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3333000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3637000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3638000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3539000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3130342e31000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e31000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e32000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e33000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e35000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e380001",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 3,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 5,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 7,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 9,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 11,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 13,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 15,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 17,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 19,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 21,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 23,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 25,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 27,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 29,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 31,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 33,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 35,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 37,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 39,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 41,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 43,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 45,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 47,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 49,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 51,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 53,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 55,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 57,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 59,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 61,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 63,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 65,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 67,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 69,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 71,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 73,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 75,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 77,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 79,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      },
+      {
+       "id": 81,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": [
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.1.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.104.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.11.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.12.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.12.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.130"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.20"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.3.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.30"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.4.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.5"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.481.8"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.6.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.1"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.66.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.67"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.2"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.3"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.7.4"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.11"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.22"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.33"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.59"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.67"
+      },
+      {
+       "scp": true,
+       "scu": false,
+       "sop_class_uid": "1.2.840.10008.5.1.4.1.1.88.68"
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "020000000b1c000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312100001b0100000040000013312e322e3834302e31303030382e312e322e312100001b0300000040000013312e322e3834302e31303030382e312e322e312100001b0500000040000013312e322e3834302e31303030382e312e322e312100001b0700000040000013312e322e3834302e31303030382e312e322e312100001b0900000040000013312e322e3834302e31303030382e312e322e312100001b0b00000040000013312e322e3834302e31303030382e312e322e312100001b0d00000040000013312e322e3834302e31303030382e312e322e312100001b0f00000040000013312e322e3834302e31303030382e312e322e312100001b1100000040000013312e322e3834302e31303030382e312e322e312100001b1300000040000013312e322e3834302e31303030382e312e322e312100001b1500000040000013312e322e3834302e31303030382e312e322e312100001b1700000040000013312e322e3834302e31303030382e312e322e312100001b1900000040000013312e322e3834302e31303030382e312e322e312100001b1b00000040000013312e322e3834302e31303030382e312e322e312100001b1d00000040000013312e322e3834302e31303030382e312e322e312100001b1f00000040000013312e322e3834302e31303030382e312e322e312100001b2100000040000013312e322e3834302e31303030382e312e322e312100001b2300000040000013312e322e3834302e31303030382e312e322e312100001b2500000040000013312e322e3834302e31303030382e312e322e312100001b2700000040000013312e322e3834302e31303030382e312e322e312100001b2900000040000013312e322e3834302e31303030382e312e322e312100001b2b00000040000013312e322e3834302e31303030382e312e322e312100001b2d00000040000013312e322e3834302e31303030382e312e322e312100001b2f00000040000013312e322e3834302e31303030382e312e322e312100001b3100000040000013312e322e3834302e31303030382e312e322e312100001b3300000040000013312e322e3834302e31303030382e312e322e312100001b3500000040000013312e322e3834302e31303030382e312e322e312100001b3700000040000013312e322e3834302e31303030382e312e322e312100001b3900000040000013312e322e3834302e31303030382e312e322e312100001b3b00000040000013312e322e3834302e31303030382e312e322e312100001b3d00000040000013312e322e3834302e31303030382e312e322e312100001b3f00000040000013312e322e3834302e31303030382e312e322e312100001b4100000040000013312e322e3834302e31303030382e312e322e312100001b4300000040000013312e322e3834302e31303030382e312e322e312100001b4500000040000013312e322e3834302e31303030382e312e322e312100001b4700000040000013312e322e3834302e31303030382e312e322e312100001b4900000040000013312e322e3834302e31303030382e312e322e312100001b4b00000040000013312e322e3834302e31303030382e312e322e312100001b4d00000040000013312e322e3834302e31303030382e312e322e312100001b4f00000040000013312e322e3834302e31303030382e312e322e312100001b5100000040000013312e322e3834302e31303030382e312e322e31500005c451000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f315400001d0019312e322e3834302e31303030382e352e312e342e312e312e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e312e31000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3130342e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31312e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31322e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e31322e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e313238000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3132382e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e31333000015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e322e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e322e3200015400001e001a312e322e3834302e31303030382e352e312e342e312e312e323000015400001f001b312e322e3834302e31303030382e352e312e342e312e312e332e3100015400001e001a312e322e3834302e31303030382e352e312e342e312e312e333000015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3400015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e3100015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e342e34000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e31000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e32000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e33000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e35000154000021001d312e322e3834302e31303030382e352e312e342e312e312e3438312e3800015400001f001b312e322e3834302e31303030382e352e312e342e312e312e362e3100015400001e001a312e322e3834302e31303030382e352e312e342e312e312e3636000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e31000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e33000154000020001c312e322e3834302e31303030382e352e312e342e312e312e36362e3400015400001e001a312e322e3834302e31303030382e352e312e342e312e312e363700015400001d0019312e322e3834302e31303030382e352e312e342e312e312e3700015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e3200015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e3300015400001f001b312e322e3834302e31303030382e352e312e342e312e312e372e34000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3131000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3232000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3333000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3539000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e3637000154000021001d312e322e3834302e31303030382e352e312e342e312e312e38382e36380001",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.3",
+        "CommandDataSetType": 1,
+        "CommandField": 16,
+        "CommandGroupLength": 76,
+        "MessageID": 1,
+        "Priority": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e330000000001020000001000000010010200000001000000000702000000000000000008020000000100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.999",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 90,
+       "last": true,
+       "length": 90
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "0400000000600000005c0102080052004353060053455249455320000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e0055491e00312e322e3832362e302e312e333638303034332e382e3439382e39393900",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.3",
+        "CommandDataSetType": 257,
+        "CommandField": 32784,
+        "CommandGroupLength": 106,
+        "MessageIDBeingRespondedTo": 1,
+        "NumberOfCompletedSuboperations": 0,
+        "NumberOfFailedSuboperations": 0,
+        "NumberOfWarningSuboperations": 0,
+        "Status": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 118
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000007c00000078010300000000040000006a000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e330000000001020000001080000020010200000001000000000802000000010100000009020000000000000021100200000000000000221002000000000000002310020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "move": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.2.2.2",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000ed000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000004f010000003000001b312e322e3834302e31303030382e352e312e342e312e322e322e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b8000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312100001b0100000040000013312e322e3834302e31303030382e312e322e315000003851000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.2",
+        "CommandDataSetType": 1,
+        "CommandField": 33,
+        "CommandGroupLength": 96,
+        "MessageID": 1,
+        "MoveDestination": "MOVE-TARGET",
+        "Priority": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 108
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "0400000000720000006e0103000000000400000060000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e32000000000102000000210000001001020000000100000000060c0000004d4f56452d544152474554200000000702000000000000000008020000000100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.100.5",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 92,
+       "last": true,
+       "length": 92
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "0400000000620000005e0102080052004353060053455249455320000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e0055492000312e322e3832362e302e312e333638303034332e382e3439382e3130302e3500",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.2",
+        "CommandDataSetType": 257,
+        "CommandField": 32801,
+        "CommandGroupLength": 116,
+        "MessageIDBeingRespondedTo": 1,
+        "NumberOfCompletedSuboperations": 1,
+        "NumberOfFailedSuboperations": 0,
+        "NumberOfRemainingSuboperations": 2,
+        "NumberOfWarningSuboperations": 0,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000086000000820103000000000400000074000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3200000000010200000021800000200102000000010000000008020000000101000000090200000000ff00002010020000000200000021100200000001000000221002000000000000002310020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.2",
+        "CommandDataSetType": 257,
+        "CommandField": 32801,
+        "CommandGroupLength": 116,
+        "MessageIDBeingRespondedTo": 1,
+        "NumberOfCompletedSuboperations": 2,
+        "NumberOfFailedSuboperations": 0,
+        "NumberOfRemainingSuboperations": 1,
+        "NumberOfWarningSuboperations": 0,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000086000000820103000000000400000074000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3200000000010200000021800000200102000000010000000008020000000101000000090200000000ff00002010020000000100000021100200000002000000221002000000000000002310020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.2",
+        "CommandDataSetType": 257,
+        "CommandField": 32801,
+        "CommandGroupLength": 116,
+        "MessageIDBeingRespondedTo": 1,
+        "NumberOfCompletedSuboperations": 3,
+        "NumberOfFailedSuboperations": 0,
+        "NumberOfRemainingSuboperations": 0,
+        "NumberOfWarningSuboperations": 0,
+        "Status": 65280
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000086000000820103000000000400000074000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3200000000010200000021800000200102000000010000000008020000000101000000090200000000ff00002010020000000000000021100200000003000000221002000000000000002310020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.2",
+        "CommandDataSetType": 257,
+        "CommandField": 32801,
+        "CommandGroupLength": 116,
+        "MessageIDBeingRespondedTo": 1,
+        "NumberOfCompletedSuboperations": 3,
+        "NumberOfFailedSuboperations": 0,
+        "NumberOfRemainingSuboperations": 0,
+        "NumberOfWarningSuboperations": 0,
+        "Status": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 128
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "040000000086000000820103000000000400000074000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e32000000000102000000218000002001020000000100000000080200000001010000000902000000000000002010020000000000000021100200000003000000221002000000000000002310020000000000",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {},
+    "from": "requestor",
+    "hex": "05000000000400000000",
+    "type": "A-RELEASE-RQ"
+   },
+   {
+    "fields": {},
+    "from": "acceptor",
+    "hex": "06000000000400000000",
+    "type": "A-RELEASE-RP"
+   }
+  ],
+  "move-unknown": [
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.1",
+     "implementation_version_name": "REQUESTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "abstract_syntax": "1.2.840.10008.5.1.4.1.2.2.2",
+       "id": 1,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "requestor",
+    "hex": "0100000000ed000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312000004f010000003000001b312e322e3834302e31303030382e352e312e342e312e322e322e3240000013312e322e3834302e31303030382e312e322e3140000011312e322e3834302e31303030382e312e325000003951000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e315500000b524551554553544f525f31",
+    "type": "A-ASSOCIATE-RQ"
+   },
+   {
+    "fields": {
+     "application_context": "1.2.840.10008.3.1.1.1",
+     "called_ae_title": "ACCEPTOR",
+     "calling_ae_title": "REQUESTOR",
+     "implementation_class_uid": "1.2.826.0.1.3680043.8.498.77.2",
+     "implementation_version_name": "ACCEPTOR_1",
+     "maximum_length": 16384,
+     "other_items": [],
+     "presentation_contexts": [
+      {
+       "id": 1,
+       "result": 0,
+       "transfer_syntaxes": [
+        "1.2.840.10008.1.2.1"
+       ]
+      }
+     ],
+     "protocol_version": 1,
+     "roles": []
+    },
+    "from": "acceptor",
+    "hex": "0200000000b8000100004143434550544f522020202020202020524551554553544f5220202020202020000000000000000000000000000000000000000000000000000000000000000010000015312e322e3834302e31303030382e332e312e312e312100001b0100000040000013312e322e3834302e31303030382e312e322e315000003851000004000040005200001e312e322e3832362e302e312e333638303034332e382e3439382e37372e325500000a4143434550544f525f31",
+    "type": "A-ASSOCIATE-AC"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.2",
+        "CommandDataSetType": 1,
+        "CommandField": 33,
+        "CommandGroupLength": 90,
+        "MessageID": 1,
+        "MoveDestination": "NOBODY",
+        "Priority": 0
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 102
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "04000000006c00000068010300000000040000005a000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3200000000010200000021000000100102000000010000000006060000004e4f424f44590000000702000000000000000008020000000100",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": false,
+       "context_id": 1,
+       "data_set": {
+        "QueryRetrieveLevel": "SERIES",
+        "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.100.5",
+        "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.100"
+       },
+       "data_set_length": 92,
+       "last": true,
+       "length": 92
+      }
+     ]
+    },
+    "from": "requestor",
+    "hex": "0400000000620000005e0102080052004353060053455249455320000d0055491e00312e322e3832362e302e312e333638303034332e382e3439382e3130300020000e0055492000312e322e3832362e302e312e333638303034332e382e3439382e3130302e3500",
+    "type": "P-DATA-TF"
+   },
+   {
+    "fields": {
+     "values": [
+      {
+       "command": true,
+       "command_set": {
+        "AffectedSOPClassUID": "1.2.840.10008.5.1.4.1.2.2.2",
+        "CommandDataSetType": 257,
+        "CommandField": 32801,
+        "CommandGroupLength": 76,
+        "MessageIDBeingRespondedTo": 1,
+        "Status": 43009
+       },
+       "context_id": 1,
+       "last": true,
+       "length": 88
+      }
+     ]
+    },
+    "from": "acceptor",
+    "hex": "04000000005e0000005a010300000000040000004c000000000002001c000000312e322e3834302e31303030382e352e312e342e312e322e322e3200000000010200000021800000200102000000010000000008020000000101000000090200000001a8",
     "type": "P-DATA-TF"
    },
    {
@@ -2451,10 +6539,52 @@
    "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
    "transfer_syntax_uid": "1.2.840.10008.1.2"
   },
+  "series/ct-tilted/slice2.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.2",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.2.4",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2"
+  },
+  "series/ct-tilted/slice3.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.2",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.2.3",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2"
+  },
+  "series/ct-tilted/slice4.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.2",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.2.2",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2"
+  },
+  "series/ct-tilted/slice5.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.2",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.2.1",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2"
+  },
   "series/intercepts/IM1.dcm": {
    "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.5",
    "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2",
    "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.5.1",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  },
+  "series/intercepts/IM2.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.5",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.5.2",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  },
+  "series/intercepts/IM3.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.5",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.2",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.5.3",
    "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
    "transfer_syntax_uid": "1.2.840.10008.1.2.1"
   },
@@ -2478,6 +6608,62 @@
    "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.23.1",
    "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
    "transfer_syntax_uid": "1.2.840.10008.1.2.4.70"
+  },
+  "series/pet-oblique/IM0001.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.1",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.1.8",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  },
+  "series/pet-oblique/IM0002.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.1",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.1.5",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  },
+  "series/pet-oblique/IM0003.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.1",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.1.2",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  },
+  "series/pet-oblique/IM0004.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.1",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.1.7",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  },
+  "series/pet-oblique/IM0005.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.1",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.1.4",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  },
+  "series/pet-oblique/IM0006.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.1",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.1.1",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  },
+  "series/pet-oblique/IM0007.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.1",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.1.6",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
+  },
+  "series/pet-oblique/IM0008.dcm": {
+   "series_instance_uid": "1.2.826.0.1.3680043.8.498.100.1",
+   "sop_class_uid": "1.2.840.10008.5.1.4.1.1.128",
+   "sop_instance_uid": "1.2.826.0.1.3680043.8.498.100.1.3",
+   "study_instance_uid": "1.2.826.0.1.3680043.8.498.100",
+   "transfer_syntax_uid": "1.2.840.10008.1.2.1"
   },
   "utf8.dcm": {
    "series_instance_uid": "",

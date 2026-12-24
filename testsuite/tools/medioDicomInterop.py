@@ -42,9 +42,16 @@ In the other direction "medioDicom receive" listens at a free port, and pynetdic
 sends it every file in its transfer syntax. The files libmedio stored are read with
 pydicom and compared with the files that were sent in the same way, and have to be
 where their UIDs say: <Study Instance UID>/<Series Instance UID>/<SOP Instance
-UID>.dcm. The exit code is 0 if all checks passed.
+UID>.dcm.
+
+An archive of pynetdicom with series of the fixtures answers the queries of
+"medioDicom find" (C-FIND) and the retrievals of "medioDicom get" with C-GET and with
+C-MOVE: the matches have to be the series pydicom finds in the files, and what is
+retrieved the files of the series. The exit code is 0 if all checks passed.
 """
 
+import fnmatch
+import json
 import os
 import shutil
 import signal
@@ -57,8 +64,10 @@ from pydicom import dcmread
 from pydicom.filebase import DicomBytesIO
 from pydicom.filewriter import write_dataset
 from pydicom.uid import ExplicitVRLittleEndian, ImplicitVRLittleEndian
+from pydicom.dataset import Dataset
 from pynetdicom import AE, AllStoragePresentationContexts, evt
-from pynetdicom.sop_class import Verification
+from pynetdicom.sop_class import (StudyRootQueryRetrieveInformationModelFind, StudyRootQueryRetrieveInformationModelGet,
+                                  StudyRootQueryRetrieveInformationModelMove, Verification)
 
 NATIVE = [ExplicitVRLittleEndian, ImplicitVRLittleEndian]
 PIXEL_TAGS = (0x7FE00008, 0x7FE00009, 0x7FE00010)
@@ -393,6 +402,225 @@ def test_receive(tool, data):
         check(code == 0 and 'none of those that are accepted' in err, 'receive: the rejection is told (%r)' % err)
 
 
+class Archive:
+    """An archive of pynetdicom at a free port of the loopback interface: it answers queries
+    for the files it has and sends them, over the association (C-GET) or to the node it
+    knows as LIBMEDIO (C-MOVE)."""
+
+    LEVEL_KEYS = {'STUDY': 'StudyInstanceUID', 'SERIES': 'SeriesInstanceUID', 'IMAGE': 'SOPInstanceUID'}
+
+    def __init__(self, datasets, services=('find', 'get', 'move'), move_port=0):
+        self.datasets = datasets
+        self.move_port = move_port
+        self.ae = AE(ae_title='ARCHIVE')
+        self.ae.add_supported_context(Verification)
+        if 'find' in services:
+            self.ae.add_supported_context(StudyRootQueryRetrieveInformationModelFind)
+        if 'get' in services:
+            self.ae.add_supported_context(StudyRootQueryRetrieveInformationModelGet)
+        if 'move' in services:
+            self.ae.add_supported_context(StudyRootQueryRetrieveInformationModelMove)
+        classes = sorted(set(ds.SOPClassUID for ds in datasets))
+        for uid in classes:
+            # (C-GET: the archive sends over the association of the node; C-MOVE: over its own)
+            self.ae.add_supported_context(uid, NATIVE, scu_role=True, scp_role=True)
+            self.ae.add_requested_context(uid, NATIVE)
+        handlers = [(evt.EVT_C_FIND, self.find), (evt.EVT_C_GET, self.get), (evt.EVT_C_MOVE, self.move)]
+        self.server = self.ae.start_server(('127.0.0.1', 0), block=False, evt_handlers=handlers)
+        self.port = self.server.server_address[1]
+
+    def name(self):
+        return 'ARCHIVE@127.0.0.1:%d' % self.port
+
+    def selected(self, identifier):
+        """The files the keys of an identifier match: values with the wildcards of DICOM."""
+        found = []
+        for ds in self.datasets:
+            for elem in identifier:
+                if elem.keyword in ('QueryRetrieveLevel', 'SpecificCharacterSet') or elem.value in (None, ''):
+                    continue
+                if not fnmatch.fnmatchcase(str(ds.get(elem.keyword, '')), str(elem.value)):
+                    break
+            else:
+                found.append(ds)
+        return found
+
+    def find(self, event):
+        identifier = event.identifier
+        unique = self.LEVEL_KEYS[identifier.QueryRetrieveLevel]
+        seen = set()
+        for ds in self.selected(identifier):
+            if ds.get(unique) in seen:
+                continue
+            seen.add(ds.get(unique))
+            match = Dataset()
+            match.QueryRetrieveLevel = identifier.QueryRetrieveLevel
+            for elem in identifier:
+                if elem.keyword in ('QueryRetrieveLevel', 'SpecificCharacterSet'):
+                    continue
+                if elem.keyword == 'NumberOfSeriesRelatedInstances':
+                    match.NumberOfSeriesRelatedInstances = sum(1 for other in self.datasets
+                                                               if other.SeriesInstanceUID == ds.SeriesInstanceUID)
+                elif elem.keyword in ds:
+                    match[elem.tag] = ds[elem.tag]
+                else:
+                    setattr(match, elem.keyword, '')
+            yield 0xFF00, match
+
+    def get(self, event):
+        instances = self.selected(event.identifier)
+        yield len(instances)
+        for ds in instances:
+            yield 0xFF00, ds
+
+    def move(self, event):
+        if event.move_destination != 'LIBMEDIO' or not self.move_port:
+            yield None, None
+            return
+        yield '127.0.0.1', self.move_port
+        instances = self.selected(event.identifier)
+        yield len(instances)
+        for ds in instances:
+            yield 0xFF00, ds
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.server.shutdown()
+
+
+def free_port():
+    import socket
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+def check_retrieved(directory, originals, what):
+    """What a retrieval stored: the files of the instances, where their UIDs say."""
+    expected = set()
+    for original in originals:
+        path = stored_path(directory, original)
+        expected.add(path)
+        check(os.path.isfile(path), '%s: the file %s' % (what, os.path.relpath(path, directory)))
+        if os.path.isfile(path):
+            stored = dcmread(path)
+            check(stored.file_meta.get('SourceApplicationEntityTitle', '') == 'ARCHIVE', '%s: the source of the file' % what)
+            compare(os.path.basename(path), original, stored, what)
+    found = set(files_below(directory))
+    check(found == expected, '%s: the files of the directory (not expected: %r, missing: %r)'
+          % (what, sorted(found - expected), sorted(expected - found)))
+
+
+def test_archive(tool, data):
+    series_directories = ('pet-oblique', 'intercepts', 'ct-tilted', 'jpeg-lossless')
+    datasets = []
+    for name in series_directories:
+        directory = os.path.join(data, 'series', name)
+        # (the archive has its images without compression, as most archives send them)
+        for file_name in sorted(os.listdir(directory)):
+            ds = dcmread(os.path.join(directory, file_name))
+            if ds.file_meta.TransferSyntaxUID.is_compressed:
+                ds.decompress(generate_instance_uid=False)
+            datasets.append(ds)
+    study = datasets[0].StudyInstanceUID
+    by_series = {}
+    for ds in datasets:
+        by_series.setdefault(ds.SeriesInstanceUID, []).append(ds)
+
+    with Archive(datasets) as archive:
+        # the studies: one, with the patient of the files
+        code, out, err = run(tool, 'find', '--json', archive.name(), 'PatientName', 'PatientID')
+        matches = json.loads(out) if code == 0 else []
+        check(code == 0 and len(matches) == 1, 'find the studies: %r %r' % (code, err))
+        if len(matches) == 1:
+            check(matches[0].get('StudyInstanceUID') == study and matches[0].get('PatientID') == datasets[0].PatientID and
+                  matches[0].get('PatientName') == str(datasets[0].PatientName), 'find the studies: %r' % matches[0])
+        # a patient the archive does not have: no match, which is no failure
+        code, out, err = run(tool, 'find', '--json', archive.name(), 'PatientID=NOBODY')
+        check(code == 0 and json.loads(out) == [], 'find without a match: %r %r %r' % (code, out, err))
+
+        # the series of the study, with the number of their images
+        code, out, err = run(tool, 'find', '--json', '-l', 'series', archive.name(), 'StudyInstanceUID=' + study,
+                             'NumberOfSeriesRelatedInstances')
+        matches = json.loads(out) if code == 0 else []
+        check(code == 0 and len(matches) == len(by_series), 'find the series: %r %r' % (code, err))
+        for match in matches:
+            instances = by_series.get(match.get('SeriesInstanceUID'), [])
+            check(len(instances) > 0 and match.get('Modality') == instances[0].Modality and
+                  match.get('NumberOfSeriesRelatedInstances') == len(instances) and
+                  match.get('SeriesDescription') == instances[0].get('SeriesDescription', None),
+                  'find the series: %r' % match)
+        # those of one modality, as a table
+        code, out, err = run(tool, 'find', '-l', 'series', archive.name(), 'StudyInstanceUID=' + study, 'Modality=PT')
+        lines = out.splitlines()
+        pet = [uid for uid, instances in by_series.items() if instances[0].Modality == 'PT']
+        check(code == 0 and len(lines) == 1 + len(pet) and lines[0].split('\t')[:3] == ['StudyInstanceUID', 'Modality', 'SeriesInstanceUID'],
+              'find the PET series: %r %r' % (code, out))
+        # the images of a series
+        uid = pet[0]
+        code, out, err = run(tool, 'find', '--json', '-l', 'image', archive.name(), 'StudyInstanceUID=' + study,
+                             'SeriesInstanceUID=' + uid)
+        matches = json.loads(out) if code == 0 else []
+        check(code == 0 and sorted(m.get('SOPInstanceUID') for m in matches) == sorted(ds.SOPInstanceUID for ds in by_series[uid]),
+              'find the images of a series: %r %r' % (code, err))
+
+        # every series with C-GET, which the archive offers
+        for uid, instances in by_series.items():
+            with tempfile.TemporaryDirectory() as directory:
+                code, out, err = run(tool, 'get', archive.name(), study, uid, directory)
+                check(code == 0 and ('has sent %d file' % len(instances)) in out, 'get the series %s: %r %r' % (uid, code, err))
+                check_retrieved(directory, instances, 'get the series %s' % uid)
+        # an image, and the whole study
+        with tempfile.TemporaryDirectory() as directory:
+            one = datasets[3]
+            code, out, err = run(tool, 'get', '-m', 'get', archive.name(), study, one.SeriesInstanceUID, one.SOPInstanceUID, directory)
+            check(code == 0, 'get an image: %r %r' % (code, err))
+            check_retrieved(directory, [one], 'get an image')
+        with tempfile.TemporaryDirectory() as directory:
+            code, out, err = run(tool, 'get', archive.name(), study, directory)
+            check(code == 0 and out.count('series: ') == len(by_series), 'get the study: %r %r' % (code, err))
+            check_retrieved(directory, datasets, 'get the study')
+        # what the archive does not have
+        with tempfile.TemporaryDirectory() as directory:
+            code, out, err = run(tool, 'get', archive.name(), study, '1.2.826.0.1.3680043.8.498.999', directory)
+            check(code == 1 and 'it has none with these UIDs' in err and not files_below(directory), 'get nothing: %r %r' % (code, err))
+
+    # C-MOVE: the archive sends to the port where it knows LIBMEDIO
+    port = free_port()
+    with Archive(datasets, move_port=port) as archive:
+        for uid, instances in list(by_series.items())[:2]:
+            with tempfile.TemporaryDirectory() as directory:
+                code, out, err = run(tool, 'get', '--method', 'move', '--move-port', str(port), archive.name(), study, uid, directory)
+                check(code == 0 and ('has sent %d file' % len(instances)) in out, 'move the series %s: %r %r' % (uid, code, err))
+                check_retrieved(directory, instances, 'move the series %s' % uid)
+        # under another AE title the archive does not know where to send
+        with tempfile.TemporaryDirectory() as directory:
+            code, out, err = run(tool, 'get', '-a', 'STRANGER', '-m', 'move', '--move-port', str(port), archive.name(), study, directory)
+            check(code == 1 and 'move destination unknown' in err and not files_below(directory), 'move as a stranger: %r %r' % (code, err))
+
+    # an archive that only offers C-MOVE: the automatic method takes it
+    port = free_port()
+    with Archive(datasets, services=('find', 'move'), move_port=port) as archive:
+        uid, instances = list(by_series.items())[0]
+        with tempfile.TemporaryDirectory() as directory:
+            code, out, err = run(tool, 'get', '--move-port', str(port), archive.name(), study, uid, directory)
+            check(code == 0, 'get from an archive with C-MOVE only: %r %r' % (code, err))
+            check_retrieved(directory, instances, 'get from an archive with C-MOVE only')
+        with tempfile.TemporaryDirectory() as directory:
+            code, out, err = run(tool, 'get', '-m', 'get', archive.name(), study, uid, directory)
+            check(code == 1 and 'does not offer retrievals with C-GET' in err, 'C-GET from an archive without: %r %r' % (code, err))
+
+    # a node that is no archive
+    with Node() as node:
+        code, out, err = run(tool, 'find', node.name(), 'PatientID')
+        check(code == 1 and 'does not offer queries' in err, 'find at a node without queries: %r %r' % (code, err))
+        with tempfile.TemporaryDirectory() as directory:
+            code, out, err = run(tool, 'get', node.name(), study, directory)
+            check(code == 1 and 'offers no retrievals' in err, 'get at a node without retrievals: %r %r' % (code, err))
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -404,6 +632,7 @@ def main():
     test_files(tool, data)
     test_series(tool, data)
     test_receive(tool, data)
+    test_archive(tool, data)
     print('%d checks, %d failed' % (checks, len(failures)))
     return 1 if failures else 0
 

@@ -179,8 +179,8 @@ void TestDicomServer::initTestCase()
   m_conversations = all.value("conversations").toObject();
   m_storedFiles = all.value("stored_files").toObject();
   m_instances = all.value("instances").toObject();
-  QCOMPARE(m_conversations.size(), 17);
-  QCOMPARE(m_instances.size(), 9);
+  QCOMPARE(m_conversations.size(), 26);
+  QCOMPARE(m_instances.size(), 23);
 }
 
 QJsonArray TestDicomServer::conversation(const QString& name) const
