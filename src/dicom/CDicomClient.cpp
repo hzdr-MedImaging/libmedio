@@ -430,13 +430,20 @@ bool CDicomClient::retrieve(const CDicomNode& node, const QJsonObject& match, co
   CDicomQueryUser::Level level = CDicomQueryUser::Study;
   QJsonObject keys;
   QString problem;
-  if(CDicomQueryUser::retrieveKeys(match, level, keys, problem) == false)
+  bool created = false;
+  if(CDicomQueryUser::retrieveKeys(match, level, keys, problem) == false) {
     m_pData->error = problem;
-  else if(directory.isEmpty())
+  } else if(directory.isEmpty()) {
     m_pData->error = QString("a retrieval needs the directory to store the instances in");
-  else if(QDir().mkpath(directory) == false)
-    m_pData->error = QString("the directory %1 cannot be created").arg(directory);
+  } else {
+    created = (QFileInfo::exists(directory) == false);
+    if(QDir().mkpath(directory) == false)
+      m_pData->error = QString("the directory %1 cannot be created").arg(directory);
+  }
   if(m_pData->error.isEmpty() == false || m_pData->check(node) == false) {
+    // (a directory that was made for nothing is not left behind)
+    if(created)
+      QDir().rmdir(directory);
     RETURN(result);
     return result;
   }
@@ -508,6 +515,10 @@ bool CDicomClient::retrieve(const CDicomNode& node, const QJsonObject& match, co
   if(result == false)
     m_pData->error = QString("%1: %2").arg(node.toString(), problem);
 #endif
+
+  // a directory that was made for a retrieval that brought nothing is not left behind
+  if(created && m_pData->retrievedFiles.isEmpty())
+    QDir().rmdir(directory);
 
   RETURN(result);
   return result;

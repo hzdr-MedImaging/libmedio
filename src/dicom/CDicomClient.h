@@ -205,7 +205,8 @@ class CDicomClient
     //! They are stored as <directory>/<Study Instance UID>/<Series Instance UID>/<SOP
     //! Instance UID>.dcm, as a CDicomServer stores what it receives: the directory of
     //! a series is a series as CDicomFile reads it. retrievedSeries() gives these
-    //! directories, retrievedFiles() the files, also after a failure.
+    //! directories, retrievedFiles() the files, also after a failure. The directory is
+    //! made if it does not exist, and removed again if nothing was stored in it.
     //!
     //! @param match what to retrieve: an object with the StudyInstanceUID (a study),
     //!        also the SeriesInstanceUID (a series) and also the SOPInstanceUID (an

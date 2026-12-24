@@ -547,9 +547,13 @@ support; without, the operations fail with the error `this build of libmedio
 has no network support`. An application that links the static library of a
 build with network support also links Qt5Network (the CMake target
 `libmedio::medio-static` brings it, `Requires.private` of `medio.pc` names it).
-`CDicomServer::hasSupport()` tells the same, and `listen()` fails without. The
-Python package `pmedio` and the R package `Rmedio` have no interface to the
-network yet.
+`CDicomServer::hasSupport()` tells the same, and `listen()` fails without.
+
+The Python package `pmedio` has the network as `pmedio.DicomNode`,
+`pmedio.DicomClient` and `pmedio.DicomServer`, and takes locations in
+`pmedio.load()`, `open()`, `save()` and `create()`, see
+[python.md](python.md#dicom-network); `pmedio.has_network()` and
+`pmedio.has_tls()` tell what its libmedio was built with.
 
 ## What is sent and what is understood
 
@@ -740,7 +744,7 @@ installed programs.
 
 **Open points** (the services that build on this protocol):
 
-- **The Python and R packages** have no interface to the network yet.
+- **The R package** has no interface to the network yet.
 
 **Limits** (not planned):
 

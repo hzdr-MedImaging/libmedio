@@ -1303,9 +1303,12 @@ void TestDicomQuery::clientGet()
     client.setRetrieveMethod(CDicomClient::Get);
     QJsonObject match = wantedSeries();
     match["SeriesInstanceUID"] = "1.2.826.0.1.3680043.8.498.999";
-    QVERIFY(client.retrieve(CDicomNode("ACCEPTOR", "127.0.0.1", port), match, directory.path()) == false);
+    QVERIFY(client.retrieve(CDicomNode("ACCEPTOR", "127.0.0.1", port), match, directory.filePath("new")) == false);
     QCOMPARE(client.error(), QString("ACCEPTOR@127.0.0.1:%1: the node sent no instance: it has none with these UIDs").arg(port));
     QVERIFY(client.retrievedFiles().isEmpty() && client.retrievedSeries().isEmpty());
+    // the directory that was made for the retrieval is not left behind
+    QVERIFY(QFileInfo::exists(directory.filePath("new")) == false);
+    QVERIFY(QFileInfo(directory.path()).isDir());
     QVERIFY(peer.wait(30000));
     QVERIFY2(peer.problems().isEmpty(), qPrintable(peer.problems().join("\n")));
   }
@@ -1515,6 +1518,10 @@ void TestDicomQuery::clientFailures()
   QCOMPARE(client.error(), QString("'' cannot be an AE title: it is empty"));
   QVERIFY(client.retrieve(CDicomNode("PACS", "", 104), wantedSeries(), directory.path()) == false);
   QCOMPARE(client.error(), QString("the node has no host"));
+  // (a directory that exists stays, one that would be new is not made for nothing)
+  QVERIFY(QFileInfo(directory.path()).isDir());
+  QVERIFY(client.retrieve(CDicomNode("PACS", "", 104), wantedSeries(), directory.filePath("new")) == false);
+  QVERIFY(QFileInfo::exists(directory.filePath("new")) == false);
 
   // the settings
   client.setRetrieveMethod(CDicomClient::Move);

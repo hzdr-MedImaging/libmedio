@@ -106,6 +106,7 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR}
 nanobind_add_module(pmedio NB_STATIC ${PMEDIO_MODULE_OPTIONS}
                            src/pmedio.cpp
                            src/medio.cpp
+                           src/network.cpp
                            src/volume.cpp)
 
 # define link libraries dependencies
