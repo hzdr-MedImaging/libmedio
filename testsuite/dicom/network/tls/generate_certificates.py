@@ -39,7 +39,7 @@ secrets: use them for nothing else. A key that is missing is made (RSA, 2048 bit
 changes the certificates made with it.
 
 The certificates are made from the keys alone, with fixed serial numbers and dates
-(valid from 2026 to 2126) and signatures that do not depend on chance (RSA with
+(valid from 2019 to 2119) and signatures that do not depend on chance (RSA with
 PKCS #1 v1.5 and SHA-256), so that the script writes the same files again. Needs the
 Python package cryptography.
 """
@@ -56,8 +56,10 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NOT_BEFORE = datetime.datetime(2026, 1, 1, 0, 0, 0)
-NOT_AFTER = datetime.datetime(2126, 1, 1, 0, 0, 0)
+# (The TLS of macOS accepts certificates of servers for at most 825 days if they were
+# issued after June 2019; older ones can be valid for longer, as test data has to be.)
+NOT_BEFORE = datetime.datetime(2019, 1, 1, 0, 0, 0)
+NOT_AFTER = datetime.datetime(2119, 1, 1, 0, 0, 0)
 
 
 def key_of(name, out):

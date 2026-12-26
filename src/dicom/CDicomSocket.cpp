@@ -28,7 +28,9 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QAtomicPointer>
+#include <QElapsedTimer>
 #include <QHostAddress>
+#include <QHostInfo>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QStringList>
@@ -38,6 +40,12 @@
 #include <QSslError>
 #include <QSslKey>
 #include <QSslSocket>
+#endif
+
+#ifdef Q_OS_UNIX
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <cstring>
 #endif
 
 #include <rtdebug.h>
@@ -186,6 +194,82 @@ QString handshakeProblem(const QSslSocket& socket, int timeout, const QString& p
 }
 #endif // QT_NO_SSL
 
+// True if a socket that says it is connected is: it has a peer, and no error is pending.
+// Some systems report a connection that was refused as made (macOS, for the loopback
+// interface), and the first write fails then.
+bool isReallyConnected(const QTcpSocket& socket, QString& why)
+{
+  if(socket.state() != QAbstractSocket::ConnectedState || socket.peerAddress().isNull()) {
+    why = QString("Connection refused");
+    return false;
+  }
+#ifdef Q_OS_UNIX
+  int pending = 0;
+  socklen_t length = sizeof(pending);
+  if(::getsockopt(static_cast<int>(socket.socketDescriptor()), SOL_SOCKET, SO_ERROR, &pending, &length) == 0 && pending != 0) {
+    why = QString::fromLocal8Bit(strerror(pending));
+    return false;
+  }
+#endif
+  return true;
+}
+
+// Connects a socket to a host by TCP: to its address, or to the addresses of its name
+// one after the other until one answers. False with the problem.
+bool connectTcp(QTcpSocket& socket, const QString& host, quint16 port, int timeout, QString& problem)
+{
+  QList<QHostAddress> addresses;
+  QHostAddress literal;
+  if(literal.setAddress(host)) {
+    addresses.append(literal);
+  } else {
+    const QHostInfo info = QHostInfo::fromName(host);
+    addresses = info.addresses();
+    if(info.error() != QHostInfo::NoError || addresses.isEmpty()) {
+      problem = QString("cannot connect: %1").arg(info.error() != QHostInfo::NoError ? info.errorString() : QString("Host not found"));
+      return false;
+    }
+  }
+
+  QElapsedTimer timer;
+  timer.start();
+  problem = QString("no connection within %1 s").arg(timeout / 1000.0);
+  foreach(const QHostAddress& address, addresses) {
+    const qint64 remaining = timeout - timer.elapsed();
+    if(remaining <= 0)
+      break;
+    socket.abort();
+    socket.connectToHost(address, port);
+    QString why;
+    if(socket.waitForConnected(static_cast<int>(remaining))) {
+      if(isReallyConnected(socket, why))
+        return true;
+      problem = QString("cannot connect: %1").arg(why);
+    } else if(socket.error() == QAbstractSocket::SocketTimeoutError) {
+      problem = QString("no connection within %1 s").arg(timeout / 1000.0);
+    } else {
+      problem = QString("cannot connect: %1").arg(socket.errorString());
+    }
+  }
+  socket.abort();
+  return false;
+}
+
+// Qt with the TLS of macOS (Secure Transport) puts the private key of an application
+// entity into the login keychain of the user, where it stays, and where another
+// program that uses it makes the system ask the user. Qt uses a keychain of its own
+// that goes with the program if it is told to, which is what an application entity
+// wants; a program that has set the variable itself keeps its choice.
+#ifndef QT_NO_SSL
+void useTemporaryKeychain()
+{
+#ifdef Q_OS_DARWIN
+  if(qEnvironmentVariableIsSet("QT_SSL_USE_TEMPORARY_KEYCHAIN") == false)
+    qputenv("QT_SSL_USE_TEMPORARY_KEYCHAIN", "1");
+#endif
+}
+#endif
+
 const char* const NoTls = "this build of libmedio has no support for TLS";
 const char* const NoTlsLibrary = "TLS is not available: Qt did not find its TLS library (OpenSSL) on this machine";
 
@@ -228,14 +312,7 @@ bool DicomSocket::connect(QTcpSocket& socket, const CDicomNode& node, const CDic
   const QuietLookup quiet(node.host());
 
   if(node.usesTls() == false) {
-    socket.connectToHost(node.host(), node.port());
-    if(socket.waitForConnected(timeout)) {
-      result = true;
-    } else if(socket.error() == QAbstractSocket::SocketTimeoutError) {
-      problem = QString("no connection within %1 s").arg(timeout / 1000.0);
-    } else {
-      problem = QString("cannot connect: %1").arg(socket.errorString());
-    }
+    result = connectTcp(socket, node.host(), node.port(), timeout, problem);
   } else {
 #ifndef QT_NO_SSL
     QSslSocket* encrypted = qobject_cast<QSslSocket*>(&socket);
@@ -247,14 +324,9 @@ bool DicomSocket::connect(QTcpSocket& socket, const CDicomNode& node, const CDic
     } else if(configuration(tls, false, settings, problem)) {
       // (the plain connection first, so that a node that is not there is told from one
       // whose certificate is not accepted)
+      useTemporaryKeychain();
       encrypted->setSslConfiguration(settings);
-      encrypted->connectToHost(node.host(), node.port());
-      if(encrypted->waitForConnected(timeout) == false) {
-        if(encrypted->error() == QAbstractSocket::SocketTimeoutError)
-          problem = QString("no connection within %1 s").arg(timeout / 1000.0);
-        else
-          problem = QString("cannot connect: %1").arg(encrypted->errorString());
-      } else {
+      if(connectTcp(*encrypted, node.host(), node.port(), timeout, problem)) {
         encrypted->setPeerVerifyName(node.host());
         encrypted->startClientEncryption();
         if(encrypted->waitForEncrypted(timeout))
@@ -295,6 +367,7 @@ bool DicomSocket::Server::setEncryption(const CDicomTls& tls, QString& problem)
   QSslConfiguration settings;
   if(configuration(tls, true, settings, problem) == false)
     return false;
+  useTemporaryKeychain();
   m_configuration = settings;
   m_bEncrypted = true;
   return true;

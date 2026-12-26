@@ -591,7 +591,12 @@ void TestMedioDicom::receiveWithTls()
     client.setTimeout(20000);
     client.setTls(settings);
     const bool sent = client.send(node, series);
-    QVERIFY(process.waitForFinished(30000));
+    if(process.waitForFinished(60000) == false) {
+      // (the program still waits: what the client has to say about it)
+      process.kill();
+      process.waitForFinished(30000);
+      QFAIL(qPrintable(QString("case %1: the program did not end; the client: %2").arg(c).arg(sent ? QString("sent") : client.error())));
+    }
     const QString out = QString::fromLocal8Bit(line + process.readAllStandardOutput()).replace("\r\n", "\n");
     const QString err = withoutTrace(QString::fromLocal8Bit(process.readAllStandardError()).replace("\r\n", "\n"));
 
@@ -609,8 +614,9 @@ void TestMedioDicom::receiveWithTls()
       QCOMPARE(QDir(directory.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size(), 0);
       if(c == 1)
         QVERIFY2(client.error().contains("the certificate of the node is not accepted"), qPrintable(client.error()));
+      // (how the program words it depends on the TLS library)
       if(c == 4)
-        QVERIFY2(err.contains("the certificate of the node is not accepted"), qPrintable(err));
+        QVERIFY2(err.contains("the certificate of the node is not accepted") || err.contains("the TLS handshake failed"), qPrintable(err));
     }
   }
 

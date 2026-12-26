@@ -419,6 +419,14 @@ server.listen(2762);
 - `CDicomTls::isValid()` tells whether the files can be read as what they have
   to be; the operations fail with the same error otherwise.
 
+On macOS, Qt can be built with the TLS of the system (Secure Transport)
+instead of OpenSSL. It then keeps the private key of an application entity in
+a keychain: libmedio lets it use a temporary one of the program
+(`QT_SSL_USE_TEMPORARY_KEYCHAIN`), so that the key is not put into the login
+keychain of the user; a program that has set that variable itself keeps its
+choice. Secure Transport also accepts a certificate of a server that was
+issued after June 2019 only if it is valid for at most 825 days.
+
 TLS is part of the network support where Qt has it and finds its TLS library
 when the program runs (OpenSSL for the usual builds of Qt):
 `CDicomTls::hasSupport()` tells. Without, the connections to nodes with TLS

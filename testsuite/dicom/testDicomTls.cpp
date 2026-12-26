@@ -461,9 +461,12 @@ void TestDicomTls::callers()
     QVERIFY2(served, qPrintable(server.error()));
     QCOMPARE(server.receivedFiles().size(), 3);
   } else {
-    // nothing was received, and the client is told that it failed
+    // nothing was received, and the client is told that it failed (how the server words
+    // it depends on the TLS library: it does not accept the certificate, or the
+    // handshake fails for the lack of one)
     QVERIFY(served == false);
-    QVERIFY2(server.error().contains("the certificate of the node is not accepted"), qPrintable(server.error()));
+    QVERIFY2(server.error().contains("the certificate of the node is not accepted") || server.error().contains("the TLS handshake failed"),
+             qPrintable(server.error()));
     QVERIFY(server.receivedFiles().isEmpty());
     QVERIFY(sender.result == false);
     QVERIFY(sender.sent.isEmpty());
