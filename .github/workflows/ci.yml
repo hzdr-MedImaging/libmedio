@@ -397,14 +397,17 @@ jobs:
           # module Qt5Network of qtbase5-dev with network support (RMEDIO_NETWORK=auto)
           sudo apt-get install -y --no-install-recommends qtbase5-dev zlib1g-dev pkg-config tidy devscripts libhdf5-dev
 
-      # the archive of the tests of the DICOM network (r/tests/dicom-archive.py): without
-      # pynetdicom the queries and retrievals are not tested
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
+      # The archive of the tests of the DICOM network (r/tests/dicom-archive.py): without
+      # pynetdicom the queries and retrievals are not tested. It runs with the Python of
+      # the system in an environment of its own: R puts the libraries of the system in
+      # front of the library search path, which a Python of another installation started
+      # from R does not get along with.
       - name: Install pynetdicom
-        run: python -m pip install pynetdicom pydicom numpy
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-venv
+          python3 -m venv "$RUNNER_TEMP/archive-python"
+          "$RUNNER_TEMP/archive-python/bin/python" -m pip install pynetdicom pydicom numpy
+          echo "RMEDIO_TEST_PYTHON=$RUNNER_TEMP/archive-python/bin/python" >> "$GITHUB_ENV"
 
       - uses: r-lib/actions/setup-r@v2
         with:
@@ -434,8 +437,8 @@ jobs:
           # them, and its tests have to have queried the archive of pynetdicom
           grep -F "using the HDF5 library" Rmedio.Rcheck/00install.out
           grep -F "using Qt5Network" Rmedio.Rcheck/00install.out
-          # (the tests say at the start of a line what they could not test)
-          if grep -E "^(no Python with pynetdicom|built without network support)" Rmedio.Rcheck/tests/test-dicom-network.Rout; then
+          # (the tests say at the start of a line what they could not test, and why)
+          if grep -E -A1 "^(no Python with pynetdicom|built without network support)" Rmedio.Rcheck/tests/test-dicom-network.Rout; then
             echo "::error::the tests of the DICOM network did not run completely"
             exit 1
           fi

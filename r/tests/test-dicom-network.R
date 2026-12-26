@@ -218,13 +218,26 @@ fails(medioDicomEcho(store, sender), "cannot connect")
 #-----------------------------------------------------------------------------------------------
 # queries and retrievals, with an archive of pynetdicom where Python has it
 
-python <- Sys.which(c("python3", "python"))
-python <- python[nzchar(python)][1]
+# (RMEDIO_TEST_PYTHON names the interpreter, otherwise the first one of the search path)
+python <- Sys.getenv("RMEDIO_TEST_PYTHON", unset = NA)
+if (is.na(python) || !nzchar(python)) {
+  python <- Sys.which(c("python3", "python"))
+  python <- python[nzchar(python)][1]
+}
 archive_script <- "dicom-archive.py"
-have_archive <- !is.na(python) && file.exists(archive_script) &&
-  suppressWarnings(system2(python, c("-c", shQuote("import pynetdicom, pydicom")), stdout = FALSE, stderr = FALSE)) == 0
-if (!have_archive) {
+reason <- if (is.na(python)) {
+  "no Python was found"
+} else if (!file.exists(archive_script)) {
+  paste(archive_script, "is not in", getwd())
+} else {
+  imported <- tryCatch(suppressWarnings(system2(python, c("-c", shQuote("import pynetdicom, pydicom")), stdout = TRUE, stderr = TRUE)),
+                       error = function(e) structure(conditionMessage(e), status = 127L))
+  status <- attr(imported, "status")
+  if (is.null(status) || status == 0) NULL else paste0(python, ": ", paste(utils::tail(imported, 3), collapse = " | "))
+}
+if (!is.null(reason)) {
   cat("no Python with pynetdicom: queries and retrievals are not tested\n")
+  cat("  (", reason, ")\n", sep = "")
   quit(save = "no", status = 0)
 }
 

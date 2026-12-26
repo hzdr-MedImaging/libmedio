@@ -170,6 +170,23 @@ def run_in(environment, tool, *arguments):
     return done.returncode, done.stdout.decode(errors='replace'), done.stderr.decode(errors='replace')
 
 
+def dcmtk(name):
+    """The program of DCMTK with this name, None if it is not installed. pynetdicom installs
+    programs with the names of some of them (echoscu, storescu, ...), which take other
+    options and can be the first ones of the search path: a program of DCMTK says that it is."""
+    for directory in os.environ.get('PATH', '').split(os.pathsep):
+        path = os.path.join(directory, name)
+        if not (os.path.isfile(path) and os.access(path, os.X_OK)):
+            continue
+        try:
+            done = subprocess.run([path, '--version'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if b'dcmtk' in (done.stdout + done.stderr).lower():
+            return path
+    return None
+
+
 def run(tool, *arguments):
     process = subprocess.run([tool] + list(arguments), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
     return process.returncode, process.stdout.decode(errors='replace'), process.stderr.decode(errors='replace')
@@ -383,8 +400,9 @@ def test_receive(tool, data):
                 compare(name, original, stored, 'received')
 
         # the programs of DCMTK, where they are installed
-        if shutil.which('echoscu') and shutil.which('storescu'):
-            code = subprocess.run(['echoscu', '-aec', 'LIBMEDIO', '127.0.0.1', str(receiver.port)],
+        echoscu, storescu = dcmtk('echoscu'), dcmtk('storescu')
+        if echoscu and storescu:
+            code = subprocess.run([echoscu, '-aec', 'LIBMEDIO', '127.0.0.1', str(receiver.port)],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120).returncode
             check(code == 0, 'receive: echoscu of DCMTK')
             # (-xs, -xr: propose JPEG lossless and RLE besides the transfer syntaxes without compression)
@@ -399,7 +417,7 @@ def test_receive(tool, data):
                 target = stored_path(directory, original)
                 if os.path.isfile(target):
                     os.remove(target)
-                command = ['storescu', '-aec', 'LIBMEDIO'] + ([option] if option else []) + ['127.0.0.1', str(receiver.port), path]
+                command = [storescu, '-aec', 'LIBMEDIO'] + ([option] if option else []) + ['127.0.0.1', str(receiver.port), path]
                 done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
                 check(done.returncode == 0, 'receive %s from storescu of DCMTK: %r' % (name, done.stderr.decode(errors='replace')))
                 check(os.path.isfile(target), 'receive %s from storescu of DCMTK: the file' % name)

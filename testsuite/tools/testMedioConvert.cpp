@@ -1541,6 +1541,13 @@ void TestMedioConvert::dicomTargetErrors()
   QCOMPARE(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name), QStringList() << "new" << "pet");
 }
 
+// the lines of what a program wrote, with the line ends of this file (on Windows a
+// program ends its lines with CR LF)
+static QString lines(const QString& text)
+{
+  return QString(text).replace("\r\n", "\n");
+}
+
 // what is said of locations that are none, in every build: nothing is connected
 void TestMedioConvert::dicomLocations()
 {
@@ -1575,13 +1582,13 @@ void TestMedioConvert::dicomLocations()
   {
     const Result result = run(tool("medioConvert"), one.arguments);
     QVERIFY2(result.exitCode == 1, qPrintable(one.arguments.join(" ")));
-    QVERIFY2(result.error.contains(one.message + "\n"), qPrintable(result.error));
+    QVERIFY2(lines(result.error).contains(one.message + "\n"), qPrintable(result.error));
     QCOMPARE(result.output, QString());
   }
   // called as <source>2<target>: a location is a DICOM series, and needs the output
   Result result = run(tool("dicom2nifti"), QStringList() << "dicom://PACS@127.0.0.1:1/1.2.3/1.2.3.4");
   QCOMPARE(result.exitCode, 1);
-  QVERIFY2(result.error.contains("Error: the series of a node needs the name of the output\n"), qPrintable(result.error));
+  QVERIFY2(lines(result.error).contains("Error: the series of a node needs the name of the output\n"), qPrintable(result.error));
   result = run(tool("interfile2nifti"), QStringList() << "dicom://PACS@127.0.0.1:1/1.2.3/1.2.3.4" << dir.filePath("a.nii"));
   QCOMPARE(result.exitCode, 1);
   QVERIFY2(result.error.contains("is no interfile file (it is a dicom file)"), qPrintable(result.error));
@@ -1589,12 +1596,12 @@ void TestMedioConvert::dicomLocations()
 #ifndef MEDIO_HAVE_NETWORK
   result = run(tool("medioConvert"), QStringList() << "dicom://PACS@127.0.0.1:1/1.2.3/1.2.3.4" << dir.filePath("a.nii"));
   QCOMPARE(result.exitCode, 1);
-  QVERIFY2(result.error.contains("Error: unable to retrieve 'dicom://PACS@127.0.0.1:1/1.2.3/1.2.3.4': this build of libmedio has "
-                                 "no network support\n"), qPrintable(result.error));
+  QVERIFY2(lines(result.error).contains("Error: unable to retrieve 'dicom://PACS@127.0.0.1:1/1.2.3/1.2.3.4': this build of "
+                                        "libmedio has no network support\n"), qPrintable(result.error));
   result = run(tool("medioConvert"), QStringList() << series << "dicom://PACS@127.0.0.1:1");
   QCOMPARE(result.exitCode, 1);
-  QVERIFY2(result.error.contains("Error: unable to create 'dicom://PACS@127.0.0.1:1': this build of libmedio has no network "
-                                 "support\n"), qPrintable(result.error));
+  QVERIFY2(lines(result.error).contains("Error: unable to create 'dicom://PACS@127.0.0.1:1': this build of libmedio has no "
+                                        "network support\n"), qPrintable(result.error));
 #endif
   QVERIFY(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
 }
