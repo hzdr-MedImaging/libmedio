@@ -202,6 +202,20 @@ formats. With the serial HDF5 library (C API, 1.10 or newer; Debian/Ubuntu:
 the library, `OFF` builds without it; the default `AUTO` uses it if it is found
 (not when cross-compiling).
 
+Network support is optional in the same way (`-DMEDIO_WITH_NETWORK=AUTO|ON|OFF`):
+with the module Qt5Network libmedio talks the network protocol of DICOM: it
+verifies a node, sends DICOM files to it, queries it and retrieves images
+from it (`CDicomClient::echo()`, `send()`, `find()` and `retrieve()`) and
+receives the files nodes send (`CDicomServer`), with connections secured with
+TLS where the nodes have it, also as the program `medioDicom`. A series at a
+node can stand in place of a file
+(`dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>`), e.g. as the
+input of `medioConvert`, and a node as the target of a new DICOM series. The
+Python and R packages have the same (`pmedio.DicomClient`,
+`pmedio.load("dicom://...")`, `medioDicomFind()`, `readMedio("dicom://...")`),
+see [docs/dicom-network.md](docs/dicom-network.md). `CDicomClient::hasSupport()` and
+`libmedio_HAS_NETWORK` of the CMake package tell whether a build has it.
+
 ### Use the installed library in C++
 
 The installation (also the conda package `libmedio`) has a CMake package and a
@@ -225,7 +239,8 @@ The conda package has the shared library only.
 #### Static library
 
 `libmedio.a` does not bring its dependencies: an application that links it
-also links Qt5Core, zlib, pthread, librtdebug (Debug builds of libmedio) and,
+also links Qt5Core, zlib, pthread, librtdebug (Debug builds of libmedio), with
+network support (`libmedio_HAS_NETWORK`) Qt5Network and,
 if libmedio was built with HDF5 support (`libmedio_HAS_HDF5`), the HDF5
 library. Otherwise linking fails with undefined symbols such as `H5Pcreate`.
 The CMake target `libmedio::medio-static` brings all of them. With pkg-config
@@ -274,7 +289,8 @@ local build with `make conda`). Details:
 - [Format independent header attributes](docs/header-attributes.md)
 - [Conversion to and from NIfTI](docs/nifti.md): command line tools, metadata, JSON and DICOM extensions
 - [DICOM](docs/dicom.md): reading image series, writing PET, CT and MR series (a file per slice, or one multi-frame image)
-- [Python: pmedio](docs/python.md): `load()`/`save()`, `open()`/`create()`, nibabel, the legacy ECAT7 interface
+- [DICOM network](docs/dicom-network.md): the network protocol of DICOM, verifying a node (C-ECHO), sending and receiving files (C-STORE), querying and retrieving (C-FIND, C-GET, C-MOVE), series of nodes in place of files (`dicom://...`), TLS, `medioDicom`
+- [Python: pmedio](docs/python.md): `load()`/`save()`, `open()`/`create()`, nibabel, the DICOM network, the legacy ECAT7 interface
 - [R: Rmedio](r/README.md)
 - The public headers in `src/` document the C++ API in detail, e.g.
   `src/CMedIOData.h`, `src/CMedIOVolume.h`, `src/CMedIOHeader.h`.

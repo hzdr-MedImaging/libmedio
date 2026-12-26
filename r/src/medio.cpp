@@ -39,6 +39,7 @@
 #include <QStringList>
 
 #include <CDicomFile>
+#include <CDicomLocation>
 #include <CHDF5File>
 #include <CInterfileFile>
 #include <CMedIOData>
@@ -228,6 +229,16 @@ void applyObliqueSettings(CMedIOData* data, SEXP oblique, SEXP interpolation, SE
 
 } // namespace
 
+QJsonObject medioJsonFromList(SEXP list)
+{
+  return Rf_isNull(list) ? QJsonObject() : toJsonObject(list, QString());
+}
+
+SEXP medioListFromJson(const QJsonObject& object)
+{
+  return fromJsonObject(object);
+}
+
 //---------------------------------------------------------------------------------------------
 // readMedio()
 
@@ -235,8 +246,11 @@ RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation, SEXP obl
 {
   BEGIN_RCPP
 
+  // (the location of a series at a DICOM node of the network is no file: the series is
+  // retrieved when it is opened)
   const QString name = stringOf(fileName);
-  if(QFileInfo::exists(name) == false)
+  const bool remote = CDicomLocation::isLocation(name);
+  if(remote == false && QFileInfo::exists(name) == false)
     fail("'" + name + "' does not exist");
 
   OpenFile file;
@@ -245,6 +259,8 @@ RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation, SEXP obl
     fail("'" + name + "' is not a supported image file");
   applyObliqueSettings(file.data.get(), oblique, interpolation, tolerance);
   if(file.data->open(QIODevice::ReadOnly) == false) {
+    if(remote)
+      fail("unable to retrieve '" + name + "': " + static_cast<CDicomFile*>(file.data.get())->openError());
     // HDF5 files of another layout, or a build without HDF5 support
     if(file.data->dataFormat() == CMedIOData::HDF5)
       fail("'" + name + "' is an HDF5 file: " + static_cast<CHDF5File*>(file.data.get())->openError());
@@ -330,7 +346,7 @@ RcppExport SEXP readMedio(SEXP fileName, SEXP frames, SEXP orientation, SEXP obl
                             Rcpp::Named("frame_duration") = frameDuration,
                             Rcpp::Named("attributes") = fromJsonObject(attributes),
                             Rcpp::Named("format") = CMedIODataFactory::formatName(file.data->dataFormat()),
-                            Rcpp::Named("filename") = stringValue(QFileInfo(name).absoluteFilePath()));
+                            Rcpp::Named("filename") = stringValue(remote ? name : QFileInfo(name).absoluteFilePath()));
 
   END_RCPP
 }
@@ -407,6 +423,10 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
 
   const QString name = stringOf(fileName);
   const CMedIOData::Format target = targetFormat(name, format);
+  // (a DICOM node of the network as the target: the new series is sent to it)
+  const bool remote = CDicomLocation::isLocation(name);
+  if(remote && target != CMedIOData::DICOM)
+    fail("'" + name + "' is a DICOM node, which takes DICOM series only");
 
   // the file object (not opened yet); the new file replaces all of its files, e.g. also the
   // image file of a NIfTI header/image pair. A DICOM series is a directory: an existing
@@ -505,7 +525,8 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
   if(Rf_isNull(like) == false) {
     const QString source = stringOf(like);
     OpenFile likeFile;
-    likeFile.data.reset(QFileInfo::exists(source) ? CMedIODataFactory::create(source) : nullptr);
+    likeFile.data.reset((CDicomLocation::isLocation(source) || QFileInfo::exists(source)) ? CMedIODataFactory::create(source)
+                                                                                            : nullptr);
     if(likeFile.data == nullptr || likeFile.data->open(QIODevice::ReadOnly) == false)
       fail("unable to open the source file '" + source + "'");
     if(likeFile.data->readMainHeader(header, target) == false || header == nullptr) {
@@ -557,7 +578,7 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
     // when they are closed
     if(series != nullptr) {
       if(series->finish() == false)
-        fail("unable to complete '" + name + "'" + reasonOf(series));
+        fail((remote ? "unable to send the series to '" : "unable to complete '") + name + "'" + reasonOf(series));
     } else {
       file.data->close();
       if(file.data->errorStatus() != CMedIOData::MERR_Ok)
@@ -574,7 +595,7 @@ RcppExport SEXP writeMedio(SEXP fileName, SEXP data, SEXP affine, SEXP frameStar
     throw;
   }
 
-  return stringValue(QFileInfo(name).absoluteFilePath());
+  return stringValue(remote ? name : QFileInfo(name).absoluteFilePath());
 
   END_RCPP
 }

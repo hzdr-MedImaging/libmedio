@@ -22,8 +22,10 @@
 //! @brief contains the implementation of the class CDicomFile
 
 #include "CDicomFile.h"
+#include "CDicomClient.h"
 #include "CDicomFrameHeader.h"
 #include "CDicomInstance.h"
+#include "CDicomLocation.h"
 #include "CDicomMainHeader.h"
 #include "CDicomSeries.h"
 #include "CDicomSeriesWriter.h"
@@ -32,13 +34,17 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QScopedPointer>
+#include <QTemporaryDir>
+
+#include <algorithm>
 
 #include <rtdebug.h>
 
 class CDicomFilePrivate
 {
   public:
-    CDicomFilePrivate() : writing(false), failed(false) { }
+    CDicomFilePrivate() : writing(false), failed(false), remote(false) { }
 
     QString seriesInstanceUID;   // the series chosen
     QString error;
@@ -48,7 +54,141 @@ class CDicomFilePrivate
     bool writing;
     bool failed;                 // a write failed: the series is not completed
     CDicomSeriesWriter writer;
+
+    // a series at a node of the network: the file name is a location (CDicomLocation)
+    bool remote;
+    QScopedPointer<CDicomClient> client;       // made when it is needed
+    QString clientError;                       // of the settings of the environment
+    QScopedPointer<QTemporaryDir> directory;   // what was retrieved, or what is sent
+    QString localSeries;                       // the directory of the series in it
+
+    CDicomClient& theClient();
+    // a new temporary directory; false with the error
+    bool makeDirectory();
+    // the series the node has of the study of a location (of its series, if it names one)
+    static bool querySeries(CDicomClient& client, const CDicomLocation& location, QList<CDicomFile::Series>& found, QString& error);
+    // retrieves the series of the location into a temporary directory; false with the error
+    bool retrieve(const QString& fileName);
 };
+
+namespace {
+
+bool seriesBefore(const CDicomFile::Series& a, const CDicomFile::Series& b)
+{
+  return (a.number != b.number) ? a.number < b.number : a.instanceUID < b.instanceUID;
+}
+
+} // namespace
+
+CDicomClient& CDicomFilePrivate::theClient()
+{
+  if(client.isNull()) {
+    client.reset(new CDicomClient());
+    client->setFromEnvironment(&clientError);
+  }
+  return *client;
+}
+
+bool CDicomFilePrivate::makeDirectory()
+{
+  directory.reset(new QTemporaryDir(QDir::tempPath() + "/medio-dicom-XXXXXX"));
+  if(directory->isValid())
+    return true;
+  error = QString("cannot make a temporary directory for the series in %1").arg(QDir::tempPath());
+  directory.reset();
+  return false;
+}
+
+bool CDicomFilePrivate::querySeries(CDicomClient& client, const CDicomLocation& location, QList<CDicomFile::Series>& found,
+                                    QString& error)
+{
+  found.clear();
+  QJsonObject keys;
+  keys["StudyInstanceUID"] = location.studyInstanceUID();
+  keys["SeriesInstanceUID"] = location.seriesInstanceUID().isEmpty() ? QJsonValue() : QJsonValue(location.seriesInstanceUID());
+  keys["Modality"] = QJsonValue();
+  keys["SeriesNumber"] = QJsonValue();
+  keys["SeriesDescription"] = QJsonValue();
+  keys["NumberOfSeriesRelatedInstances"] = QJsonValue();
+
+  QList<QJsonObject> matches;
+  if(client.find(location.node(), CDicomClient::Series, keys, matches) == false) {
+    error = client.error();
+    return false;
+  }
+  foreach(const QJsonObject& match, matches) {
+    CDicomFile::Series series;
+    series.instanceUID = match.value("SeriesInstanceUID").toString();
+    series.modality = match.value("Modality").toString();
+    series.description = match.value("SeriesDescription").toString();
+    series.number = match.value("SeriesNumber").toInt();
+    series.images = match.value("NumberOfSeriesRelatedInstances").toInt();
+    if(series.instanceUID.isEmpty() == false)
+      found.append(series);
+  }
+  std::sort(found.begin(), found.end(), seriesBefore);
+  return true;
+}
+
+bool CDicomFilePrivate::retrieve(const QString& fileName)
+{
+  const CDicomLocation location(fileName);
+  if(location.isValid() == false) {
+    error = location.error();
+    return false;
+  }
+  if(location.hasStudy() == false) {
+    error = QString("the location names the node only: a series is read with the UIDs of its study and of the series "
+                    "(dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>)");
+    return false;
+  }
+  CDicomClient& node = theClient();
+  if(clientError.isEmpty() == false) {
+    error = clientError;
+    return false;
+  }
+
+  // the series: the one of the location, the one chosen, or the only one of the study
+  QJsonObject match = location.match();
+  if(location.seriesInstanceUID().isEmpty()) {
+    if(seriesInstanceUID.isEmpty() == false) {
+      match["SeriesInstanceUID"] = seriesInstanceUID;
+    } else {
+      QList<CDicomFile::Series> found;
+      if(querySeries(node, location, found, error) == false)
+        return false;
+      if(found.isEmpty()) {
+        error = QString("%1: the node has no series of the study %2").arg(location.node().toString(), location.studyInstanceUID());
+        return false;
+      }
+      if(found.size() > 1) {
+        QStringList list;
+        foreach(const CDicomFile::Series& series, found)
+          list.append(QString("%1 (%2%3)").arg(series.instanceUID, series.modality.isEmpty() ? QString("?") : series.modality,
+                                               series.description.isEmpty() ? QString() : ", " + series.description));
+        error = QString("the study has %1 series: give one of them: %2").arg(found.size()).arg(list.join("; "));
+        return false;
+      }
+      match["SeriesInstanceUID"] = found.first().instanceUID;
+    }
+  }
+
+  if(makeDirectory() == false)
+    return false;
+  if(node.retrieve(location.node(), match, directory->path()) == false) {
+    error = node.error();
+    directory.reset();
+    return false;
+  }
+  const QStringList received = node.retrievedSeries();
+  if(received.size() != 1) {
+    error = QString("%1: the node sent the images of %2 series instead of one").arg(location.node().toString()).arg(received.size());
+    directory.reset();
+    return false;
+  }
+  localSeries = received.first();
+  return true;
+}
 
 namespace {
 
@@ -75,6 +215,7 @@ bool holdsDicom(const QString& fileName, bool prefixOnly)
 CDicomFile::CDicomFile(const QString& fileName)
   : CMedIOData(fileName), m_pData(new CDicomFilePrivate())
 {
+  m_pData->remote = CDicomLocation::isLocation(fileName);
 }
 
 CDicomFile::~CDicomFile()
@@ -120,7 +261,15 @@ QList<CDicomFile::Series> CDicomFile::seriesOf(const QString& fileName)
   QList<Series> result;
   QList<CDicomSeries::Info> found;
   QString error;
-  if(CDicomSeries::list(fileName, found, error)) {
+  if(CDicomLocation::isLocation(fileName)) {
+    // the series the node has of the study
+    const CDicomLocation location(fileName);
+    CDicomClient client;
+    if(location.isValid() && location.hasStudy() && client.setFromEnvironment(&error)) {
+      if(CDicomFilePrivate::querySeries(client, location, result, error) == false)
+        W("%s", qPrintable(error));
+    }
+  } else if(CDicomSeries::list(fileName, found, error)) {
     foreach(const CDicomSeries::Info& info, found) {
       Series series;
       series.instanceUID = info.instanceUID;
@@ -134,6 +283,21 @@ QList<CDicomFile::Series> CDicomFile::seriesOf(const QString& fileName)
 
   LEAVE();
   return result;
+}
+
+bool CDicomFile::isRemote() const
+{
+  return m_pData->remote;
+}
+
+CDicomClient& CDicomFile::client()
+{
+  return m_pData->theClient();
+}
+
+QString CDicomFile::localDirectory() const
+{
+  return (m_pData->remote && m_pData->writing == false && m_pData->series.isEmpty() == false) ? m_pData->localSeries : QString();
 }
 
 void CDicomFile::setCompression(Compression compression)
@@ -172,8 +336,34 @@ bool CDicomFile::open(QIODevice::OpenModeFlag mode)
   // object, whose name is a directory or a file of the series, is not opened: only its
   // open state is set, unbuffered and after exists() has made its file engine, so that
   // its own read and write methods fail.
-  if(mode == QIODevice::WriteOnly) {
-    if(m_pData->writer.begin(fileName(), m_pData->error)) {
+  // A location: the series is read from, or written into, a temporary directory.
+  m_pData->remote = CDicomLocation::isLocation(fileName());
+  QString name = fileName();
+  bool prepared = true;
+  if(m_pData->remote && mode == QIODevice::WriteOnly) {
+    const CDicomLocation location(fileName());
+    m_pData->theClient();
+    if(location.isValid() == false)
+      m_pData->error = location.error();
+    else if(location.hasStudy())
+      m_pData->error = QString("a new series is sent to a node: give the location of the node, without UIDs "
+                               "(dicom://<AE title>@<host>[:<port>])");
+    else if(m_pData->clientError.isEmpty() == false)
+      m_pData->error = m_pData->clientError;
+    else if(CDicomClient::hasSupport() == false)
+      m_pData->error = QString("this build of libmedio has no network support");
+    prepared = m_pData->error.isEmpty() && m_pData->makeDirectory();
+    if(prepared)
+      name = m_pData->directory->filePath("series");
+  } else if(m_pData->remote && mode == QIODevice::ReadOnly) {
+    prepared = m_pData->retrieve(fileName());
+    name = m_pData->localSeries;
+  }
+
+  if(prepared == false) {
+    // (the error says why)
+  } else if(mode == QIODevice::WriteOnly) {
+    if(m_pData->writer.begin(name, m_pData->error)) {
       exists();
       result = QIODevice::open(QIODevice::WriteOnly | QIODevice::Unbuffered);
       if(result) {
@@ -185,7 +375,7 @@ bool CDicomFile::open(QIODevice::OpenModeFlag mode)
     }
   } else if(mode != QIODevice::ReadOnly) {
     m_pData->error = QString("DICOM series are opened for reading or as new series for writing");
-  } else if(m_pData->series.load(fileName(), m_pData->seriesInstanceUID, m_pData->error)) {
+  } else if(m_pData->series.load(name, m_pData->remote ? QString() : m_pData->seriesInstanceUID, m_pData->error)) {
     exists();
     result = QIODevice::open(QIODevice::ReadOnly | QIODevice::Unbuffered);
     if(result == false) {
@@ -195,8 +385,12 @@ bool CDicomFile::open(QIODevice::OpenModeFlag mode)
   }
 
   m_iErrStatus = result ? MERR_Ok : MERR_Unspecified;
-  if(result == false)
+  if(result == false) {
     E("%s: %s", qPrintable(fileName()), qPrintable(m_pData->error));
+    m_pData->series.clear();
+    m_pData->directory.reset();
+    m_pData->localSeries.clear();
+  }
 
   RETURN(result);
   return result;
@@ -244,6 +438,22 @@ bool CDicomFile::finish()
         error = QString("writing the series failed");
     } else {
       result = m_pData->writer.finish(error);
+      if(result && m_pData->remote) {
+        // the series is complete: it is sent to the node now
+        const CDicomLocation location(fileName());
+        CDicomClient& node = m_pData->theClient();
+        const QString series = m_pData->directory.isNull() ? QString() : m_pData->directory->filePath("series");
+        result = node.send(location.node(), series);
+        if(result == false) {
+          error = node.error();
+          // (what a node has stored cannot be taken back)
+          if(node.sentFiles().isEmpty() == false)
+            error += QString(" (the node has stored %1 of the %2 images of the series)")
+                     .arg(node.sentFiles().size()).arg(m_pData->writer.fileNames().size());
+        }
+        if(node.warnings().isEmpty() == false)
+          W("%s", qPrintable(node.warnings().join("; ")));
+      }
     }
     m_pData->error = result ? QString() : error;
     if(result == false)
@@ -254,6 +464,9 @@ bool CDicomFile::finish()
   }
 
   m_pData->series.clear();
+  // (the files of a series of a node are gone with their directory)
+  m_pData->directory.reset();
+  m_pData->localSeries.clear();
   // only the open state of the QFile is set (see open())
   if(isOpen())
     QIODevice::close();
@@ -279,7 +492,10 @@ int CDicomFile::numFrames() const
 
 QStringList CDicomFile::seriesFileNames() const
 {
-  return m_pData->series.isEmpty() ? m_pData->writer.fileNames() : m_pData->series.fileNames();
+  if(m_pData->series.isEmpty() == false)
+    return m_pData->series.fileNames();
+  // (a new series of a node has no files that stay)
+  return m_pData->remote ? QStringList() : m_pData->writer.fileNames();
 }
 
 bool CDicomFile::readMainHeader(CDicomMainHeader*& mainHeader)

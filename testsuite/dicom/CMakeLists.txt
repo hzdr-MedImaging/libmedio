@@ -75,3 +75,107 @@ add_test(NAME dicom_writer
          COMMAND testDicomWriter
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
+
+# the network protocol: PDUs, messages and associations in every build, the client over
+# the loopback interface in builds with network support
+add_executable(testDicomNetwork testDicomNetwork.cpp)
+target_include_directories(testDicomNetwork PRIVATE ${CMAKE_SOURCE_DIR}/testsuite/common)
+target_compile_definitions(testDicomNetwork PRIVATE MEDIO_DICOM_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/network"
+                                                    MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(testDicomNetwork Qt5::Core
+                                       Qt5::Test
+                                       ZLIB::ZLIB
+                                       ${CMAKE_PROJECT_NAME}-static
+                                       ${RTDEBUG_STATIC_LIB}
+)
+if(MEDIO_HAVE_NETWORK)
+  target_compile_definitions(testDicomNetwork PRIVATE MEDIO_HAVE_NETWORK)
+  target_link_libraries(testDicomNetwork Qt5::Network)
+endif()
+add_test(NAME dicom_network
+         COMMAND testDicomNetwork
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+
+# the acceptor of the network protocol: the provider of the services in every build,
+# the server over the loopback interface in builds with network support
+add_executable(testDicomServer testDicomServer.cpp)
+target_include_directories(testDicomServer PRIVATE ${CMAKE_SOURCE_DIR}/testsuite/common)
+target_compile_definitions(testDicomServer PRIVATE MEDIO_DICOM_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/network"
+                                                   MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(testDicomServer Qt5::Core
+                                      Qt5::Test
+                                      ZLIB::ZLIB
+                                      ${CMAKE_PROJECT_NAME}-static
+                                      ${RTDEBUG_STATIC_LIB}
+)
+if(MEDIO_HAVE_NETWORK)
+  target_compile_definitions(testDicomServer PRIVATE MEDIO_HAVE_NETWORK)
+  target_link_libraries(testDicomServer Qt5::Network)
+endif()
+add_test(NAME dicom_server
+         COMMAND testDicomServer
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+
+# queries and retrievals: the user of the service in every build, the client over the
+# loopback interface in builds with network support
+add_executable(testDicomQuery testDicomQuery.cpp)
+target_include_directories(testDicomQuery PRIVATE ${CMAKE_SOURCE_DIR}/testsuite/common)
+target_compile_definitions(testDicomQuery PRIVATE MEDIO_DICOM_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/network"
+                                                  MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(testDicomQuery Qt5::Core
+                                     Qt5::Test
+                                     ZLIB::ZLIB
+                                     ${CMAKE_PROJECT_NAME}-static
+                                     ${RTDEBUG_STATIC_LIB}
+)
+if(MEDIO_HAVE_NETWORK)
+  target_compile_definitions(testDicomQuery PRIVATE MEDIO_HAVE_NETWORK)
+  target_link_libraries(testDicomQuery Qt5::Network)
+endif()
+add_test(NAME dicom_query
+         COMMAND testDicomQuery
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+
+# DICOM over TLS: the settings in every build, a client and a server over the loopback
+# interface where the network support has TLS
+add_executable(testDicomTls testDicomTls.cpp)
+target_compile_definitions(testDicomTls PRIVATE MEDIO_DICOM_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/network"
+                                                MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(testDicomTls Qt5::Core
+                                   Qt5::Test
+                                   ZLIB::ZLIB
+                                   ${CMAKE_PROJECT_NAME}-static
+                                   ${RTDEBUG_STATIC_LIB}
+)
+if(MEDIO_HAVE_NETWORK)
+  target_compile_definitions(testDicomTls PRIVATE MEDIO_HAVE_NETWORK)
+  target_link_libraries(testDicomTls Qt5::Network)
+endif()
+add_test(NAME dicom_tls
+         COMMAND testDicomTls
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+
+# series at nodes of the network: locations and the settings of the environment in every
+# build, reading and writing them over the loopback interface with network support
+add_executable(testDicomLocation testDicomLocation.cpp)
+target_include_directories(testDicomLocation PRIVATE ${CMAKE_SOURCE_DIR}/testsuite/common)
+target_compile_definitions(testDicomLocation PRIVATE MEDIO_DICOM_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/network"
+                                                     MEDIO_DICOM_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(testDicomLocation Qt5::Core
+                                        Qt5::Test
+                                        ZLIB::ZLIB
+                                        ${CMAKE_PROJECT_NAME}-static
+                                        ${RTDEBUG_STATIC_LIB}
+)
+if(MEDIO_HAVE_NETWORK)
+  target_compile_definitions(testDicomLocation PRIVATE MEDIO_HAVE_NETWORK)
+  target_link_libraries(testDicomLocation Qt5::Network)
+endif()
+add_test(NAME dicom_location
+         COMMAND testDicomLocation
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)

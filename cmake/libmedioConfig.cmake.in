@@ -33,6 +33,7 @@ find_dependency(Qt5 COMPONENTS Core)
 
 # HDF5 support of this build of libmedio (CHDF5File::hasSupport())
 set(libmedio_HAS_HDF5 @MEDIO_HAVE_HDF5@)
+set(libmedio_HAS_NETWORK @MEDIO_HAVE_NETWORK@)
 
 include("${CMAKE_CURRENT_LIST_DIR}/libmedioTargets.cmake")
 
@@ -47,6 +48,12 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/libmedioStaticTargets.cmake" AND
     find_dependency(HDF5 COMPONENTS C)
     set_property(TARGET libmedio::medio-static APPEND PROPERTY
                  INTERFACE_LINK_LIBRARIES "${HDF5_C_LIBRARIES}")
+  endif()
+  # ... and the module Qt5Network if it has network support
+  if(libmedio_HAS_NETWORK)
+    find_dependency(Qt5 COMPONENTS Network)
+    set_property(TARGET libmedio::medio-static APPEND PROPERTY
+                 INTERFACE_LINK_LIBRARIES Qt5::Network)
   endif()
   # debug builds of the static library refer to librtdebug, which is installed next to it
   find_library(libmedio_RTDEBUG_LIBRARY NAMES rtdebug

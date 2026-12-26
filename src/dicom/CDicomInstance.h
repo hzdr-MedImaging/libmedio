@@ -44,6 +44,7 @@ namespace DicomTag {
   const quint32 TransferSyntaxUID = 0x00020010;                // (0002,0010) UI
   const quint32 ImplementationClassUID = 0x00020012;           // (0002,0012) UI
   const quint32 ImplementationVersionName = 0x00020013;        // (0002,0013) SH
+  const quint32 SourceApplicationEntityTitle = 0x00020016;     // (0002,0016) AE
 }
 
 //! a transfer syntax (PS3.5 10 and annex A)
@@ -176,6 +177,14 @@ class CDicomInstance
     //! of an element is a 32 bit number, whose largest value stands for an undefined length
     static const qint64 MaxPixelLength = Q_INT64_C(0xFFFFFFFE);
 
+    //! @brief the bytes in front of the data set of a DICOM file: the preamble, the prefix
+    //!        "DICM" and the file meta information (PS3.10 7.1) in explicit VR little
+    //!        endian, as write() makes them
+    //! @param sourceAETitle the AE title of the application entity the data set was
+    //!        received from (Source Application Entity Title (0002,0016)); empty: none
+    static QByteArray fileHeader(const QByteArray& sopClassUID, const QByteArray& sopInstanceUID,
+                                 const QByteArray& transferSyntaxUID, const QByteArray& sourceAETitle = QByteArray());
+
     //! @brief the UID of the implementation that write() gives in the file meta
     //!        information, and its name ("LIBMEDIO_" and the version)
     static QByteArray implementationClassUID();
@@ -191,6 +200,13 @@ class CDicomInstance
     const CDicomDataSet& metaInformation() const;
     //! @brief the data set without pixel data
     const CDicomDataSet& dataSet() const;
+
+    //! @brief offset of the data set in the file: behind its file meta information
+    qint64 dataSetOffset() const;
+    //! @brief the whole data set of the file read as it is encoded there, with its pixel
+    //!        data; a deflated data set uncompressed
+    //! @return false if it cannot be read or does not fit the memory; error() gives the reason
+    bool readEncodedDataSet(QByteArray& data);
 
     //! @brief the pixel data element of the data set: Pixel Data (7FE0,0010), Float Pixel
     //!        Data (7FE0,0008) or Double Float Pixel Data (7FE0,0009); 0 if it has none

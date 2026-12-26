@@ -26,6 +26,10 @@
 #                           instead of the bundled libmedio sources (e.g. for
 #                           conda-forge, which has a libmedio package)
 #   QT_CFLAGS, QT_LIBS      compiler/linker flags for Qt5Core
+#   RMEDIO_NETWORK          auto (default), yes or no: the DICOM network support of
+#                           the bundled libmedio, which needs the module Qt5Network
+#   QT_NETWORK_CFLAGS, QT_NETWORK_LIBS
+#                           compiler/linker flags for Qt5Network
 #   ZLIB_CFLAGS, ZLIB_LIBS  compiler/linker flags for zlib
 #   PKG_CONFIG              pkg-config program to use (default: pkg-config)
 #   PKG_CONFIG_PATH         search path of pkg-config, e.g. on macOS with
@@ -100,6 +104,34 @@ ERROR: RMEDIO_HDF5=yes, but the HDF5 library was not found with '${PKG_CONFIG}'.
          Fedora:        sudo dnf install hdf5-devel
          macOS:         brew install hdf5
        or set HDF5_CFLAGS and HDF5_LIBS.
+EOF
+    exit 1
+  fi
+fi
+
+# Network support of the bundled libmedio (the DICOM network, see docs/dicom-network.md)
+# is optional as well (an installed libmedio has its own): RMEDIO_NETWORK=auto (default)
+# uses the module Qt5Network if it is found with pkg-config or given with QT_NETWORK_LIBS,
+# RMEDIO_NETWORK=yes requires it, RMEDIO_NETWORK=no builds without it. It is checked below.
+RMEDIO_NETWORK=${RMEDIO_NETWORK:-auto}
+case "${RMEDIO_NETWORK}" in
+  auto|yes|no) ;;
+  *) echo "ERROR: RMEDIO_NETWORK has to be auto, yes or no (not '${RMEDIO_NETWORK}')" >&2; exit 1 ;;
+esac
+HAVE_NETWORK=no
+if [ -z "${LIBMEDIO_PREFIX}" ] && [ "${RMEDIO_NETWORK}" != "no" ]; then
+  if [ -n "${QT_NETWORK_LIBS}" ]; then
+    HAVE_NETWORK=yes
+  elif "${PKG_CONFIG}" --exists Qt5Network 2>/dev/null; then
+    QT_NETWORK_CFLAGS=$("${PKG_CONFIG}" --cflags ${PKG_CONFIG_ARGS} Qt5Network)
+    QT_NETWORK_LIBS=$("${PKG_CONFIG}" --libs ${PKG_CONFIG_ARGS} Qt5Network)
+    HAVE_NETWORK=yes
+  fi
+  if [ "${HAVE_NETWORK}" = "no" ] && [ "${RMEDIO_NETWORK}" = "yes" ]; then
+    cat >&2 <<EOF
+ERROR: RMEDIO_NETWORK=yes, but the module Qt5Network was not found with '${PKG_CONFIG}'.
+       It is part of the Qt5 base packages (see below); or set QT_NETWORK_CFLAGS and
+       QT_NETWORK_LIBS.
 EOF
     exit 1
   fi
@@ -193,6 +225,38 @@ if [ "${HAVE_HDF5}" = "no" ]; then
   fi
 fi
 
+# the module Qt5Network: a program using it has to compile and link with the compiler of R
+if [ "${HAVE_NETWORK}" = "yes" ]; then
+  cat > conftest.cpp <<EOF
+#include <QTcpServer>
+#include <QTcpSocket>
+int main() { QTcpServer server; QTcpSocket socket; return (server.isListening() || socket.isOpen()) ? 1 : 0; }
+EOF
+  if ${CXX} ${CPPFLAGS} ${QT_CFLAGS} ${QT_NETWORK_CFLAGS} ${CXXFLAGS} ${CXXPICFLAGS} conftest.cpp -o conftest \
+       ${QT_NETWORK_LIBS} ${QT_LIBS} >conftest.log 2>&1; then
+    echo "* using Qt5Network (DICOM network support)"
+    MEDIO_CPPFLAGS="${MEDIO_CPPFLAGS} -DMEDIO_HAVE_NETWORK"
+  else
+    if [ "${RMEDIO_NETWORK}" = "yes" ]; then
+      cat conftest.log >&2
+      echo "ERROR: RMEDIO_NETWORK=yes, but a program using Qt5Network cannot be built" >&2
+      echo "       (QT_NETWORK_CFLAGS='${QT_NETWORK_CFLAGS}' QT_NETWORK_LIBS='${QT_NETWORK_LIBS}')" >&2
+      rm -f conftest.cpp conftest.o conftest conftest.log
+      exit 1
+    fi
+    echo "* the module Qt5Network found cannot be used: building without network support"
+    HAVE_NETWORK=no
+  fi
+  rm -f conftest conftest.log
+fi
+if [ "${HAVE_NETWORK}" = "no" ]; then
+  QT_NETWORK_CFLAGS=""
+  QT_NETWORK_LIBS=""
+  if [ -z "${LIBMEDIO_PREFIX}" ]; then
+    echo "* building without network support"
+  fi
+fi
+
 if [ -n "${LIBMEDIO_PREFIX}" ]; then
   cat > conftest.cpp <<EOF
 #include <CMedIOData>
@@ -229,8 +293,8 @@ done
   sed -e "s|@RMEDIO_SOURCES@|${RMEDIO_SOURCES# }|" \
       -e "s|@MEDIO_CPPFLAGS@|${MEDIO_CPPFLAGS}|" \
       -e "s|@MEDIO_LIBS@|${MEDIO_LIBS}|" \
-      -e "s|@QT_CFLAGS@|${QT_CFLAGS}|" \
-      -e "s|@QT_LIBS@|${QT_LIBS}|" \
+      -e "s|@QT_CFLAGS@|${QT_CFLAGS} ${QT_NETWORK_CFLAGS}|" \
+      -e "s|@QT_LIBS@|${QT_NETWORK_LIBS} ${QT_LIBS}|" \
       -e "s|@ZLIB_CFLAGS@|${ZLIB_CFLAGS}|" \
       -e "s|@ZLIB_LIBS@|${ZLIB_LIBS}|" \
       -e "s|@HDF5_CFLAGS@|${HDF5_CFLAGS}|" \

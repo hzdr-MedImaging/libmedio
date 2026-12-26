@@ -40,6 +40,7 @@
 class CDicomMainHeader;
 class CDicomFrameHeader;
 class CDicomFilePrivate;
+class CDicomClient;
 
 //! @class CDicomFile
 //! @brief the images of a DICOM series (PS3.10 files with one image, or multi-frame images)
@@ -102,10 +103,25 @@ class CDicomFilePrivate;
 //! Enhanced PET, CT or MR Image Storage), which is read as the series of these images. It gets its
 //! name when it is complete as well, and an existing file is replaced if it is a
 //! multi-frame image. See docs/dicom.md.
+//!
+//! The file name can also be the location of a series at a DICOM node of the network,
+//! "dicom://<AE title>@<host>[:<port>]/<Study Instance UID>/<Series Instance UID>" (see
+//! CDicomLocation): open() retrieves the series from the node into a temporary
+//! directory, from which it is read like any other; the directory is removed when the
+//! series is closed. A location that names a study only is its series if it has one,
+//! or the one chosen with setSeriesInstanceUID(); seriesOf() queries the node for the
+//! series of the study. A new series with the location of a node as its name,
+//! "dicom://<AE title>@<host>[:<port>]", is written into a temporary directory and sent
+//! to the node when it is complete: finish() tells whether the node has stored all of
+//! its images. A series that is aborted, or not completed, is not sent. What a node has
+//! stored cannot be taken back: if sending fails in the middle, a part of the images is
+//! at the node. client() is the client of these transfers; it has the settings of the
+//! environment (CDicomClient::setFromEnvironment()). See docs/dicom-network.md.
 class CDicomFile : public CMedIOData
 {
   public:
-    //! @param fileName the directory of the series, one of its files, or the DICOMDIR of a medium
+    //! @param fileName the directory of the series, one of its files, the DICOMDIR of a
+    //!        medium, or the location of a series or of a node (see CDicomLocation)
     CDicomFile(const QString& fileName = QString());
     virtual ~CDicomFile();
 
@@ -130,8 +146,20 @@ class CDicomFile : public CMedIOData
       int images;              //!< number of images: files with an image, the frames of multi-frame images
     };
     //! @brief the series with images in a directory (for a file: its series; for the
-    //!        DICOMDIR of a medium: the series of the files it refers to)
+    //!        DICOMDIR of a medium: the series of the files it refers to; for the location
+    //!        of a study at a node: the series the node has of it, which it is queried
+    //!        for with the settings of the environment, see CDicomClient)
     static QList<Series> seriesOf(const QString& fileName);
+
+    //! @brief true if the file name is the location of a series or of a node
+    bool isRemote() const;
+    //! @brief The client that retrieves the series of a location, or sends a new series
+    //!        to the node of one. It has the settings of the environment
+    //!        (CDicomClient::setFromEnvironment()); change them before open().
+    CDicomClient& client();
+    //! @brief the directory with the files of the series of a location while it is open
+    //!        for reading: a temporary one, which is removed when the series is closed
+    QString localDirectory() const;
 
     //! @brief the series to open, for a directory with several series (to be set before
     //!        open(); empty: the series of the file, or the only series of the directory)

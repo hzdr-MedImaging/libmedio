@@ -449,6 +449,32 @@ QByteArray CDicomInstance::implementationVersionName()
   return (QByteArray("LIBMEDIO_") + PROJECT_VERSION).left(16);
 }
 
+QByteArray CDicomInstance::fileHeader(const QByteArray& sopClassUID, const QByteArray& sopInstanceUID,
+                                      const QByteArray& transferSyntaxUID, const QByteArray& sourceAETitle)
+{
+  // the file meta information: explicit VR little endian, with the length of its group
+  CDicomDataSet meta;
+  meta.insert(CDicomDataSet::Element(DicomTag::FileMetaInformationVersion, "OB", QByteArray("\0\1", 2)));
+  meta.insert(CDicomDataSet::Element(DicomTag::MediaStorageSOPClassUID, "UI", sopClassUID));
+  meta.insert(CDicomDataSet::Element(DicomTag::MediaStorageSOPInstanceUID, "UI", sopInstanceUID));
+  meta.insert(CDicomDataSet::Element(DicomTag::TransferSyntaxUID, "UI", transferSyntaxUID));
+  meta.insert(CDicomDataSet::Element(DicomTag::ImplementationClassUID, "UI", implementationClassUID()));
+  meta.insert(CDicomDataSet::Element(DicomTag::ImplementationVersionName, "SH", implementationVersionName()));
+  if(sourceAETitle.isEmpty() == false)
+    meta.insert(CDicomDataSet::Element(DicomTag::SourceApplicationEntityTitle, "AE", sourceAETitle));
+  const QByteArray group = meta.encode();
+
+  uchar length[4];
+  qToLittleEndian(static_cast<quint32>(group.size()), length);
+
+  QByteArray header(128, '\0');
+  header.append("DICM");
+  header.append(CDicomDataSet::encodeElement(DicomTag::FileMetaInformationGroupLength, "UL",
+                                             QByteArray(reinterpret_cast<const char*>(length), 4)));
+  header.append(group);
+  return header;
+}
+
 bool CDicomInstance::write(const QString& fileName, const CDicomDataSet& dataSet, const QByteArray& pixelData, QString& error)
 {
   ENTER();
@@ -525,24 +551,8 @@ bool CDicomInstance::writeFile(const QString& fileName, const CDicomDataSet& dat
   } else if(lengths != NULL && (lengths->isEmpty() || dataSet.contains(DicomTag::PixelData))) {
     error = "invalid pixel data";
   } else {
-    // the file meta information: explicit VR little endian, with the length of its group
-    CDicomDataSet meta;
-    meta.insert(CDicomDataSet::Element(DicomTag::FileMetaInformationVersion, "OB", QByteArray("\0\1", 2)));
-    meta.insert(CDicomDataSet::Element(DicomTag::MediaStorageSOPClassUID, "UI", sopClass->value));
-    meta.insert(CDicomDataSet::Element(DicomTag::MediaStorageSOPInstanceUID, "UI", sopInstance->value));
-    meta.insert(CDicomDataSet::Element(DicomTag::TransferSyntaxUID, "UI", transferSyntaxUID));
-    meta.insert(CDicomDataSet::Element(DicomTag::ImplementationClassUID, "UI", implementationClassUID()));
-    meta.insert(CDicomDataSet::Element(DicomTag::ImplementationVersionName, "SH", implementationVersionName()));
-    const QByteArray group = meta.encode();
-
+    const QByteArray header = fileHeader(sopClass->value, sopInstance->value, transferSyntaxUID);
     uchar length[4];
-    qToLittleEndian(static_cast<quint32>(group.size()), length);
-
-    QByteArray header(128, '\0');
-    header.append("DICM");
-    header.append(CDicomDataSet::encodeElement(DicomTag::FileMetaInformationGroupLength, "UL",
-                                               QByteArray(reinterpret_cast<const char*>(length), 4)));
-    header.append(group);
 
     // the element of the pixel data: the VR OW has a length of 4 bytes
     QByteArray pixelHeader = CDicomDataSet::encodeElement(DicomTag::PixelData, "OW", QByteArray());
@@ -656,6 +666,44 @@ qint64 CDicomInstance::pixelLength() const
 qint64 CDicomInstance::pixelOffset() const
 {
   return m_pixelOffset;
+}
+
+qint64 CDicomInstance::dataSetOffset() const
+{
+  return m_dataSetOffset;
+}
+
+bool CDicomInstance::readEncodedDataSet(QByteArray& data)
+{
+  ENTER();
+  bool result = false;
+  data.clear();
+  m_error.clear();
+
+  QFile file(m_fileName);
+  if(file.open(QIODevice::ReadOnly) == false) {
+    m_error = QString("the file cannot be opened: %1").arg(file.errorString());
+  } else if(file.size() - m_dataSetOffset > MedIOLimits::MaxByteArraySize) {
+    m_error = "the data set is too large";
+  } else if(file.seek(m_dataSetOffset) == false) {
+    m_error = "the file cannot be read";
+  } else {
+    const QByteArray encoded = file.readAll();
+    if(encoded.size() != file.size() - m_dataSetOffset) {
+      m_error = "the file cannot be read";
+    } else if(m_syntax.deflated == false) {
+      data = encoded;
+      result = true;
+    } else if(inflateDataSet(encoded, data)) {
+      result = true;
+    } else {
+      data.clear();
+      m_error = "the deflated data set cannot be uncompressed";
+    }
+  }
+
+  RETURN(result);
+  return result;
 }
 
 int CDicomInstance::fragments() const

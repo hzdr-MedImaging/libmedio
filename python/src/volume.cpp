@@ -33,6 +33,7 @@
 #include <nanobind/stl/unique_ptr.h>
 
 #include <CDicomFile>
+#include <CDicomLocation>
 #include <CHDF5File>
 #include <CInterfileFile>
 #include <CMedIOData>
@@ -236,8 +237,10 @@ QStringList absoluteFileNames(const CMedIOData* data)
 class MedIOFile
 {
   public:
+    // (the location of a series at a DICOM node is no file name: it stays as it is)
     MedIOFile(CMedIOData* data, const QString& fileName, bool writable)
-      : m_pData(data), m_fileName(QFileInfo(fileName).absoluteFilePath()), m_writable(writable) { }
+      : m_pData(data), m_fileName(CDicomLocation::isLocation(fileName) ? fileName : QFileInfo(fileName).absoluteFilePath()),
+        m_writable(writable) { }
     ~MedIOFile() { close(); }
 
     // a file created for writing without a source file: its main header is made
@@ -282,11 +285,20 @@ class MedIOFile
             if(hdf5->finish() == false)
               m_failure = QString("unable to complete '%1': %2").arg(m_fileName, hdf5->openError());
           }
-          // so is a DICOM series, which gets its directory now
+          // so is a DICOM series, which gets its directory now; one for a node of the
+          // network is sent to it, while the interpreter is free for other threads
           if(m_writable && series) {
             CDicomFile* dicom = static_cast<CDicomFile*>(m_pData.get());
-            if(dicom->finish() == false)
-              m_failure = QString("unable to complete '%1': %2").arg(m_fileName, dicom->openError());
+            bool finished = false;
+            if(dicom->isRemote()) {
+              py::gil_scoped_release release;
+              finished = dicom->finish();
+            } else {
+              finished = dicom->finish();
+            }
+            if(finished == false)
+              m_failure = QString(dicom->isRemote() ? "unable to send the series to '%1': %2" : "unable to complete '%1': %2")
+                          .arg(m_fileName, dicom->openError());
           }
           m_pData->close();
         }
@@ -511,6 +523,8 @@ std::unique_ptr<MedIOFile> createFile(const py::object& path, const py::object& 
 
   const QString fileName = pathOf(path);
   const CMedIOData::Format target = createFormat(fileName, format);
+  if(CDicomLocation::isLocation(fileName) && target != CMedIOData::DICOM)
+    raise(PyExc_ValueError, "'" + fileName + "' is a DICOM node, which takes DICOM series only");
 
   // the file object (not opened yet); createForWriting() takes the format of the file name
   // for Unknown, which is no format to write when it is given explicitly
@@ -672,7 +686,8 @@ std::unique_ptr<MedIOFile> openFile(const py::object& path, const py::object& ob
                                     const py::object& interpolation = py::none(), const py::object& tolerance = py::none())
 {
   const QString fileName = pathOf(path);
-  if(QFileInfo::exists(fileName) == false)
+  const bool remote = CDicomLocation::isLocation(fileName);
+  if(remote == false && QFileInfo::exists(fileName) == false)
     raise(PyExc_FileNotFoundError, "'" + fileName + "' does not exist");
 
   CMedIOData* data = CMedIODataFactory::create(fileName);
@@ -681,7 +696,17 @@ std::unique_ptr<MedIOFile> openFile(const py::object& path, const py::object& ob
 
   std::unique_ptr<MedIOFile> file(new MedIOFile(data, fileName, false));
   applyObliqueSettings(data, oblique, interpolation, tolerance);
-  if(data->open(QIODevice::ReadOnly) == false) {
+  // (a series of a node of the network is retrieved now: the interpreter is free meanwhile)
+  bool opened = false;
+  if(remote) {
+    py::gil_scoped_release release;
+    opened = data->open(QIODevice::ReadOnly);
+  } else {
+    opened = data->open(QIODevice::ReadOnly);
+  }
+  if(opened == false) {
+    if(remote)
+      raise(PyExc_OSError, "unable to retrieve '" + fileName + "': " + static_cast<CDicomFile*>(data)->openError());
     // HDF5 files of another layout, or a build without HDF5 support
     if(data->dataFormat() == CMedIOData::HDF5)
       raise(PyExc_ValueError, "'" + fileName + "' is an HDF5 file: " + static_cast<CHDF5File*>(data)->openError());
@@ -1401,7 +1426,10 @@ header, a Siemens main header .mhdr or a data file) or microPET file or a DICOM 
 for reading. A DICOM series is given as its directory or as one of its files: its
 images are the files of the directory with the same Series Instance UID, and its
 volumes (the frames of a dynamic study) are the frames 1..n of the file. A directory
-with several series is opened with a file of the series to read.
+with several series is opened with a file of the series to read. A series at a DICOM
+node of the network is given as its location,
+"dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>": it is retrieved from the
+node now (OSError if that fails; see pmedio.DicomClient and docs/dicom-network.md).
 ``oblique="always"`` reads the volumes of a file with oblique voxel axes (a rotated
 affine) resampled onto axes parallel to the patient axes, see ``File.oblique``,
 ``File.interpolation`` and ``File.oblique_tolerance``, which the arguments set.
@@ -1462,7 +1490,10 @@ multi-frame image (a file name that ends with .dcm) with RLE Lossless, which cha
 value. The directory
 exists when the file is closed and all of its frames were written; with ``overwrite=True``
 an existing directory is replaced if it is empty or holds nothing but the images of one
-DICOM series.
+DICOM series. The location of a DICOM node of the network as ``path``,
+"dicom://<AE title>@<host>[:<port>]", is a new DICOM series that is sent to the node when
+the file is closed and complete (OSError if the node does not store it; what it has
+stored stays there), see docs/dicom-network.md.
 
 - With ``like`` (a file opened with ``pmedio.open()``) the file gets the main header of the
   source, converted into the target format: number of frames, patient and isotope data,
@@ -1631,7 +1662,8 @@ images hold no frame timing or header attributes: give them as for ``pmedio.Imag
                 "orientation: str | None = None, oblique: str | None = None, "
                 "interpolation: str | None = None, oblique_tolerance: float | None = None) -> Image"), R"doc(
 Load all frames of an ECAT7, NIfTI, Philips, Interfile or microPET file or of a DICOM series
-(its directory or one of its files) as pmedio.Image: the physical
+(its directory, one of its files, or its location at a node of the network,
+"dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>") as pmedio.Image: the physical
 values as one 4D array (float32, float64 for float64 data), affine, timing and header
 attributes. ``frames`` selects frames by their numbers (``File.frame_numbers()``),
 ``orientation`` reorders the voxels (e.g. "RAS", the nibabel convention; default: the voxel

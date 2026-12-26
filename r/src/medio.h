@@ -43,4 +43,10 @@ RcppExport SEXP resampleMedio(SEXP data, SEXP affine, SEXP interpolation);
 // version of the HDF5 library Rmedio was built with, NA without HDF5 support
 RcppExport SEXP medioHDF5();
 
+// A named list of R as JSON object and back, as the header attributes are converted
+// (for the keys and matches of queries of the DICOM network, see network.cpp)
+class QJsonObject;
+QJsonObject medioJsonFromList(SEXP list);
+SEXP medioListFromJson(const QJsonObject& object);
+
 #endif

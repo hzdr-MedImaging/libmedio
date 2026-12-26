@@ -21,6 +21,7 @@
 
 // medio.h, readEcat.h and writeEcat.h include Rcpp.h, which has to come before the R headers
 #include "medio.h"
+#include "network.h"
 #include "readEcat.h"
 #include "writeEcat.h"
 
@@ -35,6 +36,12 @@ static const R_CallMethodDef callMethods[] =
   { "writeMedio", (DL_FUNC)&writeMedio, 14 },
   { "resampleMedio", (DL_FUNC)&resampleMedio, 3 },
   { "medioHDF5",  (DL_FUNC)&medioHDF5,  0 },
+  { "medioNetwork", (DL_FUNC)&medioNetwork, 0 },
+  { "medioDicomEcho", (DL_FUNC)&medioDicomEcho, 2 },
+  { "medioDicomSend", (DL_FUNC)&medioDicomSend, 3 },
+  { "medioDicomFind", (DL_FUNC)&medioDicomFind, 5 },
+  { "medioDicomRetrieve", (DL_FUNC)&medioDicomRetrieve, 4 },
+  { "medioDicomReceive", (DL_FUNC)&medioDicomReceive, 7 },
   { NULL, NULL, 0 }
 };
 

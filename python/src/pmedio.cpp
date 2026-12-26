@@ -32,6 +32,7 @@ namespace py = nanobind;
 // external modules
 extern void init_medio(py::module_ &);
 extern void init_volume(py::module_ &);
+extern void init_network(py::module_ &);
 
 // float32 array in the voxel order of MedIOImage of an array or of an object numpy
 // converts to an array (other data types and memory layouts, nested lists, ...)
@@ -114,6 +115,9 @@ libmedio python interface: read and write ECAT7, NIfTI, Philips and microPET ima
   (4D numpy array, affine, frame timing, header attributes), for all formats
 - ``pmedio.open()`` / ``pmedio.create()``: single frames as ``pmedio.Volume``
   (``pmedio.File``), for all formats
+- ``pmedio.DicomClient``, ``pmedio.DicomServer``, ``pmedio.DicomNode``: the DICOM
+  network (verify, send, query, retrieve, receive); a series at a node is also read
+  and written as "dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>"
 - ``pmedio.MedIOImage``, ``pmedio.read()``, ``pmedio.write()``:
   legacy interface for ECAT7 files only, kept for existing scripts
 )doc";
@@ -363,4 +367,7 @@ uses the memory of the image.
   // format independent access to the frames of all formats (pmedio.Volume,
   // pmedio.File, pmedio.open(), pmedio.create()), see volume.cpp
   init_volume(m);
+
+  // the DICOM network: pmedio.DicomNode, pmedio.DicomClient, pmedio.DicomServer, see network.cpp
+  init_network(m);
 }

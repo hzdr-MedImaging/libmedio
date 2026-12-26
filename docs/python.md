@@ -218,6 +218,96 @@ with pmedio.create("study/copy", like=f, format=pmedio.Format.DICOM) as out:   #
   of the attributes is written with its elements, see
   [dicom.md](dicom.md#writing-series).
 
+## DICOM network
+With a libmedio built with network support (`pmedio.has_network()`), a
+series at a DICOM node, e.g. a PACS, can stand in place of a file, and the
+services of nodes are used with `pmedio.DicomClient` and `pmedio.DicomServer`,
+see [dicom-network.md](dicom-network.md):
+
+```python
+# a series of a node in place of a file: retrieved when it is loaded
+image = pmedio.load("dicom://PACS@pacs.example.org:104/1.2.3/1.2.3.4")
+image.save("result.nii.gz")
+image.save("dicom://PACS@pacs.example.org:104")      # a new series, sent when it is complete
+
+# the services of a node
+pacs = pmedio.DicomNode("PACS@pacs.example.org:104")
+client = pmedio.DicomClient("WORKSTATION", timeout=30)
+client.echo(pacs)                                     # raises pmedio.DicomError if it fails
+series = client.find(pacs, "series", StudyInstanceUID="1.2.3", Modality="PT",
+                     SeriesInstanceUID=None, SeriesDescription=None)
+for directory in client.retrieve(pacs, series[0], "/data/in"):
+    image = pmedio.load(directory)                    # the directory of a series
+client.send(pacs, "/data/out/series")
+
+# receiving what nodes send
+with pmedio.DicomServer("WORKSTATION", "/data/in") as server:
+    server.listen(11112)
+    for association in server:                        # one node after the other
+        for directory in association.series:
+            pmedio.load(directory).save(directory + ".nii.gz")
+```
+
+- **Locations:** `pmedio.load()` and `pmedio.open()` take
+  `dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>` (`dicoms://`
+  for a node with TLS) and retrieve the series; `pmedio.save()`,
+  `Image.save()` and `pmedio.create()` take the location of a node,
+  `dicom://<AE title>@<host>[:<port>]`, and send the new DICOM series when it
+  is complete: when the file is closed, not if a `with` block ends with an
+  exception or the file is aborted. What a node has stored stays there. The AE
+  title of the program and the other settings of these transfers come from
+  the environment variables `MEDIO_DICOM_AETITLE`, `MEDIO_DICOM_TIMEOUT`,
+  `MEDIO_DICOM_RETRIEVE`, `MEDIO_DICOM_MOVE_PORT`, `MEDIO_DICOM_TLS_CERT`,
+  `MEDIO_DICOM_TLS_KEY`, `MEDIO_DICOM_TLS_CA` and `MEDIO_DICOM_TLS_VERIFY`, see
+  [Series of nodes in place of files](dicom-network.md#series-of-nodes-in-place-of-files).
+  A transfer that fails raises `OSError` with the reason.
+- **`DicomNode`** is a node: `DicomNode("PACS@host:104")`,
+  `DicomNode("dicoms://PACS@host")` (TLS, port 2762) or `DicomNode("PACS",
+  "host", 104, tls=False)`, with `aetitle`, `host`, `port` and `tls`. The
+  functions that take a node also take its text.
+- **`DicomClient(aetitle="LIBMEDIO", *, timeout=30.0, retrieve_method="auto",
+  move_port=11112, certificate=None, key=None, key_password=None,
+  authorities=None, verify="auto")`** uses the services of nodes;
+  `DicomClient.from_environment()` is a client with the settings of the
+  environment variables above.
+  - `echo(node)` verifies the communication with a node.
+  - `send(node, path)` sends a DICOM file, the files of a directory or a list
+    of files and returns the files the node has stored; `warnings` gives those
+    it stored with a warning.
+  - `find(node, level="study", keys=None, limit=0, **more)` queries the
+    studies of a node, the series of a study (`"series"`) or the images of a
+    series (`"image"`). The keys are DICOM keywords, as a dict or as keyword
+    arguments: a key with a value has to match (`PatientName="DOE*"`,
+    `StudyDate="20261201-"`), a key with `None` is returned with every match.
+    It returns the matches as dicts, with values as `image.attributes["DICOM"]`
+    has them.
+  - `retrieve(node, what, directory)` gets a study, a series or an image into
+    a directory and returns the directories of the series; `what` is a match
+    of `find()`, the UID of a study, or the UIDs of a study, a series and an
+    image as a tuple. `retrieve_method` chooses between C-GET and C-MOVE; for
+    C-MOVE the node has to know the client with its AE title, the address of
+    its host and `move_port`.
+  - An operation that fails raises `pmedio.DicomError`, an `OSError`, with the
+    reason; wrong arguments raise `ValueError` or `TypeError`.
+- **`DicomServer(aetitle="LIBMEDIO", directory=None, *, timeout=30.0,
+  callers=None, called_required=False, tls=False, certificate=None, key=None,
+  key_password=None, authorities=None, verify="auto")`** receives what nodes
+  send and stores it as `<directory>/<Study Instance UID>/<Series Instance
+  UID>/<SOP Instance UID>.dcm`. `listen(port=11112, address=None)` returns the
+  port (0: a free one); `serve(timeout=None)` waits for a node and serves its
+  association until it ends, and returns a `DicomAssociation` (`aetitle`,
+  `files`, `series`, and `error`, which is `None` if the association ended as
+  it should), or `None` if no node connected in time. Iterating over the
+  server gives one association after the other until it is closed.
+- **TLS** (`pmedio.has_tls()`): `certificate` and `key` are the PEM files of
+  the certificate of the application entity and its private key, `authorities`
+  a PEM file with the certificates that are trusted (default: those of the
+  system), `verify` is `"auto"`, `"peer"` or `"none"`, see
+  [Secured connections](dicom-network.md#secured-connections-tls).
+- The operations block until they are done. They release the interpreter
+  while they wait for the network, so that other threads run, e.g. a server
+  in a thread next to a client; `serve()` without timeout ends with Ctrl-C.
+
 ## HDF5
 HDF5 files (`.h5`, `.hdf5`, `.hdf`, see [hdf5.md](hdf5.md)) are read and
 written like the other formats if libmedio was built with the HDF5 library;

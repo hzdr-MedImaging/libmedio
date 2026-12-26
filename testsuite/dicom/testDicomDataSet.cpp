@@ -56,6 +56,7 @@ class TestDicomDataSet : public QObject
     void characterSets_data();
     void characterSets();
     void encodeAndDecode();
+    void encodeImplicit();
     void attributes();
     void stopAtPixelData();
     void invalidData();
@@ -814,6 +815,56 @@ void TestDicomDataSet::encodeAndDecode()
   CDicomDataSet first;
   QVERIFY(first.decode(twice));
   QCOMPARE(first.text(0x00080060), QString("PT"));
+}
+
+// a data set encoded in implicit VR little endian has the bytes pydicom wrote for it
+void TestDicomDataSet::encodeImplicit()
+{
+  // the data set of the file in explicit VR, with its pixel data
+  QFile explicitFile(fixture("explicit-le.dcm"));
+  QVERIFY(explicitFile.open(QIODevice::ReadOnly));
+  const QByteArray explicitBytes = explicitFile.readAll();
+  CDicomInstance instance;
+  QVERIFY(instance.read(fixture("explicit-le.dcm")));
+  const qint64 start = instance.pixelOffset() - 12 - instance.dataSet().encode().size();
+
+  CDicomDataSet::DecodeOptions options;
+  options.vr = CDicomDataSet::ExplicitVR;
+  CDicomDataSet::DecodeResult result;
+  CDicomDataSet dataSet;
+  QVERIFY(dataSet.decode(explicitBytes.mid(static_cast<int>(start)), options, &result));
+  QCOMPARE(result.end, explicitBytes.size() - start);
+  QVERIFY(dataSet.contains(DicomTag::PixelData));
+
+  // ... is the data set of the file pydicom wrote in implicit VR: the bytes behind its
+  // file meta information, whose length is the value of its first element
+  QFile implicitFile(fixture("implicit-le.dcm"));
+  QVERIFY(implicitFile.open(QIODevice::ReadOnly));
+  const QByteArray implicitBytes = implicitFile.readAll();
+  QCOMPARE(implicitBytes.mid(128, 4), QByteArray("DICM"));
+  const quint32 metaLength = qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(implicitBytes.constData() + 140));
+  const QByteArray expected = implicitBytes.mid(144 + static_cast<int>(metaLength));
+
+  const QByteArray encoded = dataSet.encodeImplicit();
+  QCOMPARE(encoded.size(), expected.size());
+  QVERIFY(encoded == expected);
+
+  // ... and is decoded as the same elements (whose value representations are those
+  // of the data dictionary then, e.g. UN for private elements)
+  options.vr = CDicomDataSet::ImplicitVR;
+  CDicomDataSet decoded;
+  QVERIFY(decoded.decode(encoded, options, &result));
+  QCOMPARE(result.end, qint64(encoded.size()));
+  QCOMPARE(decoded.size(), dataSet.size());
+  QCOMPARE(decoded.encodeImplicit(), encoded);
+
+  // values of odd length are padded: UI and OB with a zero byte, text with a space
+  QCOMPARE(CDicomDataSet::encodeImplicitElement(0x00080018, "UI", "1.2.3").toHex(), QByteArray("0800180006000000312e322e3300"));
+  QCOMPARE(CDicomDataSet::encodeImplicitElement(0x00100020, "LO", "abc").toHex(), QByteArray("100020000400000061626320"));
+  QCOMPARE(CDicomDataSet::encodeImplicitElement(0x00091003, "OB", QByteArray("\x01", 1)).toHex(), QByteArray("09000310020000000100"));
+  // the length of a value has 32 bits for every VR
+  QCOMPARE(CDicomDataSet::encodeImplicitElement(0x00104000, "LT", QByteArray(70000, 'x')).size(), 70008);
+  QVERIFY(CDicomDataSet().encodeImplicit().isEmpty());
 }
 
 // the attributes of CMedIOHeaderDictionary as elements of a data set

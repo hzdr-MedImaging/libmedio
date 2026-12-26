@@ -40,7 +40,9 @@ env:
   # librtdebug (https://github.com/hzdr-MedImaging/librtdebug) release used for the builds
   RTDEBUG_VERSION: 3.0.0
   # with libhdf5-dev the builds have HDF5 support (MEDIO_WITH_HDF5=AUTO); the job
-  # "without HDF5" and the macOS job build without it, the Windows job with it
+  # "without HDF5" and the macOS job build without it, the Windows job with it.
+  # qtbase5-dev has the module Qt5Network: the builds have network support, but the
+  # job "without HDF5", which also builds without it (MEDIO_WITH_NETWORK=OFF)
   APT_PACKAGES: cmake g++ clang qtbase5-dev zlib1g-dev pkg-config tzdata libhdf5-dev
 
 jobs:
@@ -55,10 +57,12 @@ jobs:
         compiler: [ gcc, clang ]
         build_type: [ Release, Debug ]
         hdf5: [ 'ON' ]
+        network: [ 'ON' ]
         include:
           - compiler: gcc
             build_type: Release
             hdf5: 'OFF'
+            network: 'OFF'
 
     steps:
       - uses: actions/checkout@v4
@@ -92,7 +96,7 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DPREFIX_PATH="$PETLIB" \
-                -DMEDIO_WITH_HDF5=${{ matrix.hdf5 }}
+                -DMEDIO_WITH_HDF5=${{ matrix.hdf5 }} -DMEDIO_WITH_NETWORK=${{ matrix.network }}
 
       - name: Build
         run: cmake --build build -j"$(nproc)"
@@ -140,7 +144,8 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPREFIX_PATH="$PETLIB" \
-                -DCMAKE_PREFIX_PATH="$QT5_PREFIX" -DQt5_DIR="$QT5_PREFIX/lib/cmake/Qt5"
+                -DCMAKE_PREFIX_PATH="$QT5_PREFIX" -DQt5_DIR="$QT5_PREFIX/lib/cmake/Qt5" \
+                -DMEDIO_WITH_NETWORK=ON
 
       - name: Build
         run: cmake --build build -j"$(sysctl -n hw.ncpu)"
@@ -199,7 +204,7 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPREFIX_PATH="$PETLIB" \
-                -DMEDIO_WITH_HDF5=ON
+                -DMEDIO_WITH_HDF5=ON -DMEDIO_WITH_NETWORK=ON
 
       - name: Build
         run: cmake --build build
@@ -234,9 +239,10 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $APT_PACKAGES minc-tools
+          sudo apt-get install -y --no-install-recommends $APT_PACKAGES minc-tools dcmtk
           python -m pip install --upgrade pip
-          python -m pip install nanobind pytest numpy nibabel pydicom h5py SimpleITK highdicom
+          python -m pip install nanobind pytest numpy nibabel pydicom h5py SimpleITK highdicom \
+                                pynetdicom pylibjpeg pylibjpeg-libjpeg
           echo "PETLIB=$RUNNER_TEMP/petlib" >> "$GITHUB_ENV"
 
       - name: Build librtdebug ${{ env.RTDEBUG_VERSION }}
@@ -289,6 +295,13 @@ jobs:
           done
         env:
           CXX: g++
+
+      # the network client and server against independent implementations: nodes of
+      # pynetdicom on the loopback interface verify, accept and store what medioDicom
+      # sends, answer its queries and retrievals, and pynetdicom and the programs of
+      # DCMTK send what medioDicom receives; also with TLS
+      - name: Exchange files with pynetdicom and DCMTK with medioDicom
+        run: python -I testsuite/tools/medioDicomInterop.py "$PETLIB/bin/medioDicom"
 
       # the CMake package (find_package(libmedio), shared and static target) and the
       # pkg-config file (medio.pc) of the installation, with the test program of the
@@ -380,8 +393,21 @@ jobs:
         run: |
           sudo apt-get update
           # tidy (HTML check of the manual) and checkbashisms (devscripts) for R CMD check --as-cran;
-          # with libhdf5-dev the package is built with HDF5 support (RMEDIO_HDF5=auto)
+          # with libhdf5-dev the package is built with HDF5 support (RMEDIO_HDF5=auto), with the
+          # module Qt5Network of qtbase5-dev with network support (RMEDIO_NETWORK=auto)
           sudo apt-get install -y --no-install-recommends qtbase5-dev zlib1g-dev pkg-config tidy devscripts libhdf5-dev
+
+      # The archive of the tests of the DICOM network (r/tests/dicom-archive.py): without
+      # pynetdicom the queries and retrievals are not tested. It runs with the Python of
+      # the system in an environment of its own: R puts the libraries of the system in
+      # front of the library search path, which a Python of another installation started
+      # from R does not get along with.
+      - name: Install pynetdicom
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-venv
+          python3 -m venv "$RUNNER_TEMP/archive-python"
+          "$RUNNER_TEMP/archive-python/bin/python" -m pip install pynetdicom pydicom numpy
+          echo "RMEDIO_TEST_PYTHON=$RUNNER_TEMP/archive-python/bin/python" >> "$GITHUB_ENV"
 
       - uses: r-lib/actions/setup-r@v2
         with:
@@ -407,22 +433,33 @@ jobs:
             echo "::error::R CMD check reported warnings or errors, see the log above"
             exit 1
           fi
-          # HDF5 support is optional: this check has to be the one with it
+          # HDF5 support and network support are optional: this check has to be the one with
+          # them, and its tests have to have queried the archive of pynetdicom
           grep -F "using the HDF5 library" Rmedio.Rcheck/00install.out
+          grep -F "using Qt5Network" Rmedio.Rcheck/00install.out
+          # (the tests say at the start of a line what they could not test, and why)
+          if grep -E -A1 "^(no Python with pynetdicom|built without network support)" Rmedio.Rcheck/tests/test-dicom-network.Rout; then
+            echo "::error::the tests of the DICOM network did not run completely"
+            exit 1
+          fi
 
-      # the HDF5 library is optional: the package also has to build and pass its tests without it
-      - name: Check the source package without HDF5 support
+      # the HDF5 library and the module Qt5Network are optional: the package also has to build
+      # and pass its tests without them
+      - name: Check the source package without HDF5 and network support
         env:
           _R_CHECK_CRAN_INCOMING_REMOTE_: false
           RMEDIO_HDF5: 'no'
+          RMEDIO_NETWORK: 'no'
         run: |
           mkdir without-hdf5
           R CMD check --as-cran --no-manual -o without-hdf5 Rmedio_*.tar.gz
           if grep -E "^Status: .*(WARNING|ERROR)" without-hdf5/Rmedio.Rcheck/00check.log; then
-            echo "::error::R CMD check without HDF5 support reported warnings or errors, see the log above"
+            echo "::error::R CMD check without HDF5 and network support reported warnings or errors, see the log above"
             exit 1
           fi
           grep -F "building without HDF5 support" without-hdf5/Rmedio.Rcheck/00install.out
+          grep -F "building without network support" without-hdf5/Rmedio.Rcheck/00install.out
+          grep -E "^built without network support" without-hdf5/Rmedio.Rcheck/tests/test-dicom-network.Rout
 
       - name: Show the output of the tests
         if: failure()
@@ -442,11 +479,14 @@ jobs:
         with:
           python-version: '3.13'
 
-      # (pylibjpeg-libjpeg: the decoder pydicom reads the JPEG Lossless fixtures with)
-      - name: Install nibabel, numpy and pydicom
+      # (pylibjpeg-libjpeg: the decoder pydicom reads the JPEG Lossless fixtures with;
+      # pynetdicom: the application entities of the conversations of testsuite/dicom/network;
+      # cryptography: the certificates of testsuite/dicom/network/tls)
+      - name: Install nibabel, numpy, pydicom, pynetdicom and cryptography
         run: |
           python -m pip install --upgrade pip
-          python -m pip install nibabel==5.4.2 numpy==2.5.3 pydicom==3.0.2 pylibjpeg==2.1.0 pylibjpeg-libjpeg==2.5.0
+          python -m pip install nibabel==5.4.2 numpy==2.5.3 pydicom==3.0.2 pylibjpeg==2.1.0 pylibjpeg-libjpeg==2.5.0 \
+                                pynetdicom==3.0.4 cryptography==51.0.1
 
       - name: Check the expected values of testsuite/data
         run: python -I testsuite/data/tools/make_expected.py --check
@@ -487,6 +527,44 @@ jobs:
           for name in $(git ls-files testsuite/dicom/data | sed 's|^testsuite/dicom/data/||' | LC_ALL=C sort); do
             if [ "$name" != generate_fixtures.py ] && [ "$name" != dicom_section.py ] && [ ! -f "$out/$name" ]; then
               echo "::error file=testsuite/dicom/data/$name::is not made by generate_fixtures.py"
+              status=1
+            fi
+          done
+          exit $status
+
+      # (the two application entities of pynetdicom talk over the loopback interface)
+      - name: Check the DICOM network fixtures
+        run: |
+          out="$RUNNER_TEMP/dicom-network"
+          mkdir -p "$out"
+          python -I testsuite/dicom/network/generate_fixtures.py "$out"
+          status=0
+          if ! cmp -s "$out/conversations.json" testsuite/dicom/network/conversations.json; then
+            echo "::error file=testsuite/dicom/network/conversations.json::differs from the file generated by generate_fixtures.py"
+            status=1
+          fi
+          # no file of the repository that the generator does not make (tls/: see below)
+          for name in $(git ls-files testsuite/dicom/network | sed 's|^testsuite/dicom/network/||' | grep -v '^tls/' | LC_ALL=C sort); do
+            if [ "$name" != generate_fixtures.py ] && [ ! -f "$out/$name" ]; then
+              echo "::error file=testsuite/dicom/network/$name::is not made by generate_fixtures.py"
+              status=1
+            fi
+          done
+          exit $status
+
+      # (the certificates are made from the keys of the directory, which are test data)
+      - name: Check the certificates of the TLS tests
+        run: |
+          out="$RUNNER_TEMP/dicom-tls"
+          mkdir -p "$out"
+          python -I testsuite/dicom/network/tls/generate_certificates.py "$out"
+          status=0
+          for name in $(git ls-files testsuite/dicom/network/tls | sed 's|^testsuite/dicom/network/tls/||' | LC_ALL=C sort); do
+            if [ "$name" = generate_certificates.py ]; then
+              continue
+            fi
+            if ! cmp -s "$out/$name" "testsuite/dicom/network/tls/$name"; then
+              echo "::error file=testsuite/dicom/network/tls/$name::differs from the file generate_certificates.py makes"
               status=1
             fi
           done

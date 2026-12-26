@@ -1099,6 +1099,17 @@ The sections above describe the details.
   Converted Enhanced PET, CT or MR Image, also of a source that is an Enhanced
   image itself (see [One file: a multi-frame image](#one-file-a-multi-frame-image)).
 
+- **Network.** Series are read from and written to directories and files.
+  The files of a series can be sent to a node of the network
+  (`CDicomClient::send()`, `medioDicom send`) and received from nodes into
+  the directories of their series (`CDicomServer`, `medioDicom receive`), and
+  an archive can be queried and its series retrieved into such directories
+  (`CDicomClient::find()` and `retrieve()`, `medioDicom find` and `get`), see
+  [dicom-network.md](dicom-network.md). A series at a node can also stand in
+  place of a file, as `dicom://<AE title>@<host>[:<port>]/<study UID>/<series
+  UID>`: `CMedIODataFactory` and `medioConvert` retrieve it when it is opened,
+  and send a new series to a node given as their target.
+
 **Limits** (not planned):
 
 - Read are images whose frames are the slices of volumes: no colour images, no

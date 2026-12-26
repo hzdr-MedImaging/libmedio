@@ -152,6 +152,49 @@ def nibabel_images(image: pmedio.Image) -> pmedio.Image:
                                      attributes={"PatientWeight": weight})
 
 
+def network(directory: pathlib.Path, series: "os.PathLike[str]") -> list[str]:
+    seen: list[str] = [str(pmedio.has_network()), str(pmedio.has_tls())]
+    node: pmedio.DicomNode = pmedio.DicomNode("PACS@pacs.example.org:104")
+    secure: pmedio.DicomNode = pmedio.DicomNode("PACS", "pacs.example.org", 2762, tls=True)
+    described: tuple[str, str, int, bool] = (node.aetitle, node.host, node.port, secure.tls)
+    seen.append(str(described) + str(node == secure))
+    client: pmedio.DicomClient = pmedio.DicomClient("WORKSTATION", timeout=10.0, retrieve_method="get", move_port=11113,
+                                                    certificate=directory / "me.crt", key=str(directory / "me.key"),
+                                                    key_password=None, authorities=directory / "ca.pem", verify="peer")
+    other: pmedio.DicomClient = pmedio.DicomClient.from_environment()
+    other.aetitle = client.aetitle
+    other.timeout = client.timeout + 1
+    other.retrieve_method = client.retrieve_method
+    other.move_port = client.move_port
+    try:
+        client.echo(node)
+        client.echo("PACS@pacs.example.org")
+        stored: list[str] = client.send(node, series) + client.send(secure, [series, "image.dcm"]) + client.warnings
+        studies: list[dict[str, Any]] = client.find(node, PatientID="12345", StudyInstanceUID=None)
+        matches: list[dict[str, Any]] = client.find("PACS@pacs.example.org", "series", {"StudyInstanceUID": "1.2.3"}, limit=10,
+                                                    Modality="PT", SeriesInstanceUID=None)
+        directories: list[str] = client.retrieve(node, matches[0], directory)
+        directories += client.retrieve(node, "1.2.3", str(directory)) + client.retrieve(node, ("1.2.3", "1.2.3.4"), directory)
+        seen += stored + directories + client.retrieved_files + [str(len(studies))]
+        image: pmedio.Image = pmedio.load("dicom://PACS@pacs.example.org:104/1.2.3/1.2.3.4")
+        image.save("dicoms://PACS@pacs.example.org")
+    except pmedio.DicomError as error:
+        failure: OSError = error
+        seen.append(str(failure))
+    with pmedio.DicomServer("LIBMEDIO", directory, timeout=20.0, callers=["SCANNER"], called_required=False, tls=False,
+                            certificate=None, key=None, authorities=None, verify="auto") as server:
+        port: int = server.listen(0, "127.0.0.1") + server.listen() + server.port
+        received: pmedio.DicomAssociation | None = server.serve(timeout=0.5)
+        if received is not None:
+            files: list[str] = received.files + received.series
+            problem: str | None = received.error
+            seen += files + [received.aetitle, str(problem), str(port)]
+        for association in server:
+            seen.append(association.aetitle + str(server.directory) + server.aetitle)
+            server.close()
+    return seen
+
+
 def library() -> str:
     major: int = pmedio.MedIO.majorVersion()
     return f"{pmedio.MedIO.name()} {pmedio.MedIO.version()} {major} {pmedio.__version__}"
@@ -185,4 +228,17 @@ def mistakes(img: pmedio.MedIOImage, volume: pmedio.Volume, f: pmedio.File) -> N
     f.write_volume(img)  # type: ignore[arg-type]
     name: int = f.filename  # type: ignore[assignment]
     del name
+    pmedio.DicomNode(104)  # type: ignore[arg-type]
+    pmedio.DicomNode("PACS", "host", "104")  # type: ignore[arg-type]
+    pmedio.DicomNode("PACS@host").port = 11112  # type: ignore[misc]
+    pmedio.DicomClient("ME", 30.0)  # type: ignore[call-arg]
+    pmedio.DicomClient(timeout="30")  # type: ignore[arg-type]
+    pmedio.DicomClient().echo(104)  # type: ignore[arg-type]
+    pmedio.DicomClient().find("PACS@host", limit="1")  # type: ignore[arg-type]
+    pmedio.DicomClient().retrieve("PACS@host", 5, "directory")  # type: ignore[arg-type]
+    pmedio.DicomClient().warnings = []  # type: ignore[misc]
+    pmedio.DicomServer(directory=5)  # type: ignore[arg-type]
+    pmedio.DicomServer().listen("11112")  # type: ignore[arg-type]
+    count: int = pmedio.DicomServer().serve()  # type: ignore[assignment]
+    del count
     pmedio.missing_function()  # type: ignore[attr-defined]

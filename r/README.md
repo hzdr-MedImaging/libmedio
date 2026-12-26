@@ -103,6 +103,38 @@ without it), `RMEDIO_HDF5=no` builds without it, and `HDF5_CFLAGS`/`HDF5_LIBS`
 override the detection. Windows builds have no HDF5 support unless
 `RMEDIO_HDF5` asks for it, which is untested.
 
+Network support is optional as well: if the module Qt5Network is found with
+`pkg-config` when the package is installed (it is part of the Qt5 base
+packages named above), the package talks the network protocol of DICOM, and
+`medioNetwork()` tells so. `RMEDIO_NETWORK=yes` requires the module,
+`RMEDIO_NETWORK=no` builds without it, and `QT_NETWORK_CFLAGS`/`QT_NETWORK_LIBS`
+override the detection. Windows builds have no network support unless
+`RMEDIO_NETWORK` asks for it, which is untested.
+
+```r
+pacs <- "PACS@pacs.example.org:104"
+medioDicomEcho(pacs)                                   # the node answers
+series <- medioDicomFind(pacs, "series", keys = list(StudyInstanceUID = "1.2.3",
+                                                     Modality = "PT", SeriesInstanceUID = NULL))
+directory <- medioDicomRetrieve(pacs, series[1, ], "in")
+image <- readMedio(directory)
+
+# a series of a node in place of a file, and a node as the target of a new series
+image <- readMedio("dicom://PACS@pacs.example.org:104/1.2.3/1.2.3.4")
+writeMedio(image, "dicom://PACS@pacs.example.org:104")
+
+medioDicomSend(pacs, "out/series")                     # the files of a directory
+received <- medioDicomReceive("in", port = 11112)      # what one node sends
+```
+
+`medioDicomClient()` sets the AE title of the program and the other settings
+of the client; without, they are those of the environment variables
+`MEDIO_DICOM_AETITLE`, `MEDIO_DICOM_TIMEOUT`, `MEDIO_DICOM_RETRIEVE`,
+`MEDIO_DICOM_MOVE_PORT`, `MEDIO_DICOM_TLS_CERT`, `MEDIO_DICOM_TLS_KEY`,
+`MEDIO_DICOM_TLS_CA` and `MEDIO_DICOM_TLS_VERIFY`, which also hold for the
+series of locations. See `?medioDicom` and
+[docs/dicom-network.md](../docs/dicom-network.md).
+
 With `LIBMEDIO_PREFIX`, the package is compiled against an installed libmedio
 (`<prefix>/include/medio`, `<prefix>/lib/libmedio`) instead of the bundled
 sources, e.g. for the conda package `r-rmedio` (recipe in `conda.recipe/`,

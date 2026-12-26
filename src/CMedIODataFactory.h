@@ -45,12 +45,17 @@ class CMedIODataFactory
     //! @brief identifies fileformat and returns the type of it
     //!
     //! A directory is a DICOM series (CMedIOData::DICOM) if it holds at least one DICOM
-    //! file, as is each of its files (see CDicomFile).
+    //! file, as is each of its files (see CDicomFile). The location of a series at a
+    //! DICOM node of the network ("dicom://...", see CDicomLocation) is DICOM as well;
+    //! the node is not asked.
     static CMedIOData::Format identify(const QString& fileName);
 
     //! @brief identifies fileformat and constructs CMedIOData object
     //! @param file: filename where medical data is located (DICOM: the directory of a
-    //!        series or one of its files)
+    //!        series or one of its files, or the location of a series at a node of the
+    //!        network, "dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>":
+    //!        the series is retrieved from the node when the object is opened, see
+    //!        CDicomFile)
     //! @return CMedIOData object if format is known otherwise NULL
     static CMedIOData* create(const QString& fileName);
 
@@ -60,7 +65,8 @@ class CMedIODataFactory
     //! @brief format of a new file, taken from the extension of its name (any letter case):
     //!        ".v" ECAT, ".nii", ".nii.gz", ".hdr" and ".hdr.gz" NIFTI, ".img" and ".syn" Philips,
     //!        ".hv" Interfile, ".h5", ".hdf5" and ".hdf" HDF5, ".mnc" HDF5 (a MINC 2 file),
-    //!        ".dcm" DICOM (a multi-frame image: all images of a series in one file)
+    //!        ".dcm" DICOM (a multi-frame image: all images of a series in one file);
+    //!        the location of a DICOM node ("dicom://<AE title>@<host>[:<port>]") is DICOM
     //! @return Unknown for other names, also for the directory of a DICOM series, whose
     //!         name tells no format; identify() determines the format of an existing
     //!         file from its content
@@ -76,8 +82,9 @@ class CMedIODataFactory
     //!        it can only be opened with HDF5 support), DICOM: a series of PET images in the
     //!        directory of this name, one file per slice, or, for a name with the extension
     //!        ".dcm", in one file as a multi-frame image (see CDicomFile; images of other
-    //!        modalities are refused when their main header is written); Unknown: the format
-    //!        of formatOfFileName()
+    //!        modalities are refused when their main header is written), or, for the
+    //!        location of a DICOM node, a series that is sent to the node when it is
+    //!        complete; Unknown: the format of formatOfFileName()
     //! @return the new object (not opened, to be deleted by the caller), NULL if the format
     //!         is unknown or cannot be written
     //!

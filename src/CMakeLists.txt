@@ -91,6 +91,11 @@ set(PUBLIC_HEADER ${CMAKE_CURRENT_SOURCE_DIR}/CMedIO.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomFile.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomFrameHeader.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomMainHeader.h
+                  ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomNode.h
+                  ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomTls.h
+                  ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomLocation.h
+                  ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomClient.h
+                  ${CMAKE_CURRENT_SOURCE_DIR}/dicom/CDicomServer.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/micropet/CConcordeMainHeader.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/micropet/CConcordeMainHeaderSinogram.h
                   ${CMAKE_CURRENT_SOURCE_DIR}/micropet/CConcordeMainHeaderImage.h
@@ -170,6 +175,18 @@ if(MEDIO_HAVE_HDF5)
   endforeach()
   target_link_libraries(${CMAKE_PROJECT_NAME}-static PUBLIC ${MEDIO_BUILD_ONLY_HDF5_LIBS})
   target_link_libraries(${CMAKE_PROJECT_NAME}-shared PRIVATE ${HDF5_C_LIBRARIES})
+endif()
+
+# Network support: Qt5Network is only used inside the library (no public header
+# includes its headers). Users of the static library have to link it as well.
+set(MEDIO_PC_NETWORK_REQUIRES "")
+if(MEDIO_HAVE_NETWORK)
+  foreach(target ${CMAKE_PROJECT_NAME}-static ${CMAKE_PROJECT_NAME}-shared)
+    target_compile_definitions(${target} PRIVATE MEDIO_HAVE_NETWORK)
+  endforeach()
+  target_link_libraries(${CMAKE_PROJECT_NAME}-static PUBLIC $<BUILD_INTERFACE:Qt5::Network>)
+  target_link_libraries(${CMAKE_PROJECT_NAME}-shared PRIVATE Qt5::Network)
+  set(MEDIO_PC_NETWORK_REQUIRES "Qt5Network")
 endif()
 
 # the include directory of the installed public headers for users of the CMake package

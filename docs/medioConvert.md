@@ -47,6 +47,24 @@ a file has room for without compression; see
 [Compression](dicom.md#compression). The option is one of DICOM files: the
 conversions into other formats refuse it.
 
+The input can also be a series at a DICOM node of the network, e.g. a PACS,
+given as `dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>`: it is
+retrieved from the node and converted. An output `dicom://<AE
+title>@<host>[:<port>]` is a node the new DICOM series is sent to when it is
+complete (no `--format` is needed, and a node takes DICOM only):
+
+```bash
+medioConvert dicom://PACS@pacs.example.org:104/1.2.3/1.2.3.4 pet.nii.gz
+MEDIO_DICOM_AETITLE=WORKSTATION medioConvert result.nii.gz dicom://PACS@pacs.example.org:104
+```
+
+`dicoms://` is a node with TLS. The AE title of the program and the other
+settings of the transfer come from environment variables (`MEDIO_DICOM_...`),
+and what a node has stored stays there even if the transfer fails later, see
+[Series of nodes in place of files](dicom-network.md#series-of-nodes-in-place-of-files).
+`medioDicom find` tells which series a node has. This needs a libmedio built
+with network support (`medioConvert --help` says whether it has it).
+
 ## One program per conversion
 The same program is installed under a name per conversion,
 `<source>2<target>`, as symbolic link to `medioConvert` (as copy on Windows):

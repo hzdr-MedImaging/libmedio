@@ -48,6 +48,10 @@ writeMedio(image, fname, like = NULL, format = NULL, overwrite = FALSE,
     directory of this name if \code{format = "dicom"} is given: the name
     of a directory tells no format. A file with the extension \code{.dcm}
     is a DICOM multi-frame image, one file with all slices and frames.
+    The location of a DICOM node of the network,
+    \code{"dicom://<AE title>@<host>[:<port>]"}, is a new DICOM series that
+    is sent to the node when it is complete, see \code{\link{medioDicom}};
+    what the node has stored stays there.
   }
   \item{like}{
     path of a source file of any format whose main header is converted

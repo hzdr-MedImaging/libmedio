@@ -36,7 +36,9 @@
 // package: the main header of the source in the representation of the target format,
 // then every frame as volume.
 
+#include <CDicomClient.h>
 #include <CDicomFile.h>
+#include <CDicomLocation.h>
 #include <CHDF5File.h>
 #include <CInterfileFile.h>
 #include <CMedIOData.h>
@@ -163,6 +165,18 @@ const char* const dicomHelp =
   "An output with the extension .dcm is one file with all images of the series as\n"
   "its frames instead (a multi-frame image: Legacy Converted Enhanced PET Image).\n";
 
+const char* const networkHelp =
+  "The input can be a series at a DICOM node of the network, e.g. a PACS, given as\n"
+  "dicom://<AE title>@<host>[:<port>]/<study UID>/<series UID>: it is retrieved from the\n"
+  "node and converted. An output dicom://<AE title>@<host>[:<port>] is a node the new\n"
+  "DICOM series is sent to when it is complete; what the node has stored stays there.\n"
+  "dicoms:// is a node that secures its connections with TLS. The environment variables\n"
+  "MEDIO_DICOM_AETITLE (the AE title of this program, default LIBMEDIO),\n"
+  "MEDIO_DICOM_TIMEOUT (seconds), MEDIO_DICOM_RETRIEVE (auto, get or move),\n"
+  "MEDIO_DICOM_MOVE_PORT, MEDIO_DICOM_TLS_CERT, MEDIO_DICOM_TLS_KEY, MEDIO_DICOM_TLS_CA\n"
+  "and MEDIO_DICOM_TLS_VERIFY (auto, peer or none) set what the transfer needs; see\n"
+  "medioDicom for queries and the other services.";
+
 QByteArray local(const QString& text)
 {
   return text.toLocal8Bit();
@@ -287,6 +301,9 @@ void usage(const char* name)
        << (CHDF5File::hasSupport() ? " (this one was)." : " (this one was not).") << endl
        << endl
        << dicomHelp
+       << endl
+       << networkHelp << " The network needs libmedio built with" << endl
+       << "network support" << (CDicomClient::hasSupport() ? " (this build has it)." : " (this build has none).") << endl
        << endl
        << "Called as <source>2<target>, e.g. ecat2nifti, ecat2hdf5 or hdf52nifti, the program" << endl
        << "converts files of the source format into the target format, see" << endl
@@ -561,10 +578,11 @@ bool isResampled(const QString& input, CMedIOData::Format target)
          obliqueDeviation(input) > CMedIOData::defaultObliqueTolerance();
 }
 
-// tell that the image is resampled by the conversion
-void noteResampling(const QString& input, CMedIOData::Format target)
+// tell that the image is resampled by the conversion; source: where the image is read
+// from, if that is not the input (the directory a series of a node was retrieved into)
+void noteResampling(const QString& input, CMedIOData::Format target, const QString& source)
 {
-  if(isResampled(input, target))
+  if(isResampled(source, target))
   {
     cout << "Note: '" << local(input).constData() << "' has oblique voxel axes: the image is resampled onto the "
          << "patient axes ("
@@ -573,10 +591,21 @@ void noteResampling(const QString& input, CMedIOData::Format target)
   }
 }
 
+void noteResampling(const QString& input, CMedIOData::Format target)
+{
+  noteResampling(input, target, input);
+}
+
+// true if the name is no file but the location of a series or of a node of the network
+bool isLocation(const QString& name)
+{
+  return CDicomLocation::isLocation(name);
+}
+
 // convert the file; false and the reason if that fails (no output file is left behind)
 bool convert(const QString& input, const QString& output, CMedIOData::Format format, QString& error)
 {
-  if(QFileInfo::exists(input) == false)
+  if(isLocation(input) == false && QFileInfo::exists(input) == false)
   {
     error = QString("'%1' does not exist").arg(input);
     return false;
@@ -598,6 +627,8 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
     CDicomFile* dicom = (in->dataFormat() == CMedIOData::DICOM) ? static_cast<CDicomFile*>(in.data()) : NULL;
     if(hdf5)
       error = QString("'%1' is an HDF5 file: %2").arg(input, hdf5->openError());
+    else if(dicom && dicom->isRemote() && dicom->openError().isEmpty() == false)
+      error = QString("unable to retrieve '%1': %2").arg(input, dicom->openError());
     else if(dicom && dicom->openError().isEmpty() == false)
       error = QString("'%1' is a DICOM series: %2").arg(input, dicom->openError());
     else if(interfile && interfile->openError().isEmpty() == false)
@@ -607,6 +638,15 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
     return false;
   }
 
+  // (a series of a node was retrieved into a directory, where it can be looked at again)
+  const QString source = (in->dataFormat() == CMedIOData::DICOM && static_cast<CDicomFile*>(in.data())->isRemote())
+                         ? static_cast<CDicomFile*>(in.data())->localDirectory() : input;
+
+  if(isLocation(output) && format != CMedIOData::Unknown && format != CMedIOData::DICOM)
+  {
+    error = QString("'%1' is a DICOM node, which takes DICOM series only").arg(output);
+    return false;
+  }
   QScopedPointer<CMedIOData> out(CMedIODataFactory::createForWriting(output, format));
   if(out.isNull())
   {
@@ -653,14 +693,14 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
   const CMedIOData::Format target = out->dataFormat();
   if(CMedIOData::defaultObliqueHandling() == CMedIOData::FailOnOblique &&
      (target == CMedIOData::ECAT || target == CMedIOData::Philips || target == CMedIOData::Interfile) &&
-     obliqueDeviation(input) > CMedIOData::defaultObliqueTolerance())
+     obliqueDeviation(source) > CMedIOData::defaultObliqueTolerance())
   {
     error = QString("'%1' has oblique voxel axes (an affine with a rotation), which %2 files cannot store: "
                     "write a NIfTI or HDF5 file or a DICOM series, or let the image be resampled (without --no-resample)")
             .arg(input, nameOfFormat(target) ? nameOfFormat(target)->name : "these");
     return false;
   }
-  noteResampling(input, target);
+  noteResampling(input, target, source);
 
   // the main header of the input in the representation of the output format
   CMedIOHeader* header = NULL;
@@ -727,9 +767,11 @@ bool convert(const QString& input, const QString& output, CMedIOData::Format for
     // a DICOM series gets its directory when it is complete; otherwise there is no new
     // directory, and an existing one is left as it is (a series without all of its
     // frames is not completed)
+    // (a series for a node is sent to it now)
     if(result && dicom->finish() == false)
     {
-      error = QString("unable to complete '%1': %2").arg(output, dicom->openError());
+      error = dicom->isRemote() ? QString("unable to send the series to '%1': %2").arg(output, dicom->openError())
+                                : QString("unable to complete '%1': %2").arg(output, dicom->openError());
       result = false;
     }
     dicom->close();
@@ -758,7 +800,8 @@ int run(const QString& input, const QString& output, CMedIOData::Format format)
 int runAny(const QString& input, const QString& output, CMedIOData::Format format,
            const CNIFTIConverter::Options& options, bool hasOptions)
 {
-  const CMedIOData::Format source = QFileInfo::exists(input) ? CMedIODataFactory::identify(input) : CMedIOData::Unknown;
+  const CMedIOData::Format source = (isLocation(input) || QFileInfo::exists(input)) ? CMedIODataFactory::identify(input)
+                                                                                    : CMedIOData::Unknown;
   const CMedIOData::Format target = (format != CMedIOData::Unknown) ? format : CMedIODataFactory::formatOfFileName(output);
   const bool toNifti = (target == CMedIOData::NIFTI && (source == CMedIOData::ECAT || source == CMedIOData::Philips));
   const bool fromNifti = (source == CMedIOData::NIFTI && (target == CMedIOData::ECAT || target == CMedIOData::Philips));
@@ -842,7 +885,7 @@ int runAlias(int argc, char* argv[], const FormatName& source, const FormatName&
 
   // the input has to be a file of the source format
   const QString input = files[0];
-  if(QFileInfo::exists(input))
+  if(isLocation(input) || QFileInfo::exists(input))
   {
     const CMedIOData::Format found = CMedIODataFactory::identify(input);
     if(found != source.format)
@@ -854,6 +897,12 @@ int runAlias(int argc, char* argv[], const FormatName& source, const FormatName&
       cerr << endl;
       return 1;
     }
+  }
+
+  if(isLocation(input) && files.size() != 2)
+  {
+    cerr << "Error: the series of a node needs the name of the output" << endl;
+    return 1;
   }
 
   // (a MINC 2 file has the extension .mnc)
